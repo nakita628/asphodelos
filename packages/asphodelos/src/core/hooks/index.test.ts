@@ -3618,3 +3618,133 @@ describe('the Eden client for every path', () => {
     }
   })
 })
+
+// A name is spelled from the words of a path, so two declarations can spell the same: paths that
+// differ only in punctuation (a GitLab `/-/` segment, `service-types` beside `service_types`), a
+// GET whose path starts with a method beside that method, a path that spells an import. The file
+// then declared one function twice (TS2323, TS2393); the later one is now suffixed.
+describe('the names two declarations would spell alike', () => {
+  const ok = { '200': { description: 'OK' } } as const
+  const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } } as const
+  const api: OpenAPI = {
+    openapi: '3.1.0',
+    info: { title: 'Collide', version: '1' },
+    paths: {
+      '/groups/{id}/epics': { get: { operationId: 'listEpics', parameters: [id], responses: ok } },
+      '/groups/{id}/-/epics': {
+        get: { operationId: 'listEpicsDash', parameters: [id], responses: ok },
+        post: { operationId: 'createEpicDash', parameters: [id], responses: ok },
+      },
+      '/groups/{id}/epics#': { post: { operationId: 'createEpic', responses: ok } },
+      '/service-types/{id}': { get: { operationId: 'a', parameters: [id], responses: ok } },
+      '/service_types/{id}': { get: { operationId: 'b', parameters: [id], responses: ok } },
+      '/post/users': { get: { operationId: 'getPostUsers', responses: ok } },
+      '/users': { post: { operationId: 'createUser', responses: ok } },
+      '/query': { get: { operationId: 'runQuery', 'x-pagination': true, responses: ok } },
+      '/mutation': { get: { operationId: 'getMutation', responses: ok } },
+      '/accounts': { get: { operationId: 'listAccounts', responses: ok } },
+      '/Accounts': { get: { operationId: 'listAccountsUpper', responses: ok } },
+      '/accounts2': { get: { operationId: 'listAccounts2', responses: ok } },
+    },
+  }
+
+  const generateAndRead = async (library: keyof typeof HOOK_CONFIGS) => {
+    const cwd = process.cwd()
+    const dir = mkdtempSync(path.join(tmpdir(), 'asphodelos-names-'))
+    process.chdir(dir)
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await Effect.runPromise(
+        makeQueryHooks(api, 'src/hooks.ts', './lib', HOOK_CONFIGS[library], 'client').pipe(
+          Effect.provide(fileSystemLayer),
+        ),
+      )
+      return readFileSync(path.join(dir, 'src/hooks.ts'), 'utf8')
+    } finally {
+      warn.mockRestore()
+      process.chdir(cwd)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const declared = (code: string) =>
+    [...code.matchAll(/^export function ([\w$]+)/gmu)].flatMap(([, name]) => (name ? [name] : []))
+  const imported = (code: string) =>
+    [...code.matchAll(/^import (?:type )?\{ ([^}]+) \}|^import (\w+) from/gmu)].flatMap(
+      ([, named, single]) => (named ?? single ?? '').split(', '),
+    )
+
+  const libraries = Object.keys(HOOK_CONFIGS) as (keyof typeof HOOK_CONFIGS)[]
+
+  it.each(libraries)('%s: declares every name once, and none it imports', async (library) => {
+    const code = await generateAndRead(library)
+    const names = declared(code)
+    expect(names.length).toBeGreaterThan(0)
+    expect(names.filter((name, i) => names.indexOf(name) !== i)).toStrictEqual([])
+    expect(names.filter((name) => imported(code).includes(name))).toStrictEqual([])
+  })
+
+  it('tanstack-query: the first to spell a name keeps it, a later one takes the first free suffix', async () => {
+    const code = await generateAndRead('tanstack-query')
+    const names = declared(code)
+    // The prefix keys: `service_types` folds onto `service-types`.
+    expect(names).toContain('getServiceTypesKey')
+    expect(names).toContain('getServiceTypes2Key')
+    expect(code).toContain("return ['service_types'] as const")
+    // A `/-/` segment adds no word; the GET and the POST beside it are suffixed alike.
+    expect(names).toContain('useGroupsIdEpics')
+    expect(names).toContain('getGroupsIdEpicsQueryKey')
+    expect(names).toContain('useGroupsIdEpics2')
+    expect(names).toContain('useSuspenseGroupsIdEpics2')
+    expect(names).toContain('getGroupsIdEpics2QueryKey')
+    expect(names).toContain('getGroupsIdEpics2QueryOptions')
+    expect(names).toContain('usePostGroupsIdEpics')
+    expect(names).toContain('getPostGroupsIdEpicsMutationKey')
+    expect(names).toContain('usePostGroupsIdEpics2')
+    expect(names).toContain('getPostGroupsIdEpics2MutationOptions')
+    // `service-types` and `service_types` spell one name.
+    expect(names).toContain('useServiceTypesId')
+    expect(names).toContain('useServiceTypesId2')
+    // A GET on `/post/users` is `usePostUsers`, which the POST on `/users` would spell as well.
+    expect(names).toContain('usePostUsers')
+    expect(names).toContain('getPostUsersQueryKey')
+    expect(names).toContain('usePostUsers2')
+    expect(names).toContain('getPostUsers2MutationKey')
+    // `/query` spells the library's hooks, which the file imports.
+    expect(names).toContain('useQuery2')
+    expect(names).toContain('useSuspenseQuery2')
+    expect(names).toContain('useInfiniteQuery2')
+    expect(names).toContain('useSuspenseInfiniteQuery2')
+    expect(names).toContain('getQuery2QueryKey')
+    expect(names).toContain('useMutation2')
+    expect(names).not.toContain('useQuery')
+    expect(names).not.toContain('useMutation')
+    // `/accounts2` already is the suffixed name `/Accounts` would take, so it keeps it.
+    expect(names).toContain('useAccounts')
+    expect(names).toContain('useAccounts2')
+    expect(names).toContain('useAccounts3')
+    const reads = (name: string) =>
+      new RegExp(
+        `export function ${name}<\\s*TData = Extract<Awaited<ReturnType<typeof client\\.(\\w+)\\.get`,
+        'u',
+      ).exec(code)?.[1]
+    expect(reads('useAccounts')).toBe('accounts')
+    expect(reads('useAccounts2')).toBe('accounts2')
+    expect(reads('useAccounts3')).toBe('Accounts')
+  })
+
+  it('swr: names keep their method, so a GET and a POST do not meet, but paths still do', async () => {
+    const code = await generateAndRead('swr')
+    const names = declared(code)
+    expect(names).toContain('useGetGroupsIdEpics')
+    expect(names).toContain('useGetGroupsIdEpics2')
+    expect(names).toContain('useImmutableGetGroupsIdEpics2')
+    expect(names).toContain('getGetGroupsIdEpics2Key')
+    expect(names).toContain('usePostGroupsIdEpics2')
+    expect(names).toContain('getPostGroupsIdEpics2Key')
+    expect(names).toContain('useGetPostUsers')
+    expect(names).toContain('usePostUsers')
+    expect(names).not.toContain('usePostUsers2')
+    expect(names).toContain('useGetQuery')
+  })
+})

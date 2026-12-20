@@ -286,10 +286,16 @@ from the client. So is a path key with static text after a path parameter in its
 `/Accounts/{Sid}.json`: Elysia reads `:Sid.json` as the parameter `Sid.json`, so the route would
 reject every request, and beside `/Accounts/{AccountSid}/Calls.json` the app would not start. A
 module generated before keeps its handlers on regeneration, so remove such a route from it by hand.
+A document whose every operation is left out, such as one of Google's custom methods only
+(`/v1/{name}:generateAccessToken`), still gets its app, with no module, and the rest of the run.
 
 Static text before a path parameter in its segment, as in `/v{version}/items`, is routed by the app,
 but the key is left out of the Eden wrappers and the hooks, with a warning: treaty calls a segment
 as a parameter only when it starts with `:`, so the call would send the literal `/v:version/items`.
+So is a path at or under a segment that treaty reads as something else: `subscribe`, its WebSocket,
+as in `/accounts/{account}/subscribe`, or a method the path above answers, as `post` in
+`/things/{id}/post` beside `POST /things/{id}`. No chain of properties reaches such a route. A
+segment spelled like a method the path above does not answer is a property like any other.
 
 ### Imports Between Generated Files
 
@@ -355,9 +361,13 @@ as described under the client above.
 
 Every operation is named by its method and path: a GET on `/users/{id}` becomes `useUsersId`, with
 `getUsersIdQueryKey` and `getUsersIdQueryOptions` beside it; a POST on `/users` becomes
-`usePostUsers`, with `getPostUsersMutationKey` and `getPostUsersMutationOptions`. Path parameters
-come first, then one `options` object, then the library's own trailing argument (a `QueryClient`,
-or an accessor of one in Solid and Svelte; SWR and Angular Query take none):
+`usePostUsers`, with `getPostUsersMutationKey` and `getPostUsersMutationOptions`. Two operations
+whose names would be spelled alike, such as `/groups/{id}/epics` and `/groups/{id}/-/epics`, or a
+name the file imports (a GET on `/query` is `useQuery`), are told apart as schema keys are: the
+first keeps its names, and the next takes the first free suffix, `useGroupsIdEpics2` with
+`getGroupsIdEpics2QueryKey`. Path parameters come first, then one `options` object, then the
+library's own trailing argument (a `QueryClient`, or an accessor of one in Solid and Svelte; SWR
+and Angular Query take none):
 
 ```ts
 const user = useUsersId(
