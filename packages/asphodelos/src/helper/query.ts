@@ -6,7 +6,7 @@ import { emit } from '../emit/index.js'
 import type { OpenAPI, Operation } from '../openapi/index.js'
 import { capitalize, filterDefined, methodPath, resourcePrefix } from '../utils/index.js'
 import { edenChain } from './eden.js'
-import { HTTP_METHODS, makePrefixKeyCodes, resolveOperation } from './openapi.js'
+import { HTTP_METHODS, makePrefixKeyCodes, resolveOperation, treatyReachable } from './openapi.js'
 import { isElysiaRoutePath, isTreatyPath } from './path-params.js'
 
 /**
@@ -732,8 +732,9 @@ export function makeQueryHooks(
 ) {
   return Effect.gen(function* () {
     const prefix = basePath && basePath !== '/' ? basePath : ''
+    const reachable = treatyReachable(openAPI, prefix)
     const operations = Object.entries(openAPI.paths ?? {}).flatMap(([pathStr, pathItem]) =>
-      pathItem && isElysiaRoutePath(pathStr) && isTreatyPath(pathStr)
+      pathItem && isElysiaRoutePath(pathStr) && isTreatyPath(pathStr) && reachable(pathStr)
         ? HTTP_METHODS.flatMap((method) => {
             const rawOperation = pathItem[method]
             if (!rawOperation) return []

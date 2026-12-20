@@ -120,15 +120,17 @@ describe('isElysiaRoutePath', () => {
   })
 
   // Elysia reads `:Sid.json` as the parameter `Sid.json`, so the params model rejects every request.
+  // The keys are this test's own: a key is warned about once per process, and the test files share
+  // one, so a key another file warns about first would not be warned about here.
   it('refuses static text after a path parameter in its segment, warning once per key', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      expect(isElysiaRoutePath('/Accounts/{Sid}.json')).toBe(false)
-      expect(isElysiaRoutePath('/Accounts/{Sid}.json')).toBe(false)
+      expect(isElysiaRoutePath('/Conferences/{Sid}.json')).toBe(false)
+      expect(isElysiaRoutePath('/Conferences/{Sid}.json')).toBe(false)
       expect(isElysiaRoutePath('/files/{name}{ext}')).toBe(false)
       expect(warn.mock.calls).toStrictEqual([
         [
-          "[asphodelos] path '/Accounts/{Sid}.json' has static text after a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+          "[asphodelos] path '/Conferences/{Sid}.json' has static text after a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
         ],
         [
           "[asphodelos] path '/files/{name}{ext}' has static text after a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",

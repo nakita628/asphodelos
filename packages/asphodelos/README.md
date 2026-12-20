@@ -290,6 +290,10 @@ module generated before keeps its handlers on regeneration, so remove such a rou
 Static text before a path parameter in its segment, as in `/v{version}/items`, is routed by the app,
 but the key is left out of the Eden wrappers and the hooks, with a warning: treaty calls a segment
 as a parameter only when it starts with `:`, so the call would send the literal `/v:version/items`.
+So is a path at or under a segment that treaty reads as something else: `subscribe`, its WebSocket,
+as in `/accounts/{account}/subscribe`, or a method the path above answers, as `post` in
+`/things/{id}/post` beside `POST /things/{id}`. No chain of properties reaches such a route. A
+segment spelled like a method the path above does not answer is a property like any other.
 
 ### Imports Between Generated Files
 
