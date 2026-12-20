@@ -286,6 +286,8 @@ from the client. So is a path key with static text after a path parameter in its
 `/Accounts/{Sid}.json`: Elysia reads `:Sid.json` as the parameter `Sid.json`, so the route would
 reject every request, and beside `/Accounts/{AccountSid}/Calls.json` the app would not start. A
 module generated before keeps its handlers on regeneration, so remove such a route from it by hand.
+A document whose every operation is left out, such as one of Google's custom methods only
+(`/v1/{name}:generateAccessToken`), still gets its app, with no module, and the rest of the run.
 
 Static text before a path parameter in its segment, as in `/v{version}/items`, is routed by the app,
 but the key is left out of the Eden wrappers and the hooks, with a warning: treaty calls a segment
