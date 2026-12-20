@@ -131,6 +131,46 @@ describe('schemas — split mode, a sibling named like another component kind', 
   })
 })
 
+// A recursive group that is not a star is a `t.Module` keyed by its members' names. The keys are
+// names, not references: one that ends like another kind's const (`Link`, `Callback`) is not
+// imported from that kind's file, which the document may not have at all.
+describe('schemas — a module member named like another component kind', () => {
+  const cycle = {
+    A: { type: 'object', properties: { b: { $ref: '#/components/schemas/RetryCallback' } } },
+    RetryCallback: { type: 'object', properties: { c: { $ref: '#/components/schemas/B' } } },
+    B: { type: 'object', properties: { c: { $ref: '#/components/schemas/SeriesBookLink' } } },
+    SeriesBookLink: {
+      type: 'object',
+      properties: { a: { $ref: '#/components/schemas/A' }, id: { type: 'integer' } },
+    },
+  } as const
+
+  it('imports nothing for the module keys of a single file', async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'asphodelos-schemas-'))
+    const output = path.join(tmpDir, 'schemas.ts')
+    await Effect.runPromise(
+      schemas(cycle, output, false, false).pipe(Effect.provide(fileSystemLayer)),
+    )
+    const emitted = fs.readFileSync(output, 'utf8')
+    expect(emitted.split('\n\n')[0]).toStrictEqual("import { t } from 'elysia'")
+    expect(emitted).toContain('  SeriesBookLink: t.Object({')
+    expect(emitted).toContain('  RetryCallback: t.Object({')
+    expect(emitted).toContain('export const SeriesBookLinkSchema = ')
+  })
+
+  it('imports nothing for the module keys of a split file', async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'asphodelos-schemas-'))
+    const output = path.join(tmpDir, 'schemas.ts')
+    await Effect.runPromise(
+      schemas(cycle, output, true, false).pipe(Effect.provide(fileSystemLayer)),
+    )
+    const file = fs.readdirSync(path.join(tmpDir, 'schemas')).find((name) => name !== 'index.ts')
+    const emitted = fs.readFileSync(path.join(tmpDir, 'schemas', file ?? ''), 'utf8')
+    expect(emitted.split('\n\n')[0]).toStrictEqual("import { t } from 'elysia'")
+    expect(emitted).toContain('  SeriesBookLink: t.Object({')
+  })
+})
+
 // Keys that differ only in case share a pascal-cased name. The names are resolved over the whole
 // document, as in a single file, so every file exports a const of its own, is written under a
 // name of its own, and the barrel exports each name once.

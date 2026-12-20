@@ -65,11 +65,13 @@ function sub(code: string, from: string, to: string) {
     .join('')
 }
 
-// A `t.Module` entry's key: bare when it is an identifier, quoted otherwise (`"x.y"`), and
-// computed for `__proto__`, which as a plain key sets the literal's prototype instead.
+// A `t.Module` entry's key: a string literal (`"x.y"`, `"SeriesBookLink"`), as an object's
+// property keys are, so the scan for the components a file references reads past it (a bare key
+// ending in `Link` would be imported from `./links`); computed for `__proto__`, which as a plain
+// key sets the literal's prototype instead. The formatter drops the quotes where it may.
 function moduleKey(name: string) {
   if (name === '__proto__') return '["__proto__"]'
-  return /^[A-Za-z_$][\w$]*$/u.test(name) ? name : JSON.stringify(name)
+  return JSON.stringify(name)
 }
 
 function findFree(base: string, i: number, used: ReadonlySet<string>): string {
