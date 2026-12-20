@@ -10,6 +10,7 @@ import { controllerFile } from '../../generator/controller/index.js'
 import { modelFile } from '../../generator/model/index.js'
 import { serviceFile } from '../../generator/service/index.js'
 import {
+  HTTP_METHODS,
   makeModuleSpec,
   moduleComponentRefs,
   moduleInlineSchemas,
@@ -24,6 +25,17 @@ function merged(code: string, output: string) {
     const existing = yield* readFile(output)
     return existing === null ? code : mergeSource(existing, code)
   })
+}
+
+/** Whether a path or a webhook of the document declares an operation, routed or not. */
+function declaresOperation(api: OpenAPI) {
+  return [...Object.values(api.paths ?? {}), ...Object.values(api.webhooks ?? {})].some(
+    (pathItem) =>
+      typeof pathItem === 'object' &&
+      pathItem !== null &&
+      (pathItem.$ref !== undefined ||
+        HTTP_METHODS.some((method) => pathItem[method] !== undefined)),
+  )
 }
 
 export function elysia(
@@ -51,7 +63,9 @@ export function elysia(
   return Effect.gen(function* () {
     const byResource = operationsByResource(api)
     const resources = [...byResource.keys()]
-    if (resources.length === 0) {
+    // A document whose every operation is left out, each with its warning, still has an app: one
+    // with no module, so the client, its types and the rest of the run stay what they are.
+    if (resources.length === 0 && !declaresOperation(api)) {
       return yield* new GenerateError({ message: 'no operations found in OpenAPI document' })
     }
 
@@ -133,6 +147,9 @@ export function elysia(
       concurrency: 'unbounded',
     })
 
-    return `Generated ${resources.length} module(s) (${resources.join(', ')}) → ${path.posix.dirname(appOutput)}/`
+    const outDir = `${path.posix.dirname(appOutput)}/`
+    return resources.length === 0
+      ? `Generated the app with no module, every operation being left out → ${outDir}`
+      : `Generated ${resources.length} module(s) (${resources.join(', ')}) → ${outDir}`
   })
 }
