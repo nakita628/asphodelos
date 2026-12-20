@@ -1,6 +1,6 @@
 {
   "name": "asphodelos",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "description": "Asphodelos is a code generator from OpenAPI to Elysia",
   "keywords": [
     "elysia",
