@@ -190,10 +190,15 @@ type Names = {
 // GET is the resource's default read, so its names carry only the path (`useUsers`,
 // `getUsersQueryKey`). HEAD keeps its method (`useHeadUsers`) so it can sit next to the GET on the
 // same path, the way the mutation names do (`usePostUsers`). SWR names keep the method throughout
-// (`useGetUsers`, `getGetUsersKey`).
-function queryNames(config: QueryHookConfig, method: string, pathStr: string): Names {
-  const name = capitalize(methodPath(method === 'get' ? '' : method, pathStr))
-  const full = capitalize(methodPath(method, pathStr))
+// (`useGetUsers`, `getGetUsersKey`). The suffix keeps them unique in their file (`useUsers2`).
+function queryNames(
+  config: QueryHookConfig,
+  method: string,
+  pathStr: string,
+  suffix: string,
+): Names {
+  const name = `${capitalize(methodPath(method === 'get' ? '' : method, pathStr))}${suffix}`
+  const full = `${capitalize(methodPath(method, pathStr))}${suffix}`
   if (config.isSWR) {
     return {
       hook: `${config.hookPrefix}${full}`,
@@ -509,10 +514,11 @@ function mutationCode(
   target: Target,
   prefix: string,
   fullPath: string,
+  suffix: string,
 ) {
   const base = baseSpelling(config)
   const hooks = hookSpelling(config)
-  const name = capitalize(methodPath(method, pathStr))
+  const name = `${capitalize(methodPath(method, pathStr))}${suffix}`
   const hookName = `${config.hookPrefix}${name}`
   const keyName = `get${name}MutationKey`
   const factoryName = `get${name}MutationOptions`
@@ -605,8 +611,9 @@ function swrMutationCode(
   target: Target,
   prefix: string,
   fullPath: string,
+  suffix: string,
 ) {
-  const name = capitalize(methodPath(method, pathStr))
+  const name = `${capitalize(methodPath(method, pathStr))}${suffix}`
   const hookName = `${config.hookPrefix}${name}`
   const keyName = `get${name}Key`
   const keyCode = `export function ${keyName}(){return['${prefix}', '${fullPath}', '${method.toUpperCase()}']as const}`
@@ -618,7 +625,10 @@ function swrMutationCode(
   return [keyCode, hook]
 }
 
-/** Every hook and helper of one operation, in the order they are written. */
+/**
+ * Every hook and helper of one operation, in the order they are written, named with the suffix
+ * that keeps the names unique in the file.
+ */
 function operationCode(
   config: QueryHookConfig,
   pathStr: string,
@@ -626,23 +636,89 @@ function operationCode(
   method: (typeof HTTP_METHODS)[number],
   operation: Operation,
   client: string,
+  suffix: string,
 ) {
   const target = edenTarget(fullPath, method, operation, client)
   const prefix = resourcePrefix(fullPath)
   const isQuery = method === 'get' || method === 'head'
   const paginated = isQuery && operation['x-pagination'] === true
-  const names = queryNames(config, method, pathStr)
+  const names = queryNames(config, method, pathStr, suffix)
   const code = config.isSWR
     ? isQuery
       ? swrQueryCode(config, names, target, prefix, fullPath, paginated)
-      : swrMutationCode(config, method, pathStr, target, prefix, fullPath)
+      : swrMutationCode(config, method, pathStr, target, prefix, fullPath, suffix)
     : isQuery
       ? [
           ...queryCode(config, names, target, prefix, fullPath),
           ...(paginated ? infiniteCode(config, names, target, prefix, fullPath) : []),
         ]
-      : mutationCode(config, method, pathStr, target, prefix, fullPath)
+      : mutationCode(config, method, pathStr, target, prefix, fullPath, suffix)
   return code.join('\n\n')
+}
+
+// The functions a piece of generated code declares, read off it as its imports are.
+function declaredNames(code: string) {
+  return [...code.matchAll(/\bexport function ([\w$]+)/gu)].flatMap(([, name]) =>
+    name === undefined ? [] : [name],
+  )
+}
+
+// The names a hooks file imports that one of its own could spell: the library's hooks (a GET on
+// `/query` is `useQuery`) and the client.
+function importedNames(config: QueryHookConfig, client: string) {
+  return filterDefined([
+    config.queryFn,
+    config.suspenseQueryFn,
+    config.infiniteQueryFn,
+    config.suspenseInfiniteQueryFn,
+    config.immutableQueryFn,
+    config.mutationFn,
+    client,
+  ])
+}
+
+// A declaration written with the first suffix from `n` on that leaves every name it declares free.
+function suffixedCode(
+  write: (suffix: string) => string,
+  n: number,
+  blocked: ReadonlySet<string>,
+): { readonly code: string; readonly n: number } {
+  const code = write(String(n))
+  return declaredNames(code).some((name) => blocked.has(name))
+    ? suffixedCode(write, n + 1, blocked)
+    : { code, n }
+}
+
+/**
+ * Every declaration of a hooks file, written so that no two declare one name. A name is spelled from
+ * the words of a path, so two operations can spell the same: paths that differ only in punctuation
+ * (`/groups/{id}/epics` and `/groups/{id}/-/epics`, `/service-types` and `/service_types`), a GET
+ * whose path starts with a method beside that method (`/post/users`, a POST on `/users`), or a
+ * path that spells an import (`/query`). The first to spell a name keeps it; a later one is written
+ * with the first suffix (`useGroupsIdEpics2`, `getGroupsIdEpics2QueryKey`) that leaves every name it
+ * declares free, of the names the others spell plainly too, so one that already is the suffixed
+ * name of another (`/users2`) keeps it, the way a schema key does.
+ */
+function uniqueCodes(
+  writers: readonly ((suffix: string) => string)[],
+  imported: readonly string[],
+): readonly string[] {
+  const plain = writers.map((write) => ({ write, code: write('') }))
+  const reserved = new Set(plain.flatMap(({ code }) => declaredNames(code)))
+  const used = new Set(imported)
+  // The last suffix a plain name was written with: the ones below it were taken then and still are,
+  // so a run of declarations that spell one name does not try them all again.
+  const last = new Map<string, number>()
+  return plain.map(({ write, code }) => {
+    const names = declaredNames(code)
+    const first = names[0] ?? ''
+    const unique = names.some((name) => used.has(name))
+      ? suffixedCode(write, (last.get(first) ?? 1) + 1, new Set([...used, ...reserved]))
+      : { code, n: 0 }
+    if (unique.n > 0) last.set(first, unique.n)
+    for (const name of declaredNames(unique.code)) used.add(name)
+    return unique.code
+  })
 }
 
 /**
@@ -741,13 +817,26 @@ export function makeQueryHooks(
             // otherwise reads as no required query and the hook types options as optional.
             const operation = resolveOperation(rawOperation, openAPI.components)
             return [
-              operationCode(config, pathStr, `${prefix}${pathStr}`, method, operation, client),
+              (suffix: string) =>
+                operationCode(
+                  config,
+                  pathStr,
+                  `${prefix}${pathStr}`,
+                  method,
+                  operation,
+                  client,
+                  suffix,
+                ),
             ]
           })
         : [],
     )
     if (operations.length === 0) return 'No operations found'
-    const body = `${[...makePrefixKeyCodes(openAPI, prefix), ...operations].join('\n\n')}\n`
+    const declarations = uniqueCodes(
+      [...makePrefixKeyCodes(openAPI, prefix), ...operations],
+      importedNames(config, client),
+    )
+    const body = `${declarations.join('\n\n')}\n`
     const header = headerCode(config, client, importPath, body)
     yield* emit(`${header}${body}`, path.dirname(output), output)
     return `Generated ${config.label} code written to ${output}`

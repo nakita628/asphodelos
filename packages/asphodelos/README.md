@@ -355,9 +355,13 @@ as described under the client above.
 
 Every operation is named by its method and path: a GET on `/users/{id}` becomes `useUsersId`, with
 `getUsersIdQueryKey` and `getUsersIdQueryOptions` beside it; a POST on `/users` becomes
-`usePostUsers`, with `getPostUsersMutationKey` and `getPostUsersMutationOptions`. Path parameters
-come first, then one `options` object, then the library's own trailing argument (a `QueryClient`,
-or an accessor of one in Solid and Svelte; SWR and Angular Query take none):
+`usePostUsers`, with `getPostUsersMutationKey` and `getPostUsersMutationOptions`. Two operations
+whose names would be spelled alike, such as `/groups/{id}/epics` and `/groups/{id}/-/epics`, or a
+name the file imports (a GET on `/query` is `useQuery`), are told apart as schema keys are: the
+first keeps its names, and the next takes the first free suffix, `useGroupsIdEpics2` with
+`getGroupsIdEpics2QueryKey`. Path parameters come first, then one `options` object, then the
+library's own trailing argument (a `QueryClient`, or an accessor of one in Solid and Svelte; SWR
+and Angular Query take none):
 
 ```ts
 const user = useUsersId(

@@ -24,14 +24,19 @@ import { bodyInfo, makeParamsSchema, responseInfo } from './schema.js'
 /**
  * Generates prefix-only query-key getters (`get<Prefix>Key() => ['<prefix>']`)
  * for each unique first path segment, mirroring hono-takibi. Used for
- * per-resource cache invalidation.
+ * per-resource cache invalidation. The suffix keeps the name unique in its file
+ * (`getServiceTypes2Key`, for `service_types` beside `service-types`).
  */
-function makePrefixKeyCode(prefix: string): string {
-  return `export function get${pascalCase(prefix)}Key() {\n  return ['${prefix}'] as const\n}`
+function makePrefixKeyCode(prefix: string, suffix: string): string {
+  return `export function get${pascalCase(prefix)}${suffix}Key() {\n  return ['${prefix}'] as const\n}`
 }
 
-// Only the path keys the app routes have hooks, so only theirs name a prefix.
-export function makePrefixKeyCodes(openAPI: OpenAPI, basePath: string): readonly string[] {
+// Only the path keys the app routes have hooks, so only theirs name a prefix. Each getter is
+// written by the suffix its file gives it.
+export function makePrefixKeyCodes(
+  openAPI: OpenAPI,
+  basePath: string,
+): readonly ((suffix: string) => string)[] {
   const prefixes = new Set<string>()
   const hookPaths = Object.keys(openAPI.paths ?? {}).filter(
     (pathStr) => isElysiaRoutePath(pathStr) && isTreatyPath(pathStr),
@@ -40,7 +45,9 @@ export function makePrefixKeyCodes(openAPI: OpenAPI, basePath: string): readonly
     const seg = resourcePrefix(`${basePath}${pathStr}`)
     if (seg) prefixes.add(seg)
   }
-  return [...prefixes].toSorted().map(makePrefixKeyCode)
+  return [...prefixes]
+    .toSorted()
+    .map((prefix) => (suffix: string) => makePrefixKeyCode(prefix, suffix))
 }
 
 function tagName(tag: string) {
