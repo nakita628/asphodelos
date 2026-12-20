@@ -132,6 +132,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ItemPage'
+  # A required query and a required header declared on the path item, for every operation under
+  # it: the hooks read them as the app routes them, so the options they make Eden require are
+  # required by the hooks too.
+  /files:
+    parameters:
+      - name: dir
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: x-tenant
+        in: header
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: listFiles
+      responses:
+        '200':
+          description: File names
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+    post:
+      operationId: copyFile
+      responses:
+        '204':
+          description: Copied
   /slow:
     get:
       operationId: getSlow

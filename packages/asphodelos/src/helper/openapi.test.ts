@@ -3,6 +3,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 import type { OpenAPI, Operation } from '../openapi/index.js'
 import {
   HTTP_METHODS,
+  inheritPathItemParameters,
   makeOperationId,
   makeRoute,
   operationsByResource,
@@ -603,5 +604,76 @@ describe('withoutExtensionKeys', () => {
   it('leaves a document without paths, webhooks or components as it is', () => {
     const openAPI = { openapi: '3.1.0', info: { title: 't', version: '1' } } as OpenAPI
     expect(withoutExtensionKeys(openAPI)).toStrictEqual(openAPI)
+  })
+})
+
+// A path item declares parameters for every operation under it; the app inherits them as it routes
+// the operation, and the hooks, the app's type and the mock read the operation as written. Made
+// once over the document, the inheritance has every generator read the same parameters.
+describe('inheritPathItemParameters', () => {
+  const tenant = { $ref: '#/components/parameters/tenant' } as const
+  const components = {
+    parameters: { tenant: { in: 'header', name: 'x-tenant', required: true, schema: {} } },
+  } as const
+  const dir = { in: 'query', name: 'dir', required: true, schema: { type: 'string' } } as const
+
+  it("gives every operation the path item's parameters, ahead of its own, its own replacing one", () => {
+    const own = { in: 'query', name: 'dir', schema: { type: 'integer' } } as const
+    const limit = { in: 'query', name: 'limit', schema: { type: 'integer' } } as const
+    const doc = {
+      openapi: '3.0.3',
+      info: { title: 'Inherit', version: '1' },
+      paths: {
+        '/files': {
+          summary: 'files',
+          parameters: [dir, tenant],
+          get: { parameters: [limit], responses: {} },
+          post: { parameters: [own], responses: {} },
+          delete: { responses: {} },
+        },
+        '/plain': { get: { responses: {} } },
+        '/empty': null,
+      },
+      components,
+    } as unknown as OpenAPI
+    const read = inheritPathItemParameters(doc)
+    expect(read.paths).toStrictEqual({
+      '/files': {
+        summary: 'files',
+        parameters: [dir, tenant],
+        get: { parameters: [dir, tenant, limit], responses: {} },
+        post: { parameters: [tenant, own], responses: {} },
+        delete: { parameters: [dir, tenant], responses: {} },
+      },
+      '/plain': { get: { responses: {} } },
+      '/empty': null,
+    } as unknown as OpenAPI['paths'])
+    // Read again, the operations already declare every parameter, and nothing changes.
+    expect(inheritPathItemParameters(read)).toStrictEqual(read)
+  })
+
+  it('reads the path items of the webhooks and of components.pathItems too', () => {
+    const doc = {
+      openapi: '3.1.0',
+      info: { title: 'Inherit', version: '1' },
+      webhooks: { onCopy: { parameters: [tenant], post: { responses: {} } } },
+      components: {
+        ...components,
+        pathItems: { Files: { parameters: [dir], get: { responses: {} } } },
+      },
+    } as unknown as OpenAPI
+    const read = inheritPathItemParameters(doc)
+    expect(read.webhooks?.onCopy?.post?.parameters).toStrictEqual([tenant])
+    expect(read.components?.pathItems?.Files?.get?.parameters).toStrictEqual([dir])
+    expect(read.components?.parameters).toBe(doc.components?.parameters)
+  })
+
+  it('returns a document whose path items declare no parameter as it is', () => {
+    const doc = {
+      openapi: '3.0.3',
+      info: { title: 'Plain', version: '1' },
+      paths: { '/a': { get: { parameters: [dir], responses: {} } }, '/b': { parameters: [] } },
+    } as unknown as OpenAPI
+    expect(inheritPathItemParameters(doc)).toBe(doc)
   })
 })

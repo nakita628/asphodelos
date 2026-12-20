@@ -487,3 +487,58 @@ export function operationsByResource(api: OpenAPI) {
   }
   return grouped
 }
+
+// Whether a path item of the map declares a parameter for its operations.
+function declaresParameters(map: { readonly [k: string]: PathItem | null } | undefined) {
+  return Object.values(map ?? {}).some((pathItem) => (pathItem?.parameters?.length ?? 0) > 0)
+}
+
+// Every path item of a map with its operations carrying the parameters it declares for them all.
+function inheritIn<T extends PathItem | null | undefined>(
+  map: { readonly [k: string]: T } | undefined,
+  components: Components | undefined,
+) {
+  if (!map) return map
+  return Object.fromEntries(
+    Object.entries(map).map(([key, pathItem]) => {
+      const inherited = pathItem?.parameters ?? []
+      if (!pathItem || inherited.length === 0) return [key, pathItem]
+      const operations = HTTP_METHODS.flatMap((method) => {
+        const operation = pathItem[method]
+        return operation
+          ? [[method, withPathItemParameters(operation, inherited, components)] as const]
+          : []
+      })
+      return [key, { ...pathItem, ...Object.fromEntries(operations) }]
+    }),
+  )
+}
+
+/**
+ * `openAPI` with every operation carrying the parameters its path item declares for every
+ * operation under it, as the app routes it: a parameter the operation declares itself, by name and
+ * location, replaces the path item's. The path items under `paths`, `webhooks` and
+ * `components.pathItems` are read so; the path item's own list is kept, inheriting it again
+ * changing nothing. Every generator that reads an operation — the hooks, the app's type, the mock
+ * — then reads the parameters the app validates, a required query or header declared beside the
+ * operations included. A document whose path items declare no parameter is returned as it is.
+ */
+export function inheritPathItemParameters(openAPI: OpenAPI): OpenAPI {
+  const pathItems = openAPI.components?.pathItems
+  if (
+    !declaresParameters(openAPI.paths) &&
+    !declaresParameters(openAPI.webhooks) &&
+    !declaresParameters(pathItems)
+  ) {
+    return openAPI
+  }
+  const { components } = openAPI
+  return {
+    ...openAPI,
+    ...(openAPI.paths ? { paths: inheritIn(openAPI.paths, components) } : {}),
+    ...(openAPI.webhooks ? { webhooks: inheritIn(openAPI.webhooks, components) } : {}),
+    ...(components && pathItems
+      ? { components: { ...components, pathItems: inheritIn(pathItems, components) } }
+      : {}),
+  }
+}

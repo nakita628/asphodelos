@@ -3,7 +3,9 @@
 import type { QueryClient } from '@tanstack/react-query'
 
 import {
+  useFiles,
   useInfiniteItems,
+  usePostFiles,
   usePostUsers,
   useSuspenseUsers,
   useUsers,
@@ -117,4 +119,17 @@ export function tailAssertions() {
   assertType<Equal<HasKey<DefaultError, 'value'>, true>>(true)
   assertType<Equal<Parameters<typeof useUsers>[1], QueryClient | undefined>>(true)
   return { query }
+}
+
+// `/files` declares a required query and a required header on its path item, for both operations:
+// the request options they make Eden require are required by the hooks too, where an optional one
+// would hand Eden `undefined`.
+export function pathItemParameterAssertions() {
+  const files = useFiles({ options: { query: { dir: 'docs' }, headers: { 'x-tenant': 't' } } })
+  type FilesArgument = Parameters<typeof useFiles>[0]
+  assertType<Equal<IsAssignable<Omit<FilesArgument, 'options'>, FilesArgument>, false>>(true)
+  const copy = usePostFiles()
+  type CopyVariables = Parameters<typeof copy.mutate>[0]
+  assertType<Equal<IsAssignable<Omit<CopyVariables, 'options'>, CopyVariables>, false>>(true)
+  return { files, copy }
 }

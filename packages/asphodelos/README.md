@@ -382,8 +382,10 @@ const create = usePostUsers({ mutation: { onSuccess: () => invalidate() } })
 create.mutate({ body: { name: 'Alice' } })
 ```
 
-A query's `options` are part of its key, headers excluded; a mutation honors a `mutationKey` of
-your own over the generated one. SWR hooks take `{ swr, options }` instead, where `swr` adds
+A required query or header, the operation's own or one its path item declares for every operation
+under it, makes the request options required, in the hook as in treaty. A query's `options` are
+part of its key, headers excluded; a mutation honors a `mutationKey` of your own over the generated
+one. SWR hooks take `{ swr, options }` instead, where `swr` adds
 `swrKey` (replaces the generated key) and `enabled` (a `false` turns the key into `null`), and
 return the key they used beside SWR's result.
 

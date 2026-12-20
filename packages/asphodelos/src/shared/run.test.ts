@@ -809,3 +809,75 @@ describe('makeJob — the extension keys of paths and responses', () => {
     expect(run.read('src/eden.ts')).toContain('export async function getThing(')
   })
 })
+
+// A path item declares parameters for every operation under it. The app routes them, so every other
+// generator reads them too: the hooks, which require the options a required query or header makes
+// Eden require; the app's type, which a client of it is typed by; the mock, which answers 404 for a
+// path parameter's sentinel.
+describe('makeJob — the parameters a path item declares for its operations', () => {
+  const INHERITED = {
+    openapi: '3.0.3',
+    info: { title: 'Inherited', version: '1.0.0' },
+    paths: {
+      '/user/file-actions/copy': {
+        parameters: [
+          { in: 'query', name: 'path', required: true, schema: { type: 'string' } },
+          { $ref: '#/components/parameters/tenant' },
+        ],
+        post: {
+          operationId: 'copyFile',
+          responses: { '204': { description: 'Copied' } },
+        },
+      },
+      '/assets/{id}': {
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'integer' } }],
+        get: {
+          operationId: 'getAsset',
+          responses: {
+            '200': {
+              description: 'OK',
+              content: { 'application/json': { schema: { type: 'string' } } },
+            },
+            '404': { description: 'Not Found' },
+          },
+        },
+      },
+    },
+    components: {
+      parameters: {
+        tenant: { in: 'header', name: 'x-tenant', required: true, schema: { type: 'string' } },
+      },
+    },
+  } as unknown as OpenAPI
+
+  it('every generator reads them, as the app routes them', async () => {
+    const run = await runJobs(
+      {
+        output: 'src/index.ts',
+        types: { output: 'src/types.ts' },
+        mock: { output: 'src/mock.ts' },
+        client: { output: 'src/client.ts', baseUrl: { env: 'API_URL', source: 'process.env' } },
+        swr: { output: 'src/swr.ts' },
+        'tanstack-query': { output: 'src/tanstack-query.ts' },
+      },
+      undefined,
+      '.',
+      INHERITED,
+    )
+    const copy = "Parameters<(typeof client.user)['file-actions']['copy']['post']>[1]"
+    // The mutation's variables require the options, the query and the header Eden requires …
+    expect(run.read('src/swr.ts')).toContain(`options: ${copy}`)
+    expect(run.read('src/swr.ts')).not.toContain(`options?: ${copy}`)
+    expect(run.read('src/tanstack-query.ts')).toContain(`options: ${copy}`)
+    expect(run.read('src/tanstack-query.ts')).not.toContain(`options?: ${copy}`)
+    // … the app's type carries them …
+    const types = run.read('src/types.ts')
+    expect(types).toContain('query: { path: string }')
+    expect(types).toContain("headers: { 'x-tenant': string }")
+    expect(types).toContain('params: { id: number }')
+    // … and the mock answers 404 for the path parameter declared beside the operation.
+    expect(run.read('src/mock.ts')).toContain(
+      "if (prefer.key === undefined && c.params['id'] === '2147483647') return c.status(404)",
+    )
+  })
+})

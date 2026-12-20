@@ -91,6 +91,27 @@ export const app = new Elysia()
       },
     },
   )
+  // The document declares `dir` and `x-tenant` on the path item, for both operations.
+  .get(
+    '/files',
+    ({ query }) => {
+      requestLog.push(`GET /files?dir=${query.dir}`)
+      return ['a.txt']
+    },
+    {
+      query: t.Object({ dir: t.String() }),
+      headers: t.Object({ 'x-tenant': t.String() }),
+      response: { 200: t.Array(t.String()) },
+    },
+  )
+  .post(
+    '/files',
+    ({ query, status }) => {
+      requestLog.push(`POST /files?dir=${query.dir}`)
+      return status(204)
+    },
+    { query: t.Object({ dir: t.String() }), headers: t.Object({ 'x-tenant': t.String() }) },
+  )
   .get('/slow', async ({ request }) => {
     requestLog.push('GET /slow')
     await new Promise((resolve) => {
