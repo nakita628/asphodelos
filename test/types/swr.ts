@@ -4,9 +4,11 @@ import type { Key } from 'swr'
 import {
   getGetUsersIdKey,
   getGetUsersKey,
+  useGetFiles,
   useGetUsers,
   useImmutableGetUsers,
   useInfiniteGetItems,
+  usePostFiles,
   usePostUsers,
 } from '../__generated__/swr/hooks.js'
 import { assertType } from './assert.js'
@@ -73,4 +75,17 @@ export function infiniteAssertions() {
   })
   assertType<Equal<NonNullable<typeof infinite.data>[number]['items'], string[]>>(true)
   return { infinite }
+}
+
+// `/files` declares a required query and a required header on its path item, for both operations:
+// the request options they make Eden require are required by the hooks too, where an optional one
+// would hand Eden `undefined`.
+export function pathItemParameterAssertions() {
+  const files = useGetFiles({ options: { query: { dir: 'docs' }, headers: { 'x-tenant': 't' } } })
+  type FilesArgument = Parameters<typeof useGetFiles>[0]
+  assertType<Equal<IsAssignable<Omit<FilesArgument, 'options'>, FilesArgument>, false>>(true)
+  const copy = usePostFiles()
+  type CopyVariables = Parameters<typeof copy.trigger>[0]
+  assertType<Equal<IsAssignable<Omit<CopyVariables, 'options'>, CopyVariables>, false>>(true)
+  return { files, copy }
 }
