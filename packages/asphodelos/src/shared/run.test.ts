@@ -671,3 +671,80 @@ describe('makeJob — schema keys that differ only in case', () => {
     expect(mock).toContain('return mockUser2()')
   })
 })
+
+// Every section of `components` names its consts by the pascal-cased key, so `Id` and `id` both
+// exported `IdParamsSchema`, as in a telephony API's document. The second key of any section is
+// renamed once, over the whole document, like a schema's; a security scheme in every requirement
+// that names it as well.
+describe('makeJob — component keys that differ only in case', () => {
+  const COLLIDING = {
+    openapi: '3.0.0',
+    info: { title: 'Telephony', version: '2.0.0' },
+    security: [{ BearerAuth: [] }],
+    paths: {
+      '/numbers/{id}': {
+        get: {
+          operationId: 'getNumber',
+          security: [{ bearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/id' }],
+          responses: { '200': { description: 'OK' }, '401': { description: 'Unauthorized' } },
+        },
+      },
+      '/porting/{id}': {
+        get: {
+          operationId: 'getPorting',
+          parameters: [{ $ref: '#/components/parameters/Id' }],
+          responses: { '200': { description: 'OK' } },
+        },
+      },
+    },
+    components: {
+      parameters: {
+        Id: { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        id: {
+          name: 'id',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', example: '1293384261075731499' },
+        },
+      },
+      securitySchemes: {
+        BearerAuth: { type: 'http', scheme: 'bearer' },
+        bearerAuth: { type: 'http', scheme: 'bearer' },
+      },
+    },
+  } as unknown as OpenAPI
+
+  it('exports the second key by its suffixed name, and every generator follows', async () => {
+    const run = await runJobs(
+      { output: 'src/index.ts', mock: { output: 'src/mock.ts' } },
+      undefined,
+      '.',
+      COLLIDING,
+    )
+    const parameters = run.read('src/components/parameters.ts')
+    expect(parameters).toContain("export const IdParamsSchema = t.String({ format: 'uuid' })")
+    expect(parameters).toContain(
+      "export const Id2ParamsSchema = t.String({ example: '1293384261075731499' })",
+    )
+    const schemes = run.read('src/components/securitySchemes.ts')
+    expect(schemes).toContain('export const BearerAuthSecurityScheme = ')
+    expect(schemes).toContain('export const BearerAuth2SecurityScheme = ')
+    // The requirement that named `bearerAuth` names the scheme written for it …
+    expect(run.read('src/modules/numbers/index.ts')).toContain('security: [{ BearerAuth2: [] }]')
+    // … and the mock still finds it, to answer 401 without a credential.
+    expect(run.read('src/mock.ts')).toContain('if (!c.headers.authorization) return c.status(401)')
+  })
+
+  it('writes each key of a split section to a file of its own', async () => {
+    const run = await runJobs(
+      { output: 'src/index.ts', components: { parameters: { output: 'src/params', split: true } } },
+      undefined,
+      '.',
+      COLLIDING,
+    )
+    expect(run.read('src/params/id.ts')).toContain('export const IdParamsSchema = ')
+    expect(run.read('src/params/id2.ts')).toContain('export const Id2ParamsSchema = ')
+    expect(run.read('src/params/index.ts')).toBe("export * from './id'\nexport * from './id2'\n")
+  })
+})

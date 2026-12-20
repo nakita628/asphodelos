@@ -469,7 +469,9 @@ you type — and the CLI checks the rest when it runs:
   schema's in another case is written to the first free `<name><n>.ts` (`index2.ts`) instead.
 - Schema keys that differ only in case (`User`, `user`) would share a const: the first keeps
   `UserSchema`, the next is written as `User2Schema` — in `user2.ts` when split — and every
-  generator names it so: a `$ref` to it, its model, its type (`User2`) and its mock.
+  generator names it so: a `$ref` to it, its model, its type (`User2`) and its mock. The keys of
+  every other section are told apart the same way (`Id`, `id` are `IdParamsSchema`,
+  `Id2ParamsSchema`), and a security scheme is renamed in every requirement that names it.
 - A split directory belongs to the generator: every run empties its `.ts` files before refilling
   it, so an entry that leaves the document does not leave an orphaned file behind. Subdirectories,
   other files and the single-file outputs of other generators are left alone.

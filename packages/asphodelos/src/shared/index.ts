@@ -24,7 +24,7 @@ import {
   schemas,
   securitySchemes,
   types,
-  uniqueSchemaKeys,
+  uniqueComponentKeys,
 } from '../core/index.js'
 import { GenerateError } from '../error/index.js'
 import { readdir, unlink } from '../fsp/index.js'
@@ -192,8 +192,8 @@ function viewFrom(
 }
 
 export function makeJob(document: OpenAPI, config: Config) {
-  // Schema keys that differ only in case are told apart once, here, for every generator.
-  const openAPI = uniqueSchemaKeys(document)
+  // Component keys that differ only in case are told apart once, here, for every generator.
+  const openAPI = uniqueComponentKeys(document)
   const { client: clientConfig, eden: edenConfig } = config
   const appOutput = config.output ?? 'src/index.ts'
   const baseDir = posix.normalize(posix.dirname(appOutput))
