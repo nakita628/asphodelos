@@ -115,7 +115,7 @@ describe('schemasCode — mutually recursive (SCC size > 1)', () => {
         C: { type: 'object', properties: { a: { $ref: '#/components/schemas/A' } } },
       }),
     ).toBe(
-      'const CModule=t.Module({C:t.Object({"a":t.Optional(t.Ref("A"))}),B:t.Object({"c":t.Optional(t.Ref("C"))}),A:t.Object({"b":t.Optional(t.Ref("B"))})})\n\nexport const CSchema=CModule.Import("C")\n\nexport const BSchema=CModule.Import("B")\n\nexport const ASchema=CModule.Import("A")',
+      'const CModule=t.Module({"C":t.Object({"a":t.Optional(t.Ref("A"))}),"B":t.Object({"c":t.Optional(t.Ref("C"))}),"A":t.Object({"b":t.Optional(t.Ref("B"))})})\n\nexport const CSchema=CModule.Import("C")\n\nexport const BSchema=CModule.Import("B")\n\nexport const ASchema=CModule.Import("A")',
     )
   })
 

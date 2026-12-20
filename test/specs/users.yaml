@@ -74,6 +74,46 @@ paths:
       responses:
         '204':
           description: No Content
+  # Eden treaty reads a `subscribe` key as its WebSocket, and a key spelled like a method the path
+  # above answers (`delete` under `DELETE /users/{id}`) as that method: no chain of properties
+  # reaches these two, so they have no hook. `post` is a key like any other under a path that
+  # answers no POST, so its hooks call `client.users(params).post.post`.
+  /users/{id}/subscribe:
+    post:
+      operationId: subscribeUser
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Subscribed
+  /users/{id}/delete:
+    post:
+      operationId: deleteUserLater
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Scheduled
+  /users/{id}/post:
+    post:
+      operationId: postUser
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Posted
   /items:
     get:
       operationId: listItems

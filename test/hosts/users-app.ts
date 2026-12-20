@@ -61,6 +61,19 @@ export const app = new Elysia()
     requestLog.push(`DELETE /users/${params.id}`)
     return status(204)
   })
+  // The document's `subscribe`, `delete` and `post` segments under `/users/{id}`.
+  .post('/users/:id/subscribe', ({ params, status }) => {
+    requestLog.push(`POST /users/${params.id}/subscribe`)
+    return status(204)
+  })
+  .post('/users/:id/delete', ({ params, status }) => {
+    requestLog.push(`POST /users/${params.id}/delete`)
+    return status(204)
+  })
+  .post('/users/:id/post', ({ params, status }) => {
+    requestLog.push(`POST /users/${params.id}/post`)
+    return status(204)
+  })
   .get(
     '/items',
     ({ query }) => {

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,7 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { fileSystemLayer } from '../../fsp/index.js'
+import type { OpenAPI } from '../../openapi/index.js'
 import { parseOpenAPI } from '../../openapi/index.js'
 import { elysia } from './index.js'
 
@@ -200,5 +201,72 @@ export type App = typeof app
     const afterRegeneration = await readFile(appPath, 'utf8')
     expect(afterRegeneration.includes('console.log')).toBe(false)
     expect(afterRegeneration.includes('if (import.meta.main)')).toBe(true)
+  })
+})
+
+// A path Elysia cannot route is left out with a warning. A document whose every operation is left
+// out that way still declares them, so it still gets its app — with no module — and the run goes
+// on; only a document that declares no operation at all has nothing to generate.
+describe('elysia — a document whose every operation is left out', () => {
+  const cwdBefore = process.cwd()
+  let workdir: string
+
+  beforeEach(() => {
+    workdir = mkdtempSync(path.join(tmpdir(), 'asphodelos-app-left-out-'))
+    process.chdir(workdir)
+  })
+
+  afterEach(() => {
+    process.chdir(cwdBefore)
+    rmSync(workdir, { recursive: true, force: true })
+  })
+
+  const ok = { '200': { description: 'ok' } }
+  const name = [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }]
+
+  it('writes the app with no module, and answers with what happened', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = await Effect.runPromise(
+        elysia({
+          openapi: '3.0.0',
+          info: { title: 'IAM Credentials', version: 'v1' },
+          paths: {
+            '/v1/{name}:generateAccessToken': { post: { parameters: name, responses: ok } },
+            '/v1/{name}:signBlob': { post: { parameters: name, responses: ok } },
+          },
+        } as unknown as OpenAPI).pipe(Effect.provide(fileSystemLayer)),
+      )
+      expect(result).toBe('Generated the app with no module, every operation being left out → src/')
+      expect(await readFile(path.join(workdir, 'src', 'index.ts'), 'utf8')).toBe(
+        `import { Elysia } from 'elysia'
+
+export const app = new Elysia()
+
+if (import.meta.main) {
+  app.listen(3000)
+  console.log(\`🦊 Elysia is running at \${app.server?.hostname}:\${app.server?.port}\`)
+}
+`,
+      )
+      expect(warn.mock.calls.map(([message]) => String(message))).toStrictEqual([
+        "[asphodelos] path '/v1/{name}:generateAccessToken' has static text after a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+        "[asphodelos] path '/v1/{name}:signBlob' has static text after a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('still fails a document that declares no operation', async () => {
+    const error = await Effect.runPromise(
+      elysia({
+        openapi: '3.0.0',
+        info: { title: 'Components only', version: '1' },
+        paths: { '/empty': {} },
+        components: { schemas: { A: { type: 'string' } } },
+      } as unknown as OpenAPI).pipe(Effect.provide(fileSystemLayer), Effect.flip),
+    )
+    expect(error.message).toBe('no operations found in OpenAPI document')
   })
 })

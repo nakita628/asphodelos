@@ -9,6 +9,7 @@ import {
   operationsByResource,
   resolveOperationId,
   resourceName,
+  treatyReachable,
   withoutExtensionKeys,
 } from './openapi.js'
 
@@ -272,6 +273,108 @@ describe('operationsByResource', () => {
     } as OpenAPI
     const result = operationsByResource(api)
     expect([...result.keys()]).toStrictEqual(['root'])
+  })
+})
+
+// Treaty types a key named `subscribe` as its WebSocket, and a key spelled like a method the path
+// above answers as that method: a route at or under such a segment has no chain of properties to
+// it. The keys are this file's own, as each is warned about once per process.
+describe('treatyReachable', () => {
+  const ok = { responses: { '200': { description: 'OK' } } } as const
+  const reachableIn = (paths: OpenAPI['paths'], basePath = '', extra: Partial<OpenAPI> = {}) => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const reachable = treatyReachable(
+        { openapi: '3.1.0', info: { title: 'Treaty', version: '1' }, paths, ...extra },
+        basePath,
+      )
+      const keys = Object.keys(paths ?? {})
+      return {
+        left: keys.filter((key) => !reachable(key)),
+        again: keys.filter((key) => !reachable(key)),
+        warnings: warn.mock.calls.map(([message]) => message),
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  }
+
+  it("leaves out a key with a 'subscribe' segment, wherever it is, warning once per key", () => {
+    const { left, again, warnings } = reachableIn({
+      '/treaty-ws/{account}/subscribe': { post: ok },
+      '/treaty-ws/subscribe/{id}/items': { get: ok },
+      '/treaty-ws/subscriber': { get: ok },
+      '/treaty-ws/{subscribe}': { get: ok },
+      '/treaty-ws/Subscribe': { get: ok },
+    })
+    expect(left).toStrictEqual([
+      '/treaty-ws/{account}/subscribe',
+      '/treaty-ws/subscribe/{id}/items',
+    ])
+    expect(again).toStrictEqual(left)
+    expect(warnings).toStrictEqual([
+      "[asphodelos] path '/treaty-ws/{account}/subscribe' has a segment named 'subscribe', which Eden treaty reads as its WebSocket; it is left out of the Eden wrappers and the hooks",
+      "[asphodelos] path '/treaty-ws/subscribe/{id}/items' has a segment named 'subscribe', which Eden treaty reads as its WebSocket; it is left out of the Eden wrappers and the hooks",
+    ])
+  })
+
+  it('leaves out a key at or under a segment spelled like a method its parent answers', () => {
+    const { left, warnings } = reachableIn({
+      '/treaty-things/{id}': { post: ok, get: ok },
+      '/treaty-things/{thing}/post': { post: ok },
+      '/treaty-things/{id}/post/comments': { get: ok },
+      '/treaty-things/{id}/get/{uuid}': { get: ok },
+      '/treaty-things/{id}/delete': { post: ok },
+      '/treaty-things/{id}/Post': { post: ok },
+      '/treaty-things/{post}/items': { get: ok },
+      '/treaty-trailing/': { patch: ok },
+      '/treaty-trailing/patch': { get: ok },
+    })
+    expect(left).toStrictEqual([
+      '/treaty-things/{thing}/post',
+      '/treaty-things/{id}/post/comments',
+      '/treaty-things/{id}/get/{uuid}',
+      '/treaty-trailing/patch',
+    ])
+    expect(warnings).toContain(
+      "[asphodelos] path '/treaty-things/{thing}/post' has a segment named 'post' under a path that answers POST, which Eden treaty reads as that method; it is left out of the Eden wrappers and the hooks",
+    )
+  })
+
+  it("reads the root, the app's prefix, a path item's $ref and the webhooks as the app routes them", () => {
+    const atRoot = reachableIn({ '/': { get: ok }, '/get': { get: ok }, '/head': { get: ok } })
+    expect(atRoot.left).toStrictEqual(['/get'])
+    const prefixed = reachableIn(
+      { '/': { options: ok }, '/options/all': { get: ok } },
+      '/treaty-api',
+    )
+    expect(prefixed.left).toStrictEqual(['/options/all'])
+    const referenced = reachableIn(
+      {
+        '/treaty-ref': { $ref: '#/components/pathItems/Put' },
+        '/treaty-ref/put': { get: ok },
+        '/treaty-hooks/newPet/post': { get: ok },
+      },
+      '',
+      {
+        components: { pathItems: { Put: { put: ok } } },
+        webhooks: { newPet: { post: ok } },
+      },
+    )
+    expect(referenced.left).toStrictEqual(['/treaty-ref/put'])
+    const webhook = reachableIn({ '/webhooks/treatyPet/post': { get: ok } }, '', {
+      webhooks: { treatyPet: { post: ok } },
+    })
+    expect(webhook.left).toStrictEqual(['/webhooks/treatyPet/post'])
+  })
+
+  // A key the app leaves out registers no route, so it shadows nothing.
+  it('reads a key the app does not route as answering nothing', () => {
+    const { left } = reachableIn({
+      '/treaty-skip/{id}?beta=true': { post: ok },
+      '/treaty-skip/{id}/post': { get: ok },
+    })
+    expect(left).toStrictEqual([])
   })
 })
 

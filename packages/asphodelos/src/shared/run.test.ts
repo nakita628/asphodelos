@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -516,6 +516,82 @@ describe('makeJob — every job actually runs', () => {
 
 // Keys that differ only in case share a pascal-cased name, and every generator names a schema by
 // its key. The second key is renamed once, over the whole document, so they all name it alike.
+// Treaty types a key named `subscribe` as its WebSocket, and a key spelled like a method the path
+// above answers as that method, so no chain of properties reaches a route at or under such a
+// segment. The app routes it; the Eden wrappers and the hooks leave it out, with one warning per key
+// for every job of the run.
+describe('makeJob — the paths Eden treaty cannot reach', () => {
+  const ok = {
+    '200': {
+      description: 'OK',
+      content: {
+        'application/json': { schema: { type: 'object', properties: { id: { type: 'string' } } } },
+      },
+    },
+  } as const
+  const SHADOWED = {
+    openapi: '3.0.0',
+    info: { title: 'Shadowed', version: '1.0.0' },
+    paths: {
+      '/financial_connections/accounts/{account}/subscribe': {
+        post: { operationId: 'subscribeAccount', responses: ok },
+      },
+      '/outbound_payments/{id}': { post: { operationId: 'updatePayment', responses: ok } },
+      '/outbound_payments/{id}/post': { post: { operationId: 'postPayment', responses: ok } },
+      '/mining/burns': { get: { operationId: 'listBurns', responses: ok } },
+      '/mining/burns/get/{uuid}': { get: { operationId: 'getBurn', responses: ok } },
+      '/apps/secrets/delete': { post: { operationId: 'deleteSecret', responses: ok } },
+    },
+  } as unknown as OpenAPI
+
+  it('routes them in the app and leaves them out of the Eden wrappers and the hooks', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const run = await runJobs(
+        {
+          output: 'src/index.ts',
+          client: { output: 'src/client.ts', baseUrl: { env: 'API_URL', source: 'process.env' } },
+          eden: { output: 'src/eden.ts' },
+          swr: { output: 'src/swr.ts' },
+          'tanstack-query': { output: 'src/tanstack-query.ts' },
+        },
+        undefined,
+        '.',
+        SHADOWED,
+      )
+      expect(run.read('src/modules/financialConnections/index.ts')).toContain(
+        "'/financial_connections/accounts/:account/subscribe'",
+      )
+      expect(run.read('src/modules/outboundPayments/index.ts')).toContain(
+        "'/outbound_payments/:id/post'",
+      )
+      expect(run.read('src/modules/mining/index.ts')).toContain("'/mining/burns/get/:uuid'")
+      const eden = run.read('src/eden.ts')
+      expect(eden).toContain('export async function updatePayment(')
+      expect(eden).toContain('export async function listBurns(')
+      // A segment spelled like a method its parent does not answer is a property like any other.
+      expect(eden).toContain('export async function deleteSecret(')
+      expect(eden).not.toContain('subscribeAccount')
+      expect(eden).not.toContain('postPayment')
+      expect(eden).not.toContain('getBurn')
+      for (const hooks of [run.read('src/swr.ts'), run.read('src/tanstack-query.ts')]) {
+        expect(hooks).not.toContain('subscribe')
+        expect(hooks).not.toContain('.post.post(')
+        expect(hooks).not.toContain("['get']>")
+        expect(hooks).not.toContain('getFinancialConnectionsKey')
+        expect(hooks).toContain('client.apps.secrets.delete.post(')
+      }
+      expect(warn.mock.calls.map(([message]) => message)).toStrictEqual([
+        "[asphodelos] path '/financial_connections/accounts/{account}/subscribe' has a segment named 'subscribe', which Eden treaty reads as its WebSocket; it is left out of the Eden wrappers and the hooks",
+        "[asphodelos] path '/outbound_payments/{id}/post' has a segment named 'post' under a path that answers POST, which Eden treaty reads as that method; it is left out of the Eden wrappers and the hooks",
+        "[asphodelos] path '/mining/burns/get/{uuid}' has a segment named 'get' under a path that answers GET, which Eden treaty reads as that method; it is left out of the Eden wrappers and the hooks",
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
 describe('makeJob — schema keys that differ only in case', () => {
   const COLLIDING = {
     openapi: '3.1.0',
