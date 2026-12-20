@@ -14,6 +14,7 @@ import type {
 import { pascalCase, resourcePrefix, toSafeIdentifier } from '../utils/index.js'
 import {
   canonicalParamNames,
+  elysiaPath,
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
@@ -33,8 +34,9 @@ function makePrefixKeyCode(prefix: string): string {
 // Only the path keys the app routes have hooks, so only theirs name a prefix.
 export function makePrefixKeyCodes(openAPI: OpenAPI, basePath: string): readonly string[] {
   const prefixes = new Set<string>()
+  const reachable = treatyReachable(openAPI, basePath)
   const hookPaths = Object.keys(openAPI.paths ?? {}).filter(
-    (pathStr) => isElysiaRoutePath(pathStr) && isTreatyPath(pathStr),
+    (pathStr) => isElysiaRoutePath(pathStr) && isTreatyPath(pathStr) && reachable(pathStr),
   )
   for (const pathStr of hookPaths) {
     const seg = resourcePrefix(`${basePath}${pathStr}`)
@@ -224,6 +226,78 @@ function resolvePathItem(pathItem: PathItem, api: OpenAPI) {
   const m = /^#\/components\/pathItems\/(.+)$/u.exec(pathItem.$ref)
   const target = m?.[1] ? api.components?.pathItems?.[decodeURIComponent(m[1])] : undefined
   return target ?? pathItem
+}
+
+// The keys of treaty's route tree a path key walks, one per segment, under the app's prefix; a
+// trailing slash adds none, as Elysia registers `/users/` as `/users`.
+function treatySegments(pathKey: string, basePath: string) {
+  return elysiaPath(`${basePath}${pathKey}`).split('/').filter(Boolean)
+}
+
+// A node of treaty's route tree, its parameters folded together: treaty calls one whatever its name.
+function treatyNode(segments: readonly string[]) {
+  return segments.map((segment) => (segment.startsWith(':') ? ':' : segment)).join('/')
+}
+
+// The methods the app answers at each node of treaty's tree: its paths and its webhooks.
+function treatyMethods(openAPI: OpenAPI, basePath: string) {
+  const routes = [
+    ...Object.entries(openAPI.paths ?? {}).filter(([pathKey]) => isElysiaRoutePath(pathKey)),
+    ...Object.entries(openAPI.webhooks ?? {}).map(
+      ([event, item]) => [`/webhooks/${event}`, item] as const,
+    ),
+  ]
+  return routes.reduce((methods, [pathKey, pathItem]) => {
+    if (!pathItem) return methods
+    const resolved = resolvePathItem(pathItem, openAPI)
+    const node = treatyNode(treatySegments(pathKey, basePath))
+    const answered = methods.get(node) ?? new Set<string>()
+    for (const method of HTTP_METHODS) if (resolved[method]) answered.add(method)
+    return methods.set(node, answered)
+  }, new Map<string, Set<string>>())
+}
+
+// Why treaty has no chain of properties to a route, or `null` when it has one.
+function treatyShadow(
+  segments: readonly string[],
+  methods: ReadonlyMap<string, ReadonlySet<string>>,
+) {
+  const segment = segments.find(
+    (seg, i) =>
+      !seg.startsWith(':') &&
+      (seg === 'subscribe' || methods.get(treatyNode(segments.slice(0, i)))?.has(seg) === true),
+  )
+  if (segment === undefined) return null
+  return segment === 'subscribe'
+    ? "has a segment named 'subscribe', which Eden treaty reads as its WebSocket"
+    : `has a segment named '${segment}' under a path that answers ${segment.toUpperCase()}, which Eden treaty reads as that method`
+}
+
+const warnedShadowKeys = new Set<string>()
+
+/**
+ * A test of whether Eden treaty reaches a path key through its chain of properties.
+ *
+ * Treaty types a key named `subscribe` as its WebSocket, whatever the route behind it, and a key
+ * spelled like a method the path above it answers (`post` under `POST /things/{id}`, `get` under
+ * `GET /`) as that method, so a route at or under such a segment (`/accounts/{account}/subscribe`,
+ * `/things/{id}/post`) has no chain of properties to it, and its wrapper and hooks would not
+ * type-check. The app routes such a key, but it is left out of the Eden wrappers and the hooks,
+ * with a warning once per key.
+ */
+export function treatyReachable(openAPI: OpenAPI, basePath: string) {
+  const methods = treatyMethods(openAPI, basePath)
+  return (pathKey: string) => {
+    const reason = treatyShadow(treatySegments(pathKey, basePath), methods)
+    if (reason === null) return true
+    if (!warnedShadowKeys.has(pathKey)) {
+      warnedShadowKeys.add(pathKey)
+      console.warn(
+        `[asphodelos] path '${pathKey}' ${reason}; it is left out of the Eden wrappers and the hooks`,
+      )
+    }
+    return false
+  }
 }
 
 /**
