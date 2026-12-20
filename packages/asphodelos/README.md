@@ -621,6 +621,10 @@ export default defineConfig({
 
 ## Vendor Extensions (x-\*)
 
+An `x-` key among the paths, among an operation's responses or among a callback's expressions is
+an extension, not an entry, and is skipped whatever it holds: it is not routed as a path, nor
+answered as a status.
+
 ### Custom Validation Error Messages
 
 Attach a custom error message with `x-<jsonSchemaKeyword>-message`, one extension per keyword.

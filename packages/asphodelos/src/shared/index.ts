@@ -29,6 +29,7 @@ import {
 import { GenerateError } from '../error/index.js'
 import { readdir, unlink } from '../fsp/index.js'
 import { makeImportPath } from '../helper/code.js'
+import { withoutExtensionKeys } from '../helper/openapi.js'
 import type { OpenAPI } from '../openapi/index.js'
 
 /**
@@ -192,8 +193,9 @@ function viewFrom(
 }
 
 export function makeJob(document: OpenAPI, config: Config) {
-  // Component keys that differ only in case are told apart once, here, for every generator.
-  const openAPI = uniqueComponentKeys(document)
+  // The extension keys among the paths, responses and callbacks are dropped, and component keys
+  // that differ only in case are told apart, once, here, for every generator.
+  const openAPI = uniqueComponentKeys(withoutExtensionKeys(document))
   const { client: clientConfig, eden: edenConfig } = config
   const appOutput = config.output ?? 'src/index.ts'
   const baseDir = posix.normalize(posix.dirname(appOutput))

@@ -1,5 +1,5 @@
 import type { TypeboxCtx } from '../generator/typebox/index.js'
-import { isReference, isSecurityArray } from '../guard/index.js'
+import { isRecord, isReference, isSecurityArray } from '../guard/index.js'
 import type {
   Components,
   OpenAPI,
@@ -21,6 +21,98 @@ import {
   renameOperationParams,
 } from './path-params.js'
 import { bodyInfo, makeParamsSchema, responseInfo } from './schema.js'
+
+// The fields of a path item that hold one operation each.
+const OPERATION_FIELDS = [
+  'get',
+  'put',
+  'post',
+  'delete',
+  'options',
+  'head',
+  'patch',
+  'trace',
+  'query',
+] as const
+
+function mapValues<T, R>(map: { readonly [k: string]: T }, read: (value: T) => R) {
+  return Object.fromEntries(Object.entries(map).map(([key, value]) => [key, read(value)]))
+}
+
+// A map the specification lets carry extensions beside its entries: an `x-` key there is one,
+// whatever it holds (`null`, a number, an object with a `get`), and not an entry.
+function withoutExtensions<T>(map: { readonly [k: string]: T }) {
+  return Object.fromEntries(Object.entries(map).filter(([key]) => !key.startsWith('x-')))
+}
+
+// A path key written with nothing after it parses as `null`, which stays for the readers to skip.
+function readPathItems<T extends PathItem | null>(map: { readonly [k: string]: T }) {
+  return mapValues(map, (pathItem) => (isRecord(pathItem) ? readPathItem(pathItem) : pathItem))
+}
+
+type Callback = NonNullable<Operation['callbacks']>[string]
+
+function readCallback(callback: Callback): Callback {
+  if (!isRecord(callback) || isReference(callback)) return callback
+  return readPathItems(withoutExtensions(callback))
+}
+
+function readOperation(operation: Operation): Operation {
+  return {
+    ...operation,
+    ...(isRecord(operation.responses) ? { responses: withoutExtensions(operation.responses) } : {}),
+    ...(isRecord(operation.callbacks)
+      ? { callbacks: mapValues(operation.callbacks, readCallback) }
+      : {}),
+  }
+}
+
+function readPathItem(pathItem: PathItem): PathItem {
+  const operations = OPERATION_FIELDS.flatMap((field) => {
+    const operation = pathItem[field]
+    return isRecord(operation) ? [[field, readOperation(operation)] as const] : []
+  })
+  return {
+    ...pathItem,
+    ...Object.fromEntries(operations),
+    ...(isRecord(pathItem.additionalOperations)
+      ? { additionalOperations: mapValues(pathItem.additionalOperations, readOperation) }
+      : {}),
+  }
+}
+
+/**
+ * `openAPI` without the specification extensions its paths, responses and callbacks carry beside
+ * their entries: a key that starts with `x-` there is an extension, not a path, a status or a
+ * callback expression. Every generator walks these maps entry by entry, so an extension left in
+ * would be routed as a path, answered as a status, or read as an object when it is `null`.
+ *
+ * The webhooks map and the sections of `components` keep every key: theirs are names, and `x-`
+ * begins a name like any other.
+ *
+ * @see https://spec.openapis.org/oas/v3.1.1.html#specification-extensions
+ */
+export function withoutExtensionKeys(openAPI: OpenAPI): OpenAPI {
+  const { components } = openAPI
+  return {
+    ...openAPI,
+    ...(isRecord(openAPI.paths) ? { paths: readPathItems(withoutExtensions(openAPI.paths)) } : {}),
+    ...(isRecord(openAPI.webhooks) ? { webhooks: readPathItems(openAPI.webhooks) } : {}),
+    ...(isRecord(components)
+      ? {
+          components: {
+            ...components,
+            ...(isRecord(components.pathItems)
+              ? { pathItems: readPathItems(components.pathItems) }
+              : {}),
+            ...(isRecord(components.callbacks)
+              ? { callbacks: mapValues(components.callbacks, readCallback) }
+              : {}),
+          },
+        }
+      : {}),
+  }
+}
 
 /**
  * Generates prefix-only query-key getters (`get<Prefix>Key() => ['<prefix>']`)
