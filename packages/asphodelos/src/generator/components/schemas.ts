@@ -101,10 +101,14 @@ function resolveUniqueNames(keys: readonly string[]): ReadonlyMap<string, string
   ).map
 }
 
-// What a schema carries as data rather than as schemas: a `$ref` member in there is a value.
-// A link's `parameters` and `requestBody` are runtime expressions or literal values, and an `x-`
-// extension is the user's own data.
-const DATA_KEYS = new Set(['example', 'examples', 'default', 'enum', 'const', 'links'])
+// What a schema carries as data rather than as schemas: a `$ref` member in there is a value. An
+// `x-` extension is the user's own data too.
+const DATA_KEYS = new Set(['example', 'default', 'enum', 'const'])
+
+// The maps whose entries are a `$ref` or a value that is data: an example's `value`, a link's
+// `parameters` and `requestBody`, which are runtime expressions or literal values. Only an entry
+// that is itself a `$ref` is followed. A schema's `examples`, a list, is data as it stands.
+const DATA_MAPS = new Set(['examples', 'links'])
 
 // The members that map a name to an object — a schema's (`properties`), an operation's
 // (`responses`, `content`), the document's (`paths`, the sections of `components`): their keys are
@@ -132,34 +136,53 @@ const NAMED_KEYS = new Set([
   'mediaTypes',
 ])
 
-// The key a `$ref` names in `components.schemas` (the empty key too), and the pointer past it
-// (`/properties/x`). A `$ref` that does not decode names none.
+// The sections of `components`. Every one names its consts `<pascalCase(key)><suffix>`, so two keys
+// that differ only in case or punctuation (`Id`, `id`) would declare one const twice.
+const COMPONENT_SECTIONS = [
+  'schemas',
+  'responses',
+  'parameters',
+  'examples',
+  'requestBodies',
+  'headers',
+  'securitySchemes',
+  'links',
+  'callbacks',
+  'pathItems',
+  'mediaTypes',
+] as const
+
+/** Per section of `components`, each key that is renamed, with the name it is renamed to. */
+type Renamed = ReadonlyMap<string, ReadonlyMap<string, string>>
+
+// The section and the key a `$ref` names in `components` (the empty key too), and the pointer past
+// it (`/properties/x`). A `$ref` that does not decode names none.
 function refTarget($ref: string) {
-  const m = /^#\/components\/schemas\/([^/]*)(\/.*)?$/u.exec($ref)
-  if (m?.[1] === undefined) return undefined
+  const m = /^#\/components\/([^/]+)\/([^/]*)(\/.*)?$/u.exec($ref)
+  if (m?.[1] === undefined || m[2] === undefined) return undefined
   try {
-    return { key: decodeURIComponent(m[1]), rest: m[2] ?? '' }
+    return { section: m[1], key: decodeURIComponent(m[2]), rest: m[3] ?? '' }
   } catch {
     return undefined
   }
 }
 
 // A `$ref` string into a renamed key, pointed at its new key.
-function renameRef($ref: string, renamed: ReadonlyMap<string, string>) {
+function renameRef($ref: string, renamed: Renamed) {
   const target = refTarget($ref)
-  const to = target === undefined ? undefined : renamed.get(target.key)
+  const to = target === undefined ? undefined : renamed.get(target.section)?.get(target.key)
   return to === undefined || target === undefined
     ? undefined
-    : `#/components/schemas/${encodeURIComponent(to)}${target.rest}`
+    : `#/components/${target.section}/${encodeURIComponent(to)}${target.rest}`
 }
 
 // A discriminator's `mapping` value or `defaultMapping` names a schema by a `$ref` or its bare key.
-function renameTarget(target: unknown, renamed: ReadonlyMap<string, string>) {
+function renameTarget(target: unknown, renamed: Renamed) {
   if (typeof target !== 'string') return target
-  return renameRef(target, renamed) ?? renamed.get(target) ?? target
+  return renameRef(target, renamed) ?? renamed.get('schemas')?.get(target) ?? target
 }
 
-function renameDiscriminator(discriminator: object, renamed: ReadonlyMap<string, string>) {
+function renameDiscriminator(discriminator: object, renamed: Renamed) {
   return Object.fromEntries(
     Object.entries(discriminator).map(([key, member]: readonly [string, unknown]) => {
       if (key === 'defaultMapping') return [key, renameTarget(member, renamed)]
@@ -178,14 +201,50 @@ function renameDiscriminator(discriminator: object, renamed: ReadonlyMap<string,
   )
 }
 
-function renameRefs<T>(value: T, renamed: ReadonlyMap<string, string>, named?: boolean): T
-function renameRefs(value: unknown, renamed: ReadonlyMap<string, string>, named = false): unknown {
+// An entry of `examples` or `links` that is a `$ref`, pointed at its new key; any other is data.
+function renameDataMap(map: object, renamed: Renamed) {
+  return Object.fromEntries(
+    Object.entries(map).map(([name, entry]: readonly [string, unknown]) => {
+      if (typeof entry !== 'object' || entry === null || !('$ref' in entry)) return [name, entry]
+      const { $ref } = entry
+      const to = typeof $ref === 'string' ? renameRef($ref, renamed) : undefined
+      return [name, to === undefined ? entry : { ...entry, $ref: to }]
+    }),
+  )
+}
+
+// A security requirement names its schemes by their keys in `components.securitySchemes`, so a
+// renamed scheme is renamed there too: the mock looks a scheme up by the name a requirement gives.
+function renameRequirements(requirements: readonly unknown[], renamed: Renamed) {
+  const schemes = renamed.get('securitySchemes')
+  if (schemes === undefined) return requirements
+  return requirements.map((requirement) =>
+    typeof requirement === 'object' && requirement !== null && !Array.isArray(requirement)
+      ? Object.fromEntries(
+          Object.entries(requirement).map(([name, scopes]: readonly [string, unknown]) => [
+            schemes.get(name) ?? name,
+            scopes,
+          ]),
+        )
+      : requirement,
+  )
+}
+
+function renameRefs<T>(value: T, renamed: Renamed, named?: boolean): T
+function renameRefs(value: unknown, renamed: Renamed, named = false): unknown {
   if (Array.isArray(value)) return value.map((item: unknown) => renameRefs(item, renamed))
   if (typeof value !== 'object' || value === null) return value
   return Object.fromEntries(
     Object.entries(value).map(([key, member]: readonly [string, unknown]) => {
       if (named) return [key, renameRefs(member, renamed)]
       if (DATA_KEYS.has(key) || key.startsWith('x-')) return [key, member]
+      if (DATA_MAPS.has(key)) {
+        const isMap = typeof member === 'object' && member !== null && !Array.isArray(member)
+        return [key, isMap ? renameDataMap(member, renamed) : member]
+      }
+      if (key === 'security' && Array.isArray(member)) {
+        return [key, renameRequirements(member, renamed)]
+      }
       if (
         key === 'discriminator' &&
         typeof member === 'object' &&
@@ -202,39 +261,59 @@ function renameRefs(value: unknown, renamed: ReadonlyMap<string, string>, named 
   )
 }
 
-// The keys that need a suffix to stay unique, each with the unique name it is renamed to.
-function renamedKeys(schemas: { readonly [k: string]: Schema }): ReadonlyMap<string, string> {
+// The keys of a section that need a suffix to stay unique, each with the unique name it is
+// renamed to.
+function renamedKeys(section: { readonly [k: string]: unknown }): ReadonlyMap<string, string> {
   return new Map(
-    [...resolveUniqueNames(Object.keys(schemas))].filter(
+    [...resolveUniqueNames(Object.keys(section))].filter(
       ([key, unique]) => pascalCase(key) !== unique,
     ),
   )
 }
 
+function renamedSections(components: OpenAPI['components']): Renamed {
+  return new Map(
+    COMPONENT_SECTIONS.flatMap((section) => {
+      const entries = components?.[section]
+      const keys = entries ? renamedKeys(entries) : new Map<string, string>()
+      return keys.size > 0 ? [[section, keys] as const] : []
+    }),
+  )
+}
+
 /**
- * `openAPI` with every schema key that needs a suffix to stay unique (`user` beside `User`)
- * renamed to its unique name (`User2`), and every `$ref` to it — in a schema, a response, a
- * request body, a parameter, a discriminator's mapping — pointed at the new key. Every generator
- * names a schema by its key, each in its own place: the const and the type, a rendered `$ref`,
- * an import, a model, a mock. Made once over the document they all read, the rename has them
- * name the same schema by the same name. A document without colliding keys is returned as it is.
+ * `openAPI` with every key of a section of `components` that needs a suffix to stay unique (`user`
+ * beside `User`, `id` beside `Id`) renamed to its unique name (`User2`, `Id2`), and every `$ref` to
+ * it — in a schema, a response, a request body, a parameter list, a path item, a discriminator's
+ * mapping — pointed at the new key. A renamed security scheme is renamed in every security
+ * requirement too, which names a scheme by its key. Every generator names a component by its key,
+ * each in its own place: the const and the type, a rendered `$ref`, an import, a model, a mock.
+ * Made once over the document they all read, the rename has them name the same component by the
+ * same name. A document without colliding keys is returned as it is.
  */
-export function uniqueSchemaKeys(openAPI: OpenAPI): OpenAPI {
-  const schemas = openAPI.components?.schemas
-  const renamed = schemas ? renamedKeys(schemas) : new Map<string, string>()
-  if (!schemas || renamed.size === 0) return openAPI
+export function uniqueComponentKeys(openAPI: OpenAPI): OpenAPI {
+  const renamed = renamedSections(openAPI.components)
+  if (renamed.size === 0) return openAPI
   const { components, ...rest } = renameRefs(openAPI, renamed)
   return {
     ...rest,
-    components: {
-      ...components,
-      schemas: Object.fromEntries(
-        Object.entries(components?.schemas ?? {}).map(([key, schema]) => [
-          renamed.get(key) ?? key,
-          schema,
-        ]),
-      ),
-    },
+    components: Object.fromEntries(
+      Object.entries(components ?? {}).map(([section, entries]: readonly [string, unknown]) => {
+        const keys = renamed.get(section)
+        if (keys === undefined || typeof entries !== 'object' || entries === null) {
+          return [section, entries]
+        }
+        return [
+          section,
+          Object.fromEntries(
+            Object.entries(entries).map(([key, entry]: readonly [string, unknown]) => [
+              keys.get(key) ?? key,
+              entry,
+            ]),
+          ),
+        ]
+      }),
+    ),
   }
 }
 
@@ -249,11 +328,12 @@ export function uniqueSchemaKeys(openAPI: OpenAPI): OpenAPI {
 export function uniqueSchemas(schemas: { readonly [k: string]: Schema }): {
   readonly [k: string]: Schema
 } {
-  const renamed = renamedKeys(schemas)
-  if (renamed.size === 0) return schemas
+  const keys = renamedKeys(schemas)
+  if (keys.size === 0) return schemas
+  const renamed: Renamed = new Map([['schemas', keys]])
   return Object.fromEntries(
     Object.entries(schemas).map(([key, schema]) => [
-      renamed.get(key) ?? key,
+      keys.get(key) ?? key,
       renameRefs(schema, renamed),
     ]),
   )

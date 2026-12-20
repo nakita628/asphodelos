@@ -8,7 +8,7 @@ import { Value } from '@sinclair/typebox/value'
 import { parseSync } from 'oxc-parser'
 
 import type { OpenAPI, Schema } from '../../openapi/index.js'
-import { schemasCode, uniqueSchemaKeys, uniqueSchemas } from './schemas.js'
+import { schemasCode, uniqueComponentKeys, uniqueSchemas } from './schemas.js'
 
 describe('schemasCode — empty / single', () => {
   it('returns empty string for undefined', () => {
@@ -357,7 +357,7 @@ describe('schemasCode — keys that differ only in case', () => {
 
 // Every generator names a schema by its key, so the rename is made once over the whole document:
 // the key in `components.schemas`, and every `$ref` to it wherever the document holds one.
-describe('uniqueSchemaKeys', () => {
+describe('uniqueComponentKeys', () => {
   const ref = { $ref: '#/components/schemas/user' } as const
   const to = { $ref: '#/components/schemas/User2' } as const
   const document = (schema: object, example: object) =>
@@ -393,7 +393,7 @@ describe('uniqueSchemaKeys', () => {
     }) as unknown as OpenAPI
 
   it('renames the key and every $ref to it, and leaves examples as the data they are', () => {
-    const renamed = uniqueSchemaKeys(document(ref, ref))
+    const renamed = uniqueComponentKeys(document(ref, ref))
     const expected = document(to, ref)
     expect(renamed).toStrictEqual({
       ...expected,
@@ -436,7 +436,7 @@ describe('uniqueSchemaKeys', () => {
         },
       },
     } as unknown as OpenAPI
-    const renamed = uniqueSchemaKeys(doc)
+    const renamed = uniqueComponentKeys(doc)
     expect(renamed.security).toStrictEqual([{ mapping: ['read'] }])
     expect(renamed.servers).toStrictEqual(doc.servers)
     expect(renamed.components?.schemas?.Form).toStrictEqual({
@@ -524,7 +524,7 @@ describe('uniqueSchemaKeys', () => {
         links: { Self: { operationId: 's', parameters: { id: ref } } },
       },
     } as unknown as OpenAPI
-    const renamed = uniqueSchemaKeys(doc)
+    const renamed = uniqueComponentKeys(doc)
     expect(renamed.paths).toStrictEqual(doc.paths)
     expect(renamed.components?.links).toStrictEqual(doc.components?.links)
   })
@@ -536,9 +536,185 @@ describe('uniqueSchemaKeys', () => {
       paths: {},
       components: { schemas: { User: { type: 'string' }, user_profile: { type: 'string' } } },
     } as unknown as OpenAPI
-    expect(uniqueSchemaKeys(plain)).toBe(plain)
+    expect(uniqueComponentKeys(plain)).toBe(plain)
     const bare = { openapi: '3.1.0', info: { title: 'Bare', version: '1' }, paths: {} } as OpenAPI
-    expect(uniqueSchemaKeys(bare)).toBe(bare)
+    expect(uniqueComponentKeys(bare)).toBe(bare)
+  })
+})
+
+// Every section of `components` names its consts by `pascalCase(key)`, so `Id` and `id` would both
+// export `IdParamsSchema`, as in a telephony API's document. The second key of any section is
+// renamed like a schema's.
+describe('uniqueComponentKeys — the other sections of components', () => {
+  it('renames a parameter key and every $ref to it, in a path item, an operation and a component', () => {
+    const doc = {
+      openapi: '3.0.0',
+      info: { title: 'Parameters', version: '1' },
+      paths: {
+        '/a/{id}': {
+          parameters: [{ $ref: '#/components/parameters/id' }],
+          get: {
+            parameters: [
+              { $ref: '#/components/parameters/Id' },
+              { $ref: '#/components/parameters/id' },
+            ],
+            responses: {},
+          },
+        },
+      },
+      components: {
+        parameters: {
+          Id: { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          id: { name: 'id', in: 'query', schema: { type: 'integer' } },
+          Alias: { $ref: '#/components/parameters/id' },
+        },
+        pathItems: { Shared: { parameters: [{ $ref: '#/components/parameters/id' }] } },
+      },
+    } as unknown as OpenAPI
+    const renamed = uniqueComponentKeys(doc)
+    expect(Object.keys(renamed.components?.parameters ?? {})).toStrictEqual(['Id', 'Id2', 'Alias'])
+    expect(renamed.components?.parameters?.Id2).toStrictEqual(doc.components?.parameters?.id)
+    expect(renamed.components?.parameters?.Alias as unknown).toStrictEqual({
+      $ref: '#/components/parameters/Id2',
+    })
+    expect(renamed.paths?.['/a/{id}']).toStrictEqual({
+      parameters: [{ $ref: '#/components/parameters/Id2' }],
+      get: {
+        parameters: [
+          { $ref: '#/components/parameters/Id' },
+          { $ref: '#/components/parameters/Id2' },
+        ],
+        responses: {},
+      },
+    })
+    expect(renamed.components?.pathItems?.Shared).toStrictEqual({
+      parameters: [{ $ref: '#/components/parameters/Id2' }],
+    })
+  })
+
+  // A requirement names a scheme by its key, so it follows the rename, and the mock, which looks
+  // a scheme up by that name, still finds it.
+  it('renames a security scheme key in every requirement that names it', () => {
+    const doc = {
+      openapi: '3.0.0',
+      info: { title: 'Security', version: '1' },
+      security: [{ BearerAuth: [] }],
+      paths: {
+        '/a': {
+          get: { security: [{ bearerAuth: [] }, { other: ['read'] }], responses: {} },
+        },
+      },
+      components: {
+        securitySchemes: {
+          BearerAuth: { type: 'http', scheme: 'bearer' },
+          bearerAuth: { type: 'http', scheme: 'bearer' },
+          other: { type: 'apiKey', in: 'header', name: 'x-key' },
+        },
+      },
+    } as unknown as OpenAPI
+    const renamed = uniqueComponentKeys(doc)
+    expect(Object.keys(renamed.components?.securitySchemes ?? {})).toStrictEqual([
+      'BearerAuth',
+      'BearerAuth2',
+      'other',
+    ])
+    expect(renamed.security).toStrictEqual([{ BearerAuth: [] }])
+    expect(renamed.paths?.['/a']?.get?.security).toStrictEqual([
+      { BearerAuth2: [] },
+      { other: ['read'] },
+    ])
+  })
+
+  it('renames the keys of every other section, following a $ref in examples and links only', () => {
+    const doc = {
+      openapi: '3.2.0',
+      info: { title: 'Sections', version: '1' },
+      paths: {
+        '/a': {
+          $ref: '#/components/pathItems/item',
+        },
+        '/b': {
+          post: {
+            requestBody: { $ref: '#/components/requestBodies/body' },
+            callbacks: { onEvent: { $ref: '#/components/callbacks/hook' } },
+            responses: {
+              '200': { $ref: '#/components/responses/ok' },
+              '201': {
+                description: 'created',
+                headers: { Rate: { $ref: '#/components/headers/rate' } },
+                links: {
+                  Next: { $ref: '#/components/links/next' },
+                  Inline: { operationId: 'x', parameters: { id: '#/components/links/next' } },
+                },
+                content: {
+                  'application/json': {
+                    examples: {
+                      One: { $ref: '#/components/examples/sample' },
+                      Two: { value: { $ref: '#/components/examples/sample' } },
+                    },
+                  },
+                  'text/plain': { $ref: '#/components/mediaTypes/text' },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        responses: { Ok: { description: 'a' }, ok: { description: 'b' } },
+        examples: { Sample: { value: 1 }, sample: { value: 2 } },
+        requestBodies: { Body: { content: {} }, body: { content: {} } },
+        headers: { Rate: { schema: { type: 'integer' } }, rate: { schema: { type: 'number' } } },
+        links: { Next: { operationId: 'a' }, next: { operationId: 'b' } },
+        callbacks: { Hook: {}, hook: {} },
+        pathItems: { Item: {}, item: {} },
+        mediaTypes: { Text: { schema: { type: 'string' } }, text: { schema: {} } },
+      },
+    } as unknown as OpenAPI
+    const renamed = uniqueComponentKeys(doc)
+    expect(
+      Object.fromEntries(
+        Object.entries(renamed.components ?? {}).map(([section, entries]) => [
+          section,
+          Object.keys(entries as object),
+        ]),
+      ),
+    ).toStrictEqual({
+      responses: ['Ok', 'Ok2'],
+      examples: ['Sample', 'Sample2'],
+      requestBodies: ['Body', 'Body2'],
+      headers: ['Rate', 'Rate2'],
+      links: ['Next', 'Next2'],
+      callbacks: ['Hook', 'Hook2'],
+      pathItems: ['Item', 'Item2'],
+      mediaTypes: ['Text', 'Text2'],
+    })
+    expect(renamed.paths?.['/a']).toStrictEqual({ $ref: '#/components/pathItems/Item2' })
+    const read = {
+      requestBody: { $ref: '#/components/requestBodies/Body2' },
+      callbacks: { onEvent: { $ref: '#/components/callbacks/Hook2' } },
+      responses: {
+        '200': { $ref: '#/components/responses/Ok2' },
+        '201': {
+          description: 'created',
+          headers: { Rate: { $ref: '#/components/headers/Rate2' } },
+          links: {
+            Next: { $ref: '#/components/links/Next2' },
+            Inline: { operationId: 'x', parameters: { id: '#/components/links/next' } },
+          },
+          content: {
+            'application/json': {
+              examples: {
+                One: { $ref: '#/components/examples/Sample2' },
+                Two: { value: { $ref: '#/components/examples/sample' } },
+              },
+            },
+            'text/plain': { $ref: '#/components/mediaTypes/Text2' },
+          },
+        },
+      },
+    } as unknown as NonNullable<NonNullable<OpenAPI['paths']>[string]>['post']
+    expect(renamed.paths?.['/b']?.post).toStrictEqual(read)
   })
 })
 

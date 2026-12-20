@@ -11,7 +11,7 @@ import type { Components, Schema } from '../../openapi/index.js'
 import { pascalCase, uncapitalize } from '../../utils/index.js'
 
 // The rename every generator's document goes through before its jobs are made.
-export { uniqueSchemaKeys } from '../../generator/components/index.js'
+export { uniqueComponentKeys } from '../../generator/components/index.js'
 
 function baseFileNameOf(group: readonly { name: string; schema: Schema }[]) {
   return uncapitalize(group.map((member) => member.name).toSorted()[0] ?? 'schema')
