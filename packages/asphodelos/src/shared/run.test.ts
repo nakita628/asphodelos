@@ -672,3 +672,64 @@ describe('makeJob — component keys that differ only in case', () => {
     expect(run.read('src/params/index.ts')).toBe("export * from './id'\nexport * from './id2'\n")
   })
 })
+
+// Paths and responses may carry specification extensions beside their entries. Every generator
+// walks those maps entry by entry, so an extension is dropped once, before any of them reads it:
+// it is neither routed as a path nor answered as a status.
+describe('makeJob — the extension keys of paths and responses', () => {
+  const EXTENDED = {
+    openapi: '3.0.0',
+    info: { title: 'Thing API', version: '0.0.0' },
+    paths: {
+      'x-an-extension-null': null,
+      'x-an-extension-primitive': 1,
+      'x-an-extension-object': {
+        get: { responses: { default: { description: 'this is an extension, not a path' } } },
+      },
+      '/thing': {
+        get: {
+          operationId: 'getThing',
+          responses: {
+            '200': {
+              description: 'OK',
+              content: { 'application/json': { schema: { type: 'string' } } },
+            },
+            'x-an-extension-null': null,
+            'x-an-extension-object': { description: '' },
+          },
+        },
+      },
+    },
+  } as unknown as OpenAPI
+
+  it('every generator reads the paths and the responses without them', async () => {
+    const run = await runJobs(
+      {
+        output: 'src/index.ts',
+        types: { output: 'src/types.ts' },
+        mock: { output: 'src/mock.ts' },
+        client: { output: 'src/lib/client.ts', baseUrl: { env: 'API_URL' } },
+        eden: { output: 'src/eden.ts' },
+        swr: { output: 'src/swr.ts' },
+      },
+      undefined,
+      '.',
+      EXTENDED,
+    )
+    expect(run.exists('src/modules/thing/index.ts')).toBe(true)
+    expect(run.exists('src/modules/xAnExtensionObject')).toBe(false)
+    const thing = run.read('src/modules/thing/index.ts')
+    expect(thing).toContain(".get('/thing'")
+    expect(thing).toContain('response: { 200: ThingModel.getThingResponse200 }')
+    for (const file of [
+      'src/index.ts',
+      'src/types.ts',
+      'src/mock.ts',
+      'src/eden.ts',
+      'src/swr.ts',
+    ]) {
+      expect(run.read(file)).not.toContain('x-an-extension')
+    }
+    expect(run.read('src/eden.ts')).toContain('export async function getThing(')
+  })
+})

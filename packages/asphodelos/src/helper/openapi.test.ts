@@ -8,6 +8,7 @@ import {
   operationsByResource,
   resolveOperationId,
   resourceName,
+  withoutExtensionKeys,
 } from './openapi.js'
 
 describe('resolveOperationId', () => {
@@ -402,5 +403,102 @@ describe('makeRoute', () => {
 
     const withoutBody: Operation = { operationId: 'op', responses: {} }
     expect(makeRoute('post', '/x', withoutBody).route.bodyRef).toBeUndefined()
+  })
+})
+
+// Paths, responses and callbacks may carry specification extensions beside their entries; an `x-`
+// key there is not a path, a status or a callback expression, whatever it holds.
+describe('withoutExtensionKeys', () => {
+  const ok = { description: 'ok' }
+
+  it('drops the extension keys of paths, whatever they hold', () => {
+    const openAPI = {
+      paths: {
+        'x-null': null,
+        'x-number': 1,
+        'x-array': [],
+        'x-object': { get: { responses: { default: ok } } },
+        '/thing': { get: { responses: { default: ok } } },
+        '/empty': null,
+      },
+    } as unknown as OpenAPI
+    expect(withoutExtensionKeys(openAPI).paths).toStrictEqual({
+      '/thing': { get: { responses: { default: ok } } },
+      '/empty': null,
+    })
+  })
+
+  it('drops the extension keys of every operation’s responses, the path item’s other fields kept', () => {
+    const openAPI = {
+      paths: {
+        '/thing': {
+          parameters: [{ name: 'q', in: 'query' }],
+          'x-on-the-path-item': true,
+          post: {
+            'x-on-the-operation': true,
+            responses: { '200': ok, 'x-null': null, 'x-object': { description: '' }, default: ok },
+          },
+          trace: { responses: { 'x-null': null, '200': ok } },
+          additionalOperations: { COPY: { responses: { 'x-null': null, '201': ok } } },
+        },
+      },
+    } as unknown as OpenAPI
+    // The extensions of the path item and of the operation are theirs, not entries of a map.
+    const read = {
+      '/thing': {
+        parameters: [{ name: 'q', in: 'query' }],
+        'x-on-the-path-item': true,
+        post: { 'x-on-the-operation': true, responses: { '200': ok, default: ok } },
+        trace: { responses: { '200': ok } },
+        additionalOperations: { COPY: { responses: { '201': ok } } },
+      },
+    } as unknown as OpenAPI['paths']
+    expect(withoutExtensionKeys(openAPI).paths).toStrictEqual(read)
+  })
+
+  it('drops the extension keys of callbacks, in an operation and in components', () => {
+    const callback = {
+      'x-null': null,
+      '{$request.body#/url}': { post: { responses: { 'x-null': null, '200': ok } } },
+    }
+    const read = { '{$request.body#/url}': { post: { responses: { '200': ok } } } }
+    const openAPI = {
+      paths: {
+        '/subscribe': {
+          post: {
+            responses: { '201': ok },
+            callbacks: { onEvent: callback, linked: { $ref: '#/components/callbacks/OnEvent' } },
+          },
+        },
+      },
+      components: { callbacks: { OnEvent: callback } },
+    } as unknown as OpenAPI
+    const result = withoutExtensionKeys(openAPI)
+    expect(result.paths?.['/subscribe']?.post?.callbacks).toStrictEqual({
+      onEvent: read,
+      linked: { $ref: '#/components/callbacks/OnEvent' },
+    })
+    expect(result.components?.callbacks).toStrictEqual({ OnEvent: read })
+  })
+
+  it('reads the operations of webhooks and component path items, and keeps every key they are named by', () => {
+    const item = { post: { responses: { 'x-null': null, '200': ok } } }
+    const openAPI = {
+      webhooks: { 'x-named-like-an-extension': item },
+      components: {
+        pathItems: { 'x-shared': item },
+        schemas: { 'x-schema': { type: 'string' } },
+      },
+    } as unknown as OpenAPI
+    const result = withoutExtensionKeys(openAPI)
+    const read = { post: { responses: { '200': ok } } }
+    expect(result.webhooks).toStrictEqual({ 'x-named-like-an-extension': read })
+    expect(result.components?.pathItems).toStrictEqual({ 'x-shared': read })
+    expect(result.components?.schemas).toStrictEqual({ 'x-schema': { type: 'string' } })
+  })
+
+  it('leaves a document without paths, webhooks or components as it is', () => {
+    const openAPI = { openapi: '3.1.0', info: { title: 't', version: '1' } } as OpenAPI
+    expect(withoutExtensionKeys(openAPI)).toStrictEqual(openAPI)
   })
 })
