@@ -33,6 +33,32 @@ export function jsonSchema(
   return content?.['application/json']?.schema
 }
 
+/**
+ * The JSON media type of a content map: `application/json` first, then any structured `+json`
+ * suffix (`application/problem+json`, `application/vnd.api+json`).
+ */
+export function jsonMediaType(content: { readonly [k: string]: unknown } | undefined) {
+  const types = Object.keys(content ?? {})
+  return types.includes('application/json')
+    ? 'application/json'
+    : types.find((type) => /^application\/(?:[\w.-]+\+)?json(?:;|$)/u.test(type))
+}
+
+/**
+ * The schema of a response's JSON content. A response declared only as a `+json` subtype carries
+ * JSON as much as `application/json` does, so it is validated by its schema rather than as void.
+ */
+export function jsonResponseSchema(
+  content:
+    | {
+        readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
+      }
+    | undefined,
+) {
+  const mediaType = jsonMediaType(content)
+  return mediaType === undefined ? undefined : content?.[mediaType]?.schema
+}
+
 const BODY_MEDIA_PRIORITY = [
   'application/json',
   'multipart/form-data',
@@ -170,7 +196,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
 }
 
 export function responseInfo(response: Responses) {
-  const schema = jsonSchema(response.content)
+  const schema = jsonResponseSchema(response.content)
   if (!schema) return { void: true }
   const ref = wholeRefName(schema)
   return ref ? { ref } : { inline: schema }
