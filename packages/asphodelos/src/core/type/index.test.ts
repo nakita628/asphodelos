@@ -123,6 +123,12 @@ describe('schemaToTs', () => {
     expect(schemaToTs({ $ref: '#/components/schemas/Other' })).toBe('Other')
   })
 
+  it('keeps nullable beside a $ref as (T | null)', () => {
+    expect(schemaToTs({ $ref: '#/components/schemas/Other', nullable: true })).toBe(
+      '(Other | null)',
+    )
+  })
+
   it('sanitizes hyphenated component names through pascalCase', () => {
     expect(schemaToTs({ $ref: '#/components/schemas/My-Schema' })).toBe('MySchema')
   })
