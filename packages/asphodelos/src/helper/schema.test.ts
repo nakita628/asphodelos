@@ -109,6 +109,13 @@ describe('bodyInfo', () => {
     ).toStrictEqual({ ref: 'Pet' })
   })
 
+  it('returns { inline } for a nullable $ref, so the body also accepts null', () => {
+    const schema = { $ref: '#/components/schemas/Pet', nullable: true } as const
+    expect(
+      bodyInfo(op({ content: { 'application/json': { schema } } } satisfies RequestBody)),
+    ).toStrictEqual({ inline: schema })
+  })
+
   it('returns { inline } when the json schema is an inline shape', () => {
     expect(
       bodyInfo(
@@ -749,6 +756,13 @@ describe('responseInfo', () => {
         content: { 'application/json': { schema: { $ref: '#/components/schemas/Pet' } } },
       }),
     ).toStrictEqual({ ref: 'Pet' })
+  })
+
+  it('returns { inline } for a nullable $ref, so the response also accepts null', () => {
+    const schema = { $ref: '#/components/schemas/Pet', nullable: true } as const
+    expect(
+      responseInfo({ description: 'r', content: { 'application/json': { schema } } }),
+    ).toStrictEqual({ inline: schema })
   })
 
   it('returns { inline } for an inline schema', () => {

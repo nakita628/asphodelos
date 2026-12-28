@@ -1006,17 +1006,28 @@ const NULLABLE_REF_DOCUMENT = {
         ],
         responses: { '200': { description: 'ok' } },
       },
+      post: {
+        operationId: 'nullableRefBody',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/Pet', nullable: true } },
+          },
+        },
+        responses: { '201': { description: 'ok' } },
+      },
     },
   },
   components: {
     schemas: {
       Level: { type: 'integer', minimum: 0 },
       Label: { type: 'string' },
+      Pet: { type: 'object', required: ['name'], properties: { name: { type: 'string' } } },
     },
   },
 } as const satisfies OpenAPI
 
-describe('nullable $ref read from text', () => {
+describe('nullable $ref', () => {
   const built = generateOnce(NULLABLE_REF_DOCUMENT)
 
   async function get(url: string) {
@@ -1042,6 +1053,14 @@ describe('nullable $ref read from text', () => {
     expect(await res.json()).toStrictEqual({ level: 3, label: 'x' })
     expect((await get('/nullable-ref?level=-1&label=x')).status).toBe(422)
     expect((await get('/nullable-ref?level=word&label=x')).status).toBe(422)
+  })
+
+  it('accepts null for a JSON body that is a nullable reference to an object', async () => {
+    const app = await (await built()).mount('nullableRef')
+    const post = (body: unknown) => app.handle(jsonRequest('/nullable-ref', body))
+    expect((await post(null)).status).not.toBe(422)
+    expect((await post({ name: 'Rex' })).status).not.toBe(422)
+    expect((await post({ name: 1 })).status).toBe(422)
   })
 })
 
