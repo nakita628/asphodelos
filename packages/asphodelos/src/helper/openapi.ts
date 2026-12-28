@@ -252,6 +252,33 @@ export type Route = {
   callbacks?: { readonly [k: string]: unknown }
 }
 
+/** The statuses Elysia names (its `StatusMap`), which a response range is expanded into. */
+const ELYSIA_STATUSES = [
+  100, 101, 102, 103, 200, 201, 202, 203, 204, 205, 206, 207, 208, 300, 301, 302, 303, 304, 307,
+  308, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417,
+  418, 420, 421, 422, 423, 424, 425, 426, 428, 429, 431, 451, 500, 501, 502, 503, 504, 505, 506,
+  507, 508, 510, 511,
+] as const
+
+/**
+ * Replaces a `1XX`…`5XX` response range with one entry per status in it, since Elysia validates a
+ * response by its exact status and reads a `'2XX'` key as no status at all. A status the operation
+ * declares itself keeps its own schema; the range covers the statuses Elysia names. The generated
+ * types expand it the same way.
+ */
+export function expandStatusRanges<T extends { readonly status: string }>(entries: readonly T[]) {
+  const declared = new Set(entries.map((entry) => entry.status))
+  return entries.flatMap((entry) => {
+    const range = /^([1-5])XX$/iu.exec(entry.status)?.[1]
+    if (range === undefined) return [entry]
+    const expanded: T[] = []
+    for (const status of ELYSIA_STATUSES.map(String)) {
+      if (status.startsWith(range) && !declared.has(status)) expanded.push({ ...entry, status })
+    }
+    return expanded
+  })
+}
+
 /**
  * Exported for its unit tests; nothing outside this module imports it.
  *
@@ -310,7 +337,7 @@ export function makeRoute(
     headersRef: headers ? synth('Headers') : undefined,
     cookieRef: cookie ? synth('Cookie') : undefined,
     bodyRef: body.ref ?? (body.inline ? synth('Body') : undefined),
-    responses: responsesAndInline.map((item) => item.entry),
+    responses: expandStatusRanges(responsesAndInline.map((item) => item.entry)),
     security,
     callbacks:
       operation.callbacks && Object.keys(operation.callbacks).length > 0

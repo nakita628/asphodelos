@@ -5,6 +5,7 @@ import { Effect } from 'effect'
 import { emit } from '../../emit/index.js'
 import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
+import { expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
 import { collectSchemaRefs, jsonResponseSchema, parameterSchema } from '../../helper/schema.js'
 import type {
@@ -205,14 +206,17 @@ function paramsTs(
 const VALIDATION_ERROR_TS = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
 
 function makeResponseTs(operation: Operation, components: OpenAPI['components']) {
-  const declared = Object.entries(operation.responses ?? {}).filter(
-    ([status]) => status !== 'default',
+  // A `2XX` range is one entry per status in it, as the generated route declares it.
+  const declared = expandStatusRanges(
+    Object.entries(operation.responses ?? {})
+      .filter(([status]) => status !== 'default')
+      .map(([status, resp]) => ({ status, resp })),
   )
-  const entries = declared.map(([status, resp]) => {
+  const entries = declared.map(({ status, resp }) => {
     const ts = responseContentTs(resp, components)
     return `${status}: ${ts}`
   })
-  if (!declared.some(([status]) => status === '422')) {
+  if (!declared.some(({ status }) => status === '422')) {
     entries.push(`422: ${VALIDATION_ERROR_TS}`)
   }
   return `{ ${entries.join('; ')} }`

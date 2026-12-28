@@ -461,6 +461,35 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     )
   })
 
+  it('expands a 2XX response range into the statuses in it, as the route does', () => {
+    const openAPI: OpenAPI = {
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: {
+        '/items': {
+          post: {
+            operationId: 'createItem',
+            responses: {
+              '201': {
+                description: 'Created',
+                content: { 'application/json': { schema: { type: 'integer' } } },
+              },
+              '2XX': {
+                description: 'OK',
+                content: { 'application/json': { schema: { type: 'string' } } },
+              },
+            },
+          },
+        },
+      },
+    }
+    const { appType } = makeAppType(openAPI)
+    expect(appType).toContain(
+      'response: { 201: number; 200: string; 202: string; 203: string; 204: string; 205: string; 206: string; 207: string; 208: string; 422: ',
+    )
+    expect(appType).not.toContain('2XX')
+  })
+
   it('prepends prefix segments to every route key', () => {
     const openAPI: OpenAPI = {
       openapi: '3.1.0',
