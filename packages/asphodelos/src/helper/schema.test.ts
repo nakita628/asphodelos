@@ -94,6 +94,15 @@ describe('jsonResponseSchema', () => {
     ).toStrictEqual({ type: 'string' })
   })
 
+  it('skips a JSON media type that declares no schema', () => {
+    expect(
+      jsonResponseSchema({
+        'application/json': {},
+        'application/problem+json': { schema: { type: 'integer' } },
+      }),
+    ).toStrictEqual({ type: 'integer' })
+  })
+
   it('returns the schema of a vendor +json media type', () => {
     expect(
       jsonResponseSchema({ 'application/vnd.example+json': { schema: { type: 'string' } } }),
