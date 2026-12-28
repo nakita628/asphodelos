@@ -12,6 +12,17 @@ describe('typebox', () => {
     expect(typebox({ $ref: '#/components/schemas/Pet' })).toBe('PetSchema')
   })
 
+  it('keeps nullable beside a $ref, so the generated validator also accepts null', () => {
+    expect(typebox({ $ref: '#/components/schemas/Pet', nullable: true })).toBe(
+      't.Union([PetSchema,t.Null()])',
+    )
+    const PetSchema = t.Object({ name: t.String() })
+    const schema = t.Union([PetSchema, t.Null()])
+    expect(Value.Check(schema, null)).toBe(true)
+    expect(Value.Check(schema, { name: 'Rex' })).toBe(true)
+    expect(Value.Check(schema, { name: 1 })).toBe(false)
+  })
+
   it('dispatches to string for type:string', () => {
     expect(typebox({ type: 'string', format: 'uuid' })).toBe('t.String({format:"uuid"})')
   })

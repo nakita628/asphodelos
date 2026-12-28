@@ -60,7 +60,8 @@ export function schemaToTs(schema: Schema | undefined): string {
   if (!schema) return 'unknown'
   if (schema.$ref) {
     const raw = schema.$ref.split('/').pop()
-    return raw ? tsName(decodeURIComponent(raw)) : 'unknown'
+    const name = raw ? tsName(decodeURIComponent(raw)) : 'unknown'
+    return isNullable(schema) && name !== 'unknown' ? `(${name} | null)` : name
   }
   const wrap = (inner: string) => (isNullable(schema) ? `(${inner} | null)` : inner)
   if ('const' in schema && schema.const !== undefined) return wrap(literalToTs(schema.const))

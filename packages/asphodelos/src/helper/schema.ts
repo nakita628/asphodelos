@@ -67,6 +67,15 @@ export function refSchemaName(s: Schema | undefined) {
 }
 
 /**
+ * The component a body or a response is, when the schema is nothing but a reference to it. A
+ * nullable reference is not: it also accepts `null`, so it is generated inline, around the
+ * component.
+ */
+function wholeRefName(s: Schema | undefined) {
+  return s?.nullable === true ? null : refSchemaName(s)
+}
+
+/**
  * The schema and media type of the request body, and how the body is read. A body that is a
  * component is referenced by name — except a form body, whose fields arrive as text: the
  * component is written for typed values, so the form takes a copy of its schema inlined and read
@@ -140,7 +149,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
   const picked = pickBodyMedia(body.content)
   if (!picked) return {}
   const { mediaType } = picked
-  const ref = refSchemaName(picked.schema)
+  const ref = wholeRefName(picked.schema)
   const isForm =
     mediaType === 'multipart/form-data' || mediaType === 'application/x-www-form-urlencoded'
   const component = ref && isForm ? components?.schemas?.[ref] : undefined
@@ -163,7 +172,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
 export function responseInfo(response: Responses) {
   const schema = jsonSchema(response.content)
   if (!schema) return { void: true }
-  const ref = refSchemaName(schema)
+  const ref = wholeRefName(schema)
   return ref ? { ref } : { inline: schema }
 }
 

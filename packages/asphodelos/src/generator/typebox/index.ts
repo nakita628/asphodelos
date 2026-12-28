@@ -93,7 +93,10 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   if (typeof rawTransform === 'string' && rawTransform.length > 0) {
     return readonly(wrap(brand(rawTransform, schema), schema, context), enabled)
   }
-  if (schema.$ref) return ref(schema)
+  // A reference keeps its own `nullable`: `{ $ref, nullable: true }` also accepts `null`. Where
+  // the value arrives as text, a scalar component is already copied in place (`inlineScalarRefs`),
+  // so the reference left here is an object, which never reads the word `null`.
+  if (schema.$ref) return wrap(ref(schema), schema, context)
   if (schema.allOf) return readonly(wrap(intersect(schema.allOf, schema), schema, context), enabled)
   if (schema.oneOf) return readonly(wrap(union(schema.oneOf, schema), schema, context), enabled)
   if (schema.anyOf) return readonly(wrap(union(schema.anyOf, schema), schema, context), enabled)
