@@ -1064,6 +1064,67 @@ describe('nullable $ref', () => {
   })
 })
 
+// A response declared only as a `+json` subtype is JSON all the same: it is validated by its
+// schema, not as void. A response with no content stays void.
+const VENDOR_JSON_DOCUMENT = {
+  openapi: '3.1.0',
+  info: { title: 'vendor json', version: '1.0.0' },
+  paths: {
+    '/items': {
+      get: {
+        operationId: 'getItem',
+        responses: {
+          '200': {
+            description: 'OK',
+            content: {
+              'application/vnd.example+json': {
+                schema: {
+                  type: 'object',
+                  required: ['name'],
+                  properties: { name: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+      },
+      delete: { operationId: 'deleteItem', responses: { '204': { description: 'gone' } } },
+    },
+  },
+} satisfies OpenAPI
+
+describe('vendor +json response', () => {
+  const built = generateOnce(VENDOR_JSON_DOCUMENT)
+
+  async function respond(value: unknown) {
+    const { dir } = await built()
+    const { ItemsModel } = (await import(path.join(dir, 'src/modules/items/model.ts'))) as {
+      ItemsModel: { readonly getItemResponse200: TSchema }
+    }
+    const app = new Elysia().get('/items', () => value as never, {
+      response: { 200: ItemsModel.getItemResponse200 },
+    })
+    return app.handle(new Request('http://localhost/items'))
+  }
+
+  it('accepts the body its schema describes', async () => {
+    const res = await respond({ name: 'Rex' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toStrictEqual({ name: 'Rex' })
+  })
+
+  it('rejects a body missing a required property', async () => {
+    expect((await respond({})).status).toBe(422)
+  })
+
+  it('keeps a response with no content void', async () => {
+    const { dir } = await built()
+    const source = await readFile(path.join(dir, 'src/modules/items/index.ts'), 'utf8')
+    expect(source).toContain('response: { 204: t.Void() }')
+    expect(source).toContain('response: { 200: ItemsModel.getItemResponse200 }')
+  })
+})
+
 describe('header / cookie / query parameter wiring', () => {
   const built = generateOnce({
     openapi: '3.1.0',

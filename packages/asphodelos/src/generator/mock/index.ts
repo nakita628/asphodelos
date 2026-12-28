@@ -2,6 +2,7 @@ import { isMediaWithSchema, isRecord, isReference } from '../../guard/index.js'
 import { nonExistentPathValue } from '../../helper/faker.js'
 import { HTTP_METHODS, resolveOperation } from '../../helper/index.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
+import { jsonMediaType } from '../../helper/schema.js'
 import type { Components, OpenAPI, Operation, Responses, Schema } from '../../openapi/index.js'
 import { collectSchemaRefs, makeMockFunctions, schemaToFaker } from '../faker/index.js'
 import type { FakerOptions } from '../faker/index.js'
@@ -100,16 +101,6 @@ function namedExamples(media: unknown, components: Components | undefined) {
   })
 }
 
-// The JSON media of a response: `application/json` first, then any `+json` suffix
-// (`application/problem+json`, `application/vnd.api+json`) — error responses are commonly
-// declared as problem+json, and would otherwise mock to an empty body.
-function jsonMediaType(content: Responses['content']) {
-  const types = Object.keys(content ?? {})
-  return types.includes('application/json')
-    ? 'application/json'
-    : types.find((type) => /^application\/(?:[\w.-]+\+)?json(?:;|$)/u.test(type))
-}
-
 type ResponseBody =
   | { readonly kind: 'empty'; readonly expr: '' }
   | { readonly kind: 'json'; readonly expr: string; readonly mediaType: string }
@@ -125,6 +116,8 @@ function responseBody(
 ): ResponseBody {
   const content = response?.content
   if (!content) return { kind: 'empty', expr: '' }
+  // Error responses are commonly declared as problem+json, and would otherwise mock to an empty
+  // body.
   const jsonType = jsonMediaType(content)
   const json = jsonType ? content[jsonType] : undefined
   if (jsonType && json) {
@@ -156,6 +149,8 @@ function defaultExample(
 ): unknown {
   const content = response?.content
   if (!useExamples || !content) return undefined
+  // Error responses are commonly declared as problem+json, and would otherwise mock to an empty
+  // body.
   const jsonType = jsonMediaType(content)
   return jsonType
     ? mediaExample(content[jsonType], components)
@@ -409,6 +404,8 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
         // `resolveOperation` has already followed a `$ref` (an unresolvable one is `{}`).
         const response: Responses = declared
         const content = response.content
+        // Error responses are commonly declared as problem+json, and would otherwise mock to an empty
+        // body.
         const jsonType = jsonMediaType(content)
         return {
           key: normalizeKey(rawKey),

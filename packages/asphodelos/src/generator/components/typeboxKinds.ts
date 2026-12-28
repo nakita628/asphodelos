@@ -1,5 +1,11 @@
 import { isReference } from '../../guard/index.js'
-import { jsonSchema, refIdent, schemaRefKinds, stringifiedRefKinds } from '../../helper/schema.js'
+import {
+  jsonResponseSchema,
+  jsonSchema,
+  refIdent,
+  schemaRefKinds,
+  stringifiedRefKinds,
+} from '../../helper/schema.js'
 import { readonly } from '../../helper/typebox.js'
 import type { Components, Header, Media, Parameter, Reference } from '../../openapi/index.js'
 import { pascalCase } from '../../utils/index.js'
@@ -38,7 +44,7 @@ export const responsesCode = makeCode<NonNullable<Components['responses']>[strin
   'ResponseSchema',
   (s) =>
     Object.entries(s).map(([name, response]) => {
-      const schema = jsonSchema(response.content)
+      const schema = jsonResponseSchema(response.content)
       return [name, schema ? typebox(schema) : 't.Void()'] as const
     }),
 )
@@ -46,7 +52,7 @@ export const responsesCode = makeCode<NonNullable<Components['responses']>[strin
 /** What `responsesCode` renders a `$ref` as: the schemas of the JSON content. */
 export function responsesRefKinds(section: Components['responses']) {
   return schemaRefKinds(
-    Object.values(section ?? {}).map((response) => jsonSchema(response.content)),
+    Object.values(section ?? {}).map((response) => jsonResponseSchema(response.content)),
   )
 }
 

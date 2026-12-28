@@ -5,6 +5,8 @@ import {
   bodyInfo,
   collectSchemaRefs,
   inlineScalarRefs,
+  jsonMediaType,
+  jsonResponseSchema,
   jsonSchema,
   makeParamsSchema,
   moduleComponentRefs,
@@ -51,6 +53,66 @@ describe('jsonSchema', () => {
 
   it('accepts entries that look like Reference (no schema field)', () => {
     expect(jsonSchema({ 'application/json': { $ref: '#/components/x' } })).toBeUndefined()
+  })
+})
+
+describe('jsonMediaType', () => {
+  it('prefers application/json over a +json subtype', () => {
+    expect(jsonMediaType({ 'application/problem+json': {}, 'application/json': {} })).toBe(
+      'application/json',
+    )
+  })
+
+  it('ranks application/json with parameters ahead of a +json subtype', () => {
+    expect(
+      jsonMediaType({
+        'application/problem+json': {},
+        'application/json; charset=utf-8': {},
+      }),
+    ).toBe('application/json; charset=utf-8')
+  })
+
+  it('falls back to a structured +json subtype', () => {
+    expect(jsonMediaType({ 'text/plain': {}, 'application/vnd.example+json': {} })).toBe(
+      'application/vnd.example+json',
+    )
+  })
+
+  it('returns undefined when no media type is JSON', () => {
+    expect(jsonMediaType({ 'application/xml': {} })).toBeUndefined()
+    expect(jsonMediaType(undefined)).toBeUndefined()
+  })
+})
+
+describe('jsonResponseSchema', () => {
+  it('returns the application/json schema ahead of a +json one', () => {
+    expect(
+      jsonResponseSchema({
+        'application/problem+json': { schema: { type: 'integer' } },
+        'application/json': { schema: { type: 'string' } },
+      }),
+    ).toStrictEqual({ type: 'string' })
+  })
+
+  it('skips a JSON media type that declares no schema', () => {
+    expect(
+      jsonResponseSchema({
+        'application/json': {},
+        'application/problem+json': { schema: { type: 'integer' } },
+      }),
+    ).toStrictEqual({ type: 'integer' })
+  })
+
+  it('returns the schema of a vendor +json media type', () => {
+    expect(
+      jsonResponseSchema({ 'application/vnd.example+json': { schema: { type: 'string' } } }),
+    ).toStrictEqual({ type: 'string' })
+  })
+
+  it('returns undefined when no media type is JSON', () => {
+    expect(
+      jsonResponseSchema({ 'application/xml': { schema: { type: 'string' } } }),
+    ).toBeUndefined()
   })
 })
 
@@ -747,6 +809,15 @@ describe('responseInfo', () => {
         content: { 'application/xml': { schema: { type: 'string' } } },
       }),
     ).toStrictEqual({ void: true })
+  })
+
+  it('returns { inline } for a vendor +json response', () => {
+    expect(
+      responseInfo({
+        description: 'vendor',
+        content: { 'application/vnd.example+json': { schema: { type: 'string' } } },
+      }),
+    ).toStrictEqual({ inline: { type: 'string' } })
   })
 
   it('returns { ref } for a $ref schema', () => {
