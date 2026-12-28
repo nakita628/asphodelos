@@ -983,6 +983,68 @@ describe('coercion', () => {
 // answering 200 and the constraint is simply never enforced. Each assertion below is one
 // parameter violated in isolation, so a mis-grouped `in:` shows up as a missing 422.
 
+const NULLABLE_REF_DOCUMENT = {
+  openapi: '3.1.0',
+  info: { title: 'nullable ref', version: '1.0.0' },
+  paths: {
+    '/nullable-ref': {
+      get: {
+        operationId: 'nullableRef',
+        parameters: [
+          {
+            name: 'level',
+            in: 'query',
+            required: true,
+            schema: { $ref: '#/components/schemas/Level', nullable: true },
+          },
+          {
+            name: 'label',
+            in: 'query',
+            required: true,
+            schema: { $ref: '#/components/schemas/Label', nullable: true },
+          },
+        ],
+        responses: { '200': { description: 'ok' } },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Level: { type: 'integer', minimum: 0 },
+      Label: { type: 'string' },
+    },
+  },
+} as const satisfies OpenAPI
+
+describe('nullable $ref read from text', () => {
+  const built = generateOnce(NULLABLE_REF_DOCUMENT)
+
+  async function get(url: string) {
+    const { dir } = await built()
+    const { NullableRefModel } = (await import(
+      path.join(dir, 'src/modules/nullableRef/model.ts')
+    )) as { NullableRefModel: { readonly [k: string]: never } }
+    const app = new Elysia().get('/nullable-ref', ({ query }) => query, {
+      query: NullableRefModel.nullableRefQuery,
+    })
+    return app.handle(new Request(`http://localhost${url}`))
+  }
+
+  it('reads the word null as null for a referenced integer, and keeps it as text for a string', async () => {
+    const res = await get('/nullable-ref?level=null&label=null')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toStrictEqual({ level: null, label: 'null' })
+  })
+
+  it('still reads and validates the referenced schema', async () => {
+    const res = await get('/nullable-ref?level=3&label=x')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toStrictEqual({ level: 3, label: 'x' })
+    expect((await get('/nullable-ref?level=-1&label=x')).status).toBe(422)
+    expect((await get('/nullable-ref?level=word&label=x')).status).toBe(422)
+  })
+})
+
 describe('header / cookie / query parameter wiring', () => {
   const built = generateOnce({
     openapi: '3.1.0',
