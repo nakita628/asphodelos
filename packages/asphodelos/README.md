@@ -746,7 +746,8 @@ A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-re
 is how Elysia hands headers to the handler.
 A header parameter named `Accept`, `Content-Type` or `Authorization` is ignored, as OpenAPI
 specifies: the media types and the security schemes describe those headers, so they are not
-validated and the generated types leave them out.
+validated and the generated types leave them out. Generation warns about each one; a required
+`Authorization` header has to be enforced by the app, through its security scheme.
 
 ### Unsupported Extensions
 

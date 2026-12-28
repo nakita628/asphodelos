@@ -217,6 +217,31 @@ function resolveResponse(response: Responses | Reference, components: Components
   return response
 }
 
+const warnedIgnoredParameters = new Set<string>()
+
+/**
+ * Warns, once per operation and name, about a header definition OpenAPI says to ignore. A
+ * required `Authorization` header in particular is no longer validated: the security scheme has
+ * to be enforced by the app itself.
+ */
+function warnIgnoredParameters(
+  method: string,
+  path: string,
+  operation: Operation,
+  components: Components | undefined,
+) {
+  for (const p of operation.parameters ?? []) {
+    const parameter = resolveParameter(p, components)
+    if (!parameter || !isIgnoredParameter(parameter)) continue
+    const key = `${method} ${path} ${parameter.name.toLowerCase()}`
+    if (warnedIgnoredParameters.has(key)) continue
+    warnedIgnoredParameters.add(key)
+    console.warn(
+      `[asphodelos] ${method.toUpperCase()} ${path}: the '${parameter.name}' header parameter is ignored, as OpenAPI specifies; it is not validated or typed. Describe it with the media types or a security scheme instead.`,
+    )
+  }
+}
+
 export function resolveOperation(operation: Operation, components: Components | undefined) {
   return {
     ...operation,
@@ -437,11 +462,10 @@ function walk(
   return HTTP_METHODS.flatMap((method) => {
     const operation = resolved[method]
     if (!operation) return []
+    const merged = withPathItemParameters(operation, resolved.parameters ?? [], api.components)
+    warnIgnoredParameters(method, path, merged, api.components)
     const resolvedOperation = renameOperationParams(
-      resolveOperation(
-        withPathItemParameters(operation, resolved.parameters ?? [], api.components),
-        api.components,
-      ),
+      resolveOperation(merged, api.components),
       renames,
     )
     return [

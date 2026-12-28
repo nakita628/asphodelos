@@ -126,6 +126,32 @@ describe('operationsByResource', () => {
     expect(result.get('orders')?.length).toBe(1)
   })
 
+  it('warns once about an ignored header definition, and not about any other header', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      operationsByResource({
+        openapi: '3.1.0',
+        info: { title: 'T', version: '0' },
+        paths: {
+          '/secure': {
+            get: {
+              operationId: 'secure',
+              parameters: [
+                { name: 'Authorization', in: 'header', required: true, schema: { type: 'string' } },
+                { name: 'X-Region', in: 'header', required: true, schema: { type: 'string' } },
+              ],
+              responses: { '204': { description: 'ok' } },
+            },
+          },
+        },
+      })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain("GET /secure: the 'Authorization' header")
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('leaves out a path key with a query string after a path parameter', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
