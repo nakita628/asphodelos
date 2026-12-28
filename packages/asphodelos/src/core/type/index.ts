@@ -6,7 +6,7 @@ import { emit } from '../../emit/index.js'
 import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
-import { collectSchemaRefs, parameterSchema } from '../../helper/schema.js'
+import { collectSchemaRefs, isIgnoredParameter, parameterSchema } from '../../helper/schema.js'
 import type {
   Media,
   OpenAPI,
@@ -191,7 +191,7 @@ function paramsTs(
 ) {
   const resolved = params
     .map((p) => resolveParameter(p, components))
-    .filter((p): p is Parameter => p?.in === where)
+    .filter((p): p is Parameter => p?.in === where && !isIgnoredParameter(p))
   if (resolved.length === 0) return '{}'
   const entries = resolved.map((p) => {
     const opt = p.required ? '' : '?'

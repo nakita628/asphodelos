@@ -20,7 +20,7 @@ import {
   normalizePath,
   renameOperationParams,
 } from './path-params.js'
-import { bodyInfo, makeParamsSchema, responseInfo } from './schema.js'
+import { bodyInfo, isIgnoredParameter, makeParamsSchema, responseInfo } from './schema.js'
 
 // The fields of a path item that hold one operation each.
 const OPERATION_FIELDS = [
@@ -222,7 +222,7 @@ export function resolveOperation(operation: Operation, components: Components | 
     ...operation,
     parameters: (operation.parameters ?? [])
       .map((p) => resolveParameter(p, components))
-      .filter((p): p is Parameter => p !== undefined),
+      .filter((p): p is Parameter => p !== undefined && !isIgnoredParameter(p)),
     requestBody: resolveRequestBody(operation.requestBody, components),
     responses: Object.fromEntries(
       Object.entries(operation.responses ?? {}).map(([status, response]) => [

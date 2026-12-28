@@ -461,6 +461,29 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     )
   })
 
+  it('leaves out the Accept, Content-Type and Authorization header definitions OpenAPI ignores', () => {
+    const openAPI: OpenAPI = {
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: {
+        '/items': {
+          get: {
+            operationId: 'listItems',
+            parameters: [
+              { name: 'Accept', in: 'header', required: true, schema: { type: 'string' } },
+              { name: 'content-type', in: 'header', required: true, schema: { type: 'string' } },
+              { name: 'Authorization', in: 'header', required: true, schema: { type: 'string' } },
+              { name: 'X-Request-Id', in: 'header', required: true, schema: { type: 'string' } },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      },
+    }
+    const { appType } = makeAppType(openAPI)
+    expect(appType).toContain('headers: { "x-request-id": string }')
+  })
+
   it('prepends prefix segments to every route key', () => {
     const openAPI: OpenAPI = {
       openapi: '3.1.0',
