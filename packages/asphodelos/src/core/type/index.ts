@@ -6,7 +6,12 @@ import { emit } from '../../emit/index.js'
 import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
-import { collectSchemaRefs, isIgnoredParameter, parameterSchema } from '../../helper/schema.js'
+import {
+  collectSchemaRefs,
+  isIgnoredParameter,
+  jsonResponseSchema,
+  parameterSchema,
+} from '../../helper/schema.js'
 import type {
   Media,
   OpenAPI,
@@ -127,9 +132,9 @@ function responseContentTs(resp: Responses, components: OpenAPI['components']) {
     if (!resolved) return 'unknown'
     return responseContentTs(resolved, components)
   }
-  const json = resp.content?.['application/json']
-  if (!json) return 'unknown'
-  return schemaToTs(json.schema)
+  const schema = jsonResponseSchema(resp.content)
+  if (!schema) return 'unknown'
+  return schemaToTs(schema)
 }
 
 function isMedia(entry: Media | Reference | undefined): entry is Media {

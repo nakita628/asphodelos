@@ -46,6 +46,48 @@ export function jsonSchema(
   return content?.['application/json']?.schema
 }
 
+/** A media type without its parameters, in lower case: `application/json; charset=utf-8` → `application/json`. */
+function mediaEssence(type: string) {
+  return (type.split(';')[0] ?? '').trim().toLowerCase()
+}
+
+/**
+ * The JSON media types of a content map, best first: `application/json`, then any structured
+ * `+json` suffix (`application/problem+json`, `application/vnd.api+json`). A key is compared
+ * without its parameters, so `application/json; charset=utf-8` still ranks as `application/json`.
+ */
+function jsonMediaTypes(content: { readonly [k: string]: unknown } | undefined) {
+  const types = Object.keys(content ?? {})
+  return [
+    ...types.filter((type) => mediaEssence(type) === 'application/json'),
+    ...types.filter((type) => /^application\/[\w.-]+\+json$/u.test(mediaEssence(type))),
+  ]
+}
+
+/** The best JSON media type of a content map; see `jsonMediaTypes` for the order. */
+export function jsonMediaType(content: { readonly [k: string]: unknown } | undefined) {
+  return jsonMediaTypes(content)[0]
+}
+
+/**
+ * The schema of a response's JSON content: that of the best JSON media type that declares one. A
+ * response declared only as a `+json` subtype carries JSON as much as `application/json` does, so
+ * it is validated by its schema rather than as void.
+ */
+export function jsonResponseSchema(
+  content:
+    | {
+        readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
+      }
+    | undefined,
+) {
+  for (const mediaType of jsonMediaTypes(content)) {
+    const schema = content?.[mediaType]?.schema
+    if (schema) return schema
+  }
+  return undefined
+}
+
 const BODY_MEDIA_PRIORITY = [
   'application/json',
   'multipart/form-data',
@@ -183,7 +225,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
 }
 
 export function responseInfo(response: Responses) {
-  const schema = jsonSchema(response.content)
+  const schema = jsonResponseSchema(response.content)
   if (!schema) return { void: true }
   const ref = wholeRefName(schema)
   return ref ? { ref } : { inline: schema }
