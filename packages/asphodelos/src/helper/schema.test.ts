@@ -63,6 +63,15 @@ describe('jsonMediaType', () => {
     )
   })
 
+  it('ranks application/json with parameters ahead of a +json subtype', () => {
+    expect(
+      jsonMediaType({
+        'application/problem+json': {},
+        'application/json; charset=utf-8': {},
+      }),
+    ).toBe('application/json; charset=utf-8')
+  })
+
   it('falls back to a structured +json subtype', () => {
     expect(jsonMediaType({ 'text/plain': {}, 'application/vnd.example+json': {} })).toBe(
       'application/vnd.example+json',

@@ -33,15 +33,22 @@ export function jsonSchema(
   return content?.['application/json']?.schema
 }
 
+/** A media type without its parameters, in lower case: `application/json; charset=utf-8` → `application/json`. */
+function mediaEssence(type: string) {
+  return (type.split(';')[0] ?? '').trim().toLowerCase()
+}
+
 /**
  * The JSON media type of a content map: `application/json` first, then any structured `+json`
- * suffix (`application/problem+json`, `application/vnd.api+json`).
+ * suffix (`application/problem+json`, `application/vnd.api+json`). A key is compared without its
+ * parameters, so `application/json; charset=utf-8` still ranks as `application/json`.
  */
 export function jsonMediaType(content: { readonly [k: string]: unknown } | undefined) {
   const types = Object.keys(content ?? {})
-  return types.includes('application/json')
-    ? 'application/json'
-    : types.find((type) => /^application\/(?:[\w.-]+\+)?json(?:;|$)/u.test(type))
+  return (
+    types.find((type) => mediaEssence(type) === 'application/json') ??
+    types.find((type) => /^application\/[\w.-]+\+json$/u.test(mediaEssence(type)))
+  )
 }
 
 /**
