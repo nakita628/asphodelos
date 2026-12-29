@@ -187,24 +187,31 @@ function elysiaParams(path: string) {
   const spelled = segments.map((segment, index) => read[index]?.[1] ?? segment)
   return segments.flatMap((segment, index) => {
     const name = read[index]?.[2]
+    if (name === undefined) return []
     const place = spelled.slice(0, index + 1).join('/')
-    return name === undefined ? [] : [{ place, name, param: paramOf(segment) }]
+    const param = paramOf(segment)
+    // In `/users/:id` the segment is a parameter as a whole.
+    const isText = param === null && !place.endsWith('/:')
+    return [{ place, name, param, isText, isOptional: /\?\}?$/u.test(segment) }]
   })
 }
 
 /**
- * The parameters that Elysia reads in a path: their `names`, and as `texts` those it reads in static
- * text, `:search` of `/documents:search`. A segment that starts with the colon is a parameter as a
- * whole, `id` in `/users/:id`.
+ * The parameters that Elysia reads in a path: the `names` of those that are always there, and as
+ * `texts` the names that it takes from static text, `search` of `/documents:search`. It can have
+ * more, and `isOpen` then: beside a text, as a prefix of the app may have one too, and where one is
+ * optional or a wildcard. The code that Elysia compiles from a model takes no name with a `:` or a
+ * `?`, so such a text is not told.
  */
 export function readParams(path: string) {
-  const params = elysiaParams(path).map(({ place, name, param }) => ({
-    name,
-    isText: param === null && !place.endsWith('/:'),
-  }))
+  const params = elysiaParams(path)
+  const texts = params.filter(({ isText }) => isText).map(({ name }) => name)
   return {
-    names: params.flatMap(({ name, isText }) => (isText ? [] : [name])),
-    texts: params.flatMap(({ name, isText }) => (isText ? [`:${name}`] : [])),
+    names: params
+      .filter(({ isText, isOptional }) => !isText && !isOptional)
+      .map(({ name }) => name),
+    texts: texts.filter((name) => /^[\w-]+$/u.test(name)),
+    isOpen: texts.length > 0 || params.some(({ isOptional }) => isOptional) || path.includes('*'),
   }
 }
 
@@ -220,20 +227,32 @@ function isEscaped(name: string) {
  * in the routes of a method. Two paths that differ after a colon, `/documents:batchGet` and
  * `/documents:search`, or one with a text that a URL escapes, `/beans:type=Cache`, keep the app from
  * starting, and the parameter of `/documents:{method}` is `:method`, which refuses every request.
- * Of the paths that clash all are left out, as any one routed alone would answer for the others.
+ * Behind `listen`, Bun's own router fills in the parameters in order, and leaves out the text: of
+ * `/documents:batch/{id}` it hands the `id` over as `batch`. Of the paths that clash all are left
+ * out, as any one routed alone would answer for the others.
  */
 export function colonProblems(
   routes: readonly { readonly path: string; readonly methods: readonly string[] }[],
 ): ReadonlyMap<string, string> {
   const canonical = canonicalParamNames(routes.map(({ path }) => path))
   const params = routes.flatMap(({ path, methods }) =>
-    elysiaParams(normalizePath(path, canonical).path).flatMap(({ place, name, param }) =>
-      methods.map((method) => ({ path, place: `${method} ${place}`, name, param })),
+    elysiaParams(normalizePath(path, canonical).path).flatMap(
+      ({ place, name, param, isText }, index, read) => {
+        const isBefore = isText && read.slice(index + 1).some((next) => next.place.endsWith('/:'))
+        return methods.map((method) => ({
+          path,
+          place: `${method} ${place}`,
+          name,
+          param,
+          isBefore,
+        }))
+      },
     ),
   )
   const byPlace = Map.groupBy(params, ({ place }) => place)
   return new Map(
-    params.flatMap(({ path, place, name, param }): readonly (readonly [string, string])[] => {
+    params.flatMap((read): readonly (readonly [string, string])[] => {
+      const { path, place, name, param, isBefore } = read
       if (param?.before.includes(':')) {
         return [
           [
@@ -243,10 +262,11 @@ export function colonProblems(
         ]
       }
       if (param) return []
-      const read = `has '${name}' after a colon, which Elysia reads as a parameter`
-      if (isEscaped(name)) return [[path, `${read}, and cannot route as a URL escapes it`]]
+      const reason = `has '${name}' after a colon, which Elysia reads as a parameter`
+      if (isEscaped(name)) return [[path, `${reason}, and cannot route as a URL escapes it`]]
       const other = byPlace.get(place)?.find((one) => one.name !== name)
-      return other ? [[path, `${read}, and cannot route beside '${other.path}'`]] : []
+      if (other) return [[path, `${reason}, and cannot route beside '${other.path}'`]]
+      return isBefore ? [[path, `${reason}, and cannot route before a path parameter`]] : []
     }),
   )
 }

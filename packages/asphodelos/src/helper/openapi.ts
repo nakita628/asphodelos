@@ -319,25 +319,30 @@ export function expandStatusRanges<T extends { readonly status: string }>(
 }
 
 /**
- * The path parameters of an operation. Elysia refuses every request to a route whose path has a
- * parameter that the model lacks. One that the document does not declare is a string, and what
- * Elysia reads in the static text of a path can be nothing but this text, or empty where Bun's own
- * router has matched it: `/documents:batchGet` is a request to `/documents:search` as well.
+ * The path parameters of an operation. Elysia closes the model, and refuses every request to a route
+ * whose path has a parameter that it lacks. So it stays open where the document does not declare
+ * them all, and one that is always there is a string. What Elysia reads in static text can be
+ * nothing but this text, or empty where Bun's own router has matched the path:
+ * `/documents:batchGet` is a request to `/documents:search` as well.
  */
 function pathParams(path: string, { parameters = [] }: Operation, components?: Components) {
   const declared = makeParamsSchema(parameters, 'path', components)
-  const { names, texts } = readParams(path)
   const { properties = {}, required = [] } = declared?.schema ?? {}
-  const missing = names.filter((name) => !Object.hasOwn(properties, name))
+  const { names, texts, isOpen } = readParams(path)
+  const isMissing = (name: string) => !Object.hasOwn(properties, name)
+  const missing = names.filter(isMissing)
   // Without a model Elysia takes every parameter as it is.
-  if (texts.length === 0 && (!declared || missing.length === 0)) return declared
-  const added = missing.map((name): [string, Schema] => [name, { type: 'string' }])
+  if (declared ? missing.length === 0 && !isOpen : texts.length === 0) return declared
+  const strings = missing.map((name): [string, Schema] => [name, { type: 'string' }])
+  const literals = texts
+    .filter(isMissing)
+    .map((name): [string, Schema] => [name, { enum: ['', `:${name}`] }])
   const schema: Schema = {
     type: 'object',
     ...declared?.schema,
-    properties: { ...properties, ...Object.fromEntries(added) },
+    properties: { ...properties, ...Object.fromEntries([...strings, ...literals]) },
     required: [...required, ...missing],
-    ...(texts.length > 0 ? { additionalProperties: { enum: ['', ...texts] } } : {}),
+    additionalProperties: {},
   }
   return { ...declared, schema }
 }

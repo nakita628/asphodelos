@@ -73,6 +73,20 @@ describe('controllerFile', () => {
     expect(out.includes(`({params})=>{}`)).toBe(true)
   })
 
+  it('reads the parameters from its own model, also where a component has the name', () => {
+    const route = {
+      method: 'get',
+      path: '/pet/{id}',
+      operationId: 'getPet',
+      tags: [],
+      paramsRef: 'getPetParams',
+      responses: [],
+      security: [],
+    } as const
+    const out = controllerFile('pet', [route], [], new Set(['getPetParams']))
+    expect(out).toContain('{params:PetModel.getPetParams,')
+  })
+
   it('component refs in body / response → string keys', () => {
     const out = controllerFile(
       'pet',

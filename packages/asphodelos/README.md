@@ -294,7 +294,9 @@ such as `/documents:search` is routed, and its params model allows only this tex
 `/documents:purge` gets a 422. Several for one HTTP method, `/documents:batchGet` and
 `/documents:search`, would keep the app from starting, so all of them are left out in the same way.
 So is one whose text after the colon a URL escapes, such as `/beans:type=Cache`, which Elysia cannot
-route at all. In `/users/:id` the segment is a parameter as a whole, which takes any value.
+route at all, and one with a path parameter further on, such as `/documents:batch/{id}`, whose value
+Bun's router hands over by the wrong name. In `/users/:id` the segment is a parameter as a whole,
+which takes any value.
 
 Elysia refuses every request whose path has a parameter that the params model lacks, so a path
 parameter that the document does not declare is a string in the model.

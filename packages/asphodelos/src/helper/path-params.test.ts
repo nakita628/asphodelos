@@ -221,12 +221,16 @@ describe('isElysiaRoutePath', () => {
 })
 
 describe('readParams', () => {
-  it.each<[string, readonly string[], readonly string[]]>([
-    ['/projects/{project}/documents:search', ['project'], [':search']],
-    ['/logs:raw/files:by:name', [], [':raw', ':by:name']],
-    ['/v{version}/users/:id', ['version', 'id'], []],
-  ])('tells the parameters of %s from its static text', (key, names, texts) => {
-    expect(readParams(key)).toStrictEqual({ names: [...names], texts: [...texts] })
+  it.each<[string, readonly string[], readonly string[], boolean]>([
+    ['/projects/{project}/documents:search', ['project'], ['search'], true],
+    ['/logs:raw/files:by:name', [], ['raw'], true],
+    ['/documents:search?beta', [], [], true],
+    ['/v{version}/users/:id', ['version', 'id'], [], false],
+    ['/users/{id?}', [], [], true],
+    ['/users/{user-id?}', [], [], true],
+    ['/files/{bucket}/*', ['bucket'], [], true],
+  ])('tells the parameters of %s from its static text', (key, names, texts, isOpen) => {
+    expect(readParams(key)).toStrictEqual({ names: [...names], texts: [...texts], isOpen })
   })
 })
 
@@ -258,7 +262,7 @@ describe('colonProblems', () => {
   it.each<[string, { readonly [path: string]: readonly string[] }]>([
     ['one path', { '/documents:search': ['get'] }],
     ['two methods', { '/documents:search': ['get'], '/documents:batchWrite': ['post'] }],
-    ['one text', { '/documents:search': ['get'], '/documents:search/{id}': ['get'] }],
+    ['one text', { '/documents:search': ['get'], '/documents:search/pages': ['get'] }],
     ['a parameter of that name', { '/users/:id': ['get'], '/users/{id}/posts': ['get'] }],
     ['an optional one', { '/users/:id?': ['get'], '/users/{id}/posts': ['get'] }],
     ['no colon', { '/users/{user id}': ['get'], '/v{version}/items': ['get'] }],
@@ -293,6 +297,23 @@ describe('colonProblems', () => {
 
   // Elysia adds a route with a parameter twice, as written and as a URL escapes it, so such a name
   // clashes with itself.
+  // Bun's own router fills in the parameters in order, and would hand the `id` over as `batch`.
+  it('names a path with a parameter after such a text', () => {
+    const reason =
+      "has 'batch' after a colon, which Elysia reads as a parameter, and cannot route before a path parameter"
+    expect(
+      problems({
+        '/documents:batch/{id}': ['get'],
+        '/users/{id}/documents:batch/pages/:page': ['get'],
+        '/items:batch/v{version}': ['get'],
+        '/users/:id/files/{file}': ['get'],
+      }),
+    ).toStrictEqual([
+      ['/documents:batch/{id}', reason],
+      ['/users/{id}/documents:batch/pages/:page', reason],
+    ])
+  })
+
   it('names a path whose text after a colon a URL escapes', () => {
     expect(
       problems({ '/beans:type=Cache/{action}': ['get'], '/jmx:type:cache': ['get'] }),
