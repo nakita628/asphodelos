@@ -1,6 +1,8 @@
 import { commonOpts, errorCallback, normalizeBounds, options } from '../../../helper/typebox.js'
 import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
+import type { TypeboxCtx } from '../index.js'
+import { orLater } from './union.js'
 
 // WHY: t.Integer() silently rounds beyond JS Number safe range; cap unbounded maximum.
 function autoMaximum(
@@ -27,7 +29,7 @@ function autoMinimum(
   return undefined
 }
 
-export function integer(schema: Schema) {
+export function integer(schema: Schema, context: TypeboxCtx = {}) {
   const bounds = normalizeBounds(schema)
   const opts = options([
     ['format', schema.format],
@@ -40,5 +42,5 @@ export function integer(schema: Schema) {
     ...commonOpts(schema),
   ])
   const factory = schema.format === 'numeric' ? 't.Numeric' : 't.Integer'
-  return `${factory}(${opts})`
+  return orLater(schema, context, () => `${factory}(${opts})`)
 }
