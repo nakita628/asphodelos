@@ -6,11 +6,12 @@ import { emit } from '../../emit/index.js'
 import { GenerateError } from '../../error/index.js'
 import { readFile } from '../../fsp/index.js'
 import { appFile } from '../../generator/app/index.js'
-import { controllerFile, schemaIdent } from '../../generator/controller/index.js'
+import { controllerFile } from '../../generator/controller/index.js'
 import { modelFile } from '../../generator/model/index.js'
 import { serviceFile } from '../../generator/service/index.js'
 import {
   HTTP_METHODS,
+  constantsOf,
   makeModuleSpec,
   moduleComponentRefs,
   moduleInlineSchemas,
@@ -140,7 +141,7 @@ export function elysia(
       ),
       components: {
         from: schemasImportFromModule,
-        names: new Set([...componentNames].map(schemaIdent)),
+        names: new Set(constantsOf(components)),
       },
     }
     const surroundings = yield* Effect.cached(readSurroundings(appAbs, controllers, roots))

@@ -4,7 +4,7 @@ import { NO_SURROUNDINGS } from './call.js'
 import type { Surroundings } from './call.js'
 import { loadedIn } from './chain.js'
 import { warnOfGone } from './outcome.js'
-import { importsOf, namesOf, targetOf } from './scope.js'
+import { importsOf, isData, namesOf, targetOf } from './scope.js'
 import type { File, Roots } from './scope.js'
 import { statementKey } from './statement-key.js'
 import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
@@ -199,7 +199,7 @@ export function importedBy({ path, source }: File, project: Roots) {
   const { names, files } = loadedIn(source.program)
   const all = [names.map((name) => imported.get(name)?.from), files].flat()
   const targets = all.map((from) =>
-    from === undefined ? undefined : targetOf(from, path, project),
+    from === undefined || isData(from) ? undefined : targetOf(from, path, project),
   )
   return [...new Set(targets)].filter((target) => target !== undefined)
 }

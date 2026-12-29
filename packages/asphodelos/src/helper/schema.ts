@@ -119,6 +119,32 @@ export function jsonSchema(content: Parameters<typeof pickBodyMedia>[0]) {
   return picked?.mediaType === 'application/json' ? picked.schema : undefined
 }
 
+/** What the constants of the components end in, by their section. */
+export const SUFFIXES = {
+  schemas: 'Schema',
+  responses: 'ResponseSchema',
+  parameters: 'ParamsSchema',
+  requestBodies: 'RequestBodySchema',
+  headers: 'HeaderSchema',
+  mediaTypes: 'MediaTypeSchema',
+} as const
+
+const SECTIONS = [
+  'schemas',
+  'responses',
+  'parameters',
+  'requestBodies',
+  'headers',
+  'mediaTypes',
+] as const
+
+/** The constants that the components of a document are exported as, all of them in a single file. */
+export function constantsOf(components: Components) {
+  return SECTIONS.flatMap((section) =>
+    Object.keys(components[section] ?? {}).map((name) => `${pascalCase(name)}${SUFFIXES[section]}`),
+  )
+}
+
 /** The name of the component a schema refers to, `null` when it refers to none. */
 export function refSchemaName(s: Schema | undefined) {
   if (!s?.$ref) return null

@@ -1194,6 +1194,77 @@ export const app=new Elysia().use(items).use(tags)
     )
   })
 
+  const HIDING = 'as its own headers would hide all others from your code'
+
+  // Elysia gives hooks the declared headers only, and takes a check of a route in place of a guard's.
+  it.each<[string, string, string, { readonly [file: string]: string }]>([
+    [HIDING, '.get("/items", list, { detail: {} })', '', {}],
+    [HIDING, '.get("/items", ({headers})=>{}, { beforeHandle: isOwner, detail: {} })', '', {}],
+    [HIDING, '.get("/items", ({headers})=>{}, { detail: {} })', '.onBeforeHandle(auth)', {}],
+    [HIDING, '.get("/items", ({headers})=>{}, { detail: {} })', '.use(bearer())', {}],
+    [
+      HIDING,
+      '.get("/items", ({headers})=>{}, { detail: {} })',
+      '',
+      {
+        'src/index.ts': `${IMPORTS}import { items } from './modules/items'\nexport const app = new Elysia().derive(user).use(items)\n`,
+      },
+    ],
+    [
+      'as its own headers would replace that of a guard',
+      '.get("/items", ({headers})=>{}, { detail: {} })',
+      '',
+      {
+        'src/index.ts': `${IMPORTS}import { items } from './modules/items'\nexport const app = new Elysia().guard({ headers: Key }).use(items)\n`,
+      },
+    ],
+  ])('writes no headers, %s: %s after `%s`', (why, route, hook, files) => {
+    const own = `export const items = new Elysia()${hook}${route}`
+    const generated = controller('get /items')
+      .replace('()=>', '({headers})=>')
+      .replace('{detail', '{headers:ItemsModel.listHeaders,detail')
+    expect(merge(own, generated, files)).toStrictEqual({
+      chain: own,
+      warnings: [`[asphodelos] not updated in src/modules/items/index.ts: GET /items, ${why}`],
+    })
+  })
+
+  it('writes any check to a stub that no code of the user is around', () => {
+    const generated = controller('post /items').replace(
+      '()=>{},{',
+      '({headers,cookie,body})=>{},{headers:ItemsModel.h,cookie:ItemsModel.c,body:ItemsModel.b,',
+    )
+    const files = {
+      'src/index.ts': `${IMPORTS}import pkg from '../package.json'\nimport { items } from './modules/items'\nexport const app = new Elysia().use(items)\nif (import.meta.main) console.log(pkg.version)\n`,
+    }
+    const own = 'export const items = new Elysia().post("/items", () => {}, {detail:{}})'
+    expect(merge(own, generated, files)).toStrictEqual({
+      chain:
+        'export const items = new Elysia().post("/items", ({headers,cookie,body})=>{}, {headers:ItemsModel.h,cookie:ItemsModel.c,body:ItemsModel.b,detail:{}})',
+      warnings: [],
+    })
+  })
+
+  it.each<[string, string, string]>([
+    [
+      'a body, which the handler reads from the request',
+      '.post("/items", async ({ request }) => save(await request.text()), { detail: {} })',
+      'your code reads its request, which a body check does',
+    ],
+    [
+      'a check that a guard has, but the others',
+      '.guard({ body: Mine }, (app) => app.post("/items", add, { detail: {} }))',
+      'its own body would replace that of a guard',
+    ],
+  ])('writes no check for %s', (_, own, why) => {
+    const generated =
+      '.post("/items",({body})=>{},{query:ItemsModel.q,body:ItemsModel.b,detail:{}})'
+    expect(update(own, generated)).toStrictEqual({
+      route: own.replace('{ detail', '{query:ItemsModel.q, detail'),
+      warnings: [`[asphodelos] not updated in src/modules/items/index.ts: POST /items, as ${why}`],
+    })
+  })
+
   // `params.id` is `undefined` in the hook then, so it would let everyone in.
   it.each([
     ['.get("/items/:id", () => {}, { beforeHandle: isOwner, detail: {} })', ''],
@@ -1287,6 +1358,11 @@ export const app=new Elysia().use(items).use(tags)
     ])
     const settled = reads('{ params: ItemsModel.readParams }')
     expect(merge(`${imported}${own}`, generated, settled).warnings).toStrictEqual([])
+    expect(
+      merge(`${imported}${own}`, generated.replaceAll(':id', ':itemId'), settled).warnings,
+    ).toStrictEqual([
+      '[asphodelos] not updated in src/modules/items/index.ts: GET /items/:itemId, PUT /items/:itemId, as a parameter of it has another name in src/modules/items/reads.ts',
+    ])
   })
 
   // The module of the components no longer exports them, and the app would not load.

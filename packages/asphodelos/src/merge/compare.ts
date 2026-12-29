@@ -2,6 +2,7 @@ import path from 'node:path'
 
 import { appOf, callsOf, mountedBy } from './app.js'
 import type { Place } from './app.js'
+import { doneAround } from './around.js'
 import { generatedApp } from './call.js'
 import { modelsOf } from './models.js'
 import { namesIn, propertiesOf } from './node.js'
@@ -71,16 +72,21 @@ export type Both = NonNullable<ReturnType<typeof compare>>
 /** The routes that both files have on the app itself, as the document has them. */
 function refreshedIn(both: Both, surroundings: Roots) {
   const files = { ...both, places: both.app?.places ?? [] }
-  return refresh(files, checksOf({ ...both, surroundings }), both.taken)
+  const self = { path: both.file, source: both.existing }
+  const doing = doneAround(self, new Map(), surroundings)
+  return refresh(files, checksOf({ ...both, surroundings }), both.taken, doing)
 }
 
 /**
  * Whether the other files of the user tell of a merge: the generated file has a route or a module that
- * the app of the existing one does not, or another name for a parameter that they may have too.
+ * the app of the existing one does not, another name for a parameter that they may have too, or a new
+ * check that may take the place of one there.
  */
 export function isTelling(both: Both, project: Roots) {
   return (
     both.lacking.length > 0 ||
-    refreshedIn(both, project).some(({ updated }) => updated.naming === 'new')
+    refreshedIn(both, project).some(
+      ({ updated: { naming, adds } }) => naming === 'new' || adds.length > 0,
+    )
   )
 }

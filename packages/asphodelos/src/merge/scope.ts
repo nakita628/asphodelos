@@ -145,6 +145,13 @@ export function exportOf(
   return undefined
 }
 
+/** Whether an import is one of data, which mounts nothing: `../package.json`. */
+export function isData(from: string) {
+  return /\.(?:jsonc?|json5|toml|ya?ml|txt|md|html?|css|sql|svg|png|jpe?g|gif|webp|ico|wasm|node)$/iu.test(
+    from,
+  )
+}
+
 /** What an import binds, `undefined` where that is of a package or not exported. */
 export function lookInto(
   look: Look,
@@ -154,7 +161,7 @@ export function lookInto(
 ): Found | undefined {
   const target = targetOf(from, file.path, look)
   const step = `${name} ${target}`
-  if (target === undefined || trail.includes(step)) return undefined
+  if (target === undefined || isData(from) || trail.includes(step)) return undefined
   look.reached.add(target)
   const other = look.files.get(target)
   if (other?.source) return exportOf(look, other, name, [...trail, step])

@@ -4,9 +4,9 @@ import { droppedFrom, goneFrom, registering, unusedIn } from './models.js'
 import { namesIn, textsIn } from './node.js'
 import { outcomeOfNew, outcomesOf, warnOf } from './outcome.js'
 import type { Addition } from './place.js'
-import { checksOf, refresh } from './refresh.js'
+import { checksOf } from './refresh.js'
 import type { Roots } from './scope.js'
-import { lookedInto, settle } from './settle.js'
+import { lookedInto, refreshedWith, settle } from './settle.js'
 import { behind } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 
@@ -54,7 +54,7 @@ export function editChains(
   const files = { ...both, ...lookedInto(both, surroundings), surroundings }
   const gone = goneFrom(files)
   const checks = checksOf(files)
-  const { merge, updates } = settle(both, refresh(files, checks, taken), files)
+  const { merge, updates } = settle(both, refreshedWith(files), files)
   const outcomes = lacking.map(([key, { link }]) => ({
     link,
     outcome: outcomeOfNew([key, link], merge, checks, taken),

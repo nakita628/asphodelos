@@ -11,11 +11,11 @@ import { textOf } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 
 // The options that check a part of a request, and all that the generator writes, in its order.
-const REQUEST = ['params', 'query', 'headers', 'cookie', 'body']
+export const REQUEST = ['params', 'query', 'headers', 'cookie', 'body']
 const OPTIONS = [...REQUEST, 'response', 'detail']
 
-/** Why a route keeps the names of its parameters that a check of the user has too. */
-export const BOUND = 'a check of yours has the old name of a parameter'
+// Why a route keeps the names of its parameters that a check of the user has too.
+const BOUND = 'a check of yours has the old name of a parameter'
 
 /** What a route is written with: `.get(path, handler, options)`. */
 function writtenIn({ name, args }: Link) {
@@ -134,16 +134,50 @@ function differing(
   }
 }
 
-/** The changes that write the checks of the document into the options of a route. */
+/** What other code does with a request that a check of a route would change for it. */
+export type Doing = {
+  /** What guards check of a request, `*` where that cannot be read. */
+  readonly checked: ReadonlySet<string>
+  /** Whether nothing else reads one: no hook, no plugin of a package, no code that cannot be read. */
+  readonly isPlain: boolean
+}
+
+export const NOTHING_DONE: Doing = { checked: new Set(), isPlain: true }
+
+/**
+ * Why a route gets no new check of a part of a request, `undefined` where it does. Elysia takes the
+ * check of the route in place of that of a guard, gives hooks only the headers and the cookies that it
+ * declares, and has read the body then.
+ */
+function refusalOf(
+  name: string,
+  { checked, isPlain }: Doing,
+  { isStub, isRaw }: { readonly isStub: boolean; readonly isRaw: boolean },
+) {
+  if (checked.has(name) || checked.has('*')) return `its own ${name} would replace that of a guard`
+  const isHiding = (name === 'headers' || name === 'cookie') && !(isStub && isPlain)
+  if (isHiding) return `its own ${name} would hide all others from your code`
+  return name === 'body' && isRaw
+    ? 'your code reads its request, which a body check does'
+    : undefined
+}
+
+/**
+ * The changes that write the checks of the document into the options of a route. `refusals` say of a
+ * part of a request why it gets no new check for that.
+ */
 function editChecks(
   options: ObjectExpression,
   document: Argument | undefined,
   checked: readonly [Checked, Checked],
-  gone: ReadonlySet<string>,
-): Change | undefined {
+  { gone, refusals }: { gone: ReadonlySet<string>; refusals: ReadonlyMap<string, string> },
+): (Change & { readonly left: readonly string[]; readonly adds: readonly string[] }) | undefined {
   const [{ source }, theirs] = checked
   const [own, all] = [checksIn(options), checksIn(document)]
-  const request = differing([own.request, all.request], checked, () => true)
+  const there = new Set(own.request.map(({ name }) => name))
+  const isLeft = ({ name }: Named[number]) => !there.has(name) && refusals.has(name)
+  const wanted = all.request.filter((one) => !isLeft(one))
+  const request = differing([own.request, wanted], checked, () => true)
   // An answer that the document does not have may be one that the user gives too.
   const answers = differing(
     [own.byStatus, all.byStatus],
@@ -157,7 +191,8 @@ function editChecks(
     request.rewriting.added,
     response ? [{ name: 'response', text: textOf(theirs.source.code, response) }] : [],
   ].flat()
-  if (isHidden || (hasSpread(options) && added.length > 0)) return undefined
+  const left = all.request.filter(isLeft).flatMap(({ name }) => refusals.get(name) ?? [])
+  if (isHidden || (hasSpread(options) && added.length + left.length > 0)) return undefined
 
   const statuses = all.byStatus.map(({ name }) => name)
   const [inner] = own.answers ? rewrite(source, own.answers, answers.rewriting, statuses) : []
@@ -168,6 +203,8 @@ function editChecks(
     edits: rewrite(source, options, { ...request.rewriting, values, added }, OPTIONS),
     names: namesIn(taken),
     texts: textsIn(taken.map(({ value }) => value)),
+    adds: request.rewriting.added.map(({ name }) => name),
+    left,
   }
 }
 
@@ -202,6 +239,8 @@ export type Updated = Change & {
   readonly naming: 'same' | 'new' | 'other'
   /** Whether it is as the generator writes one, so that no code of the user reads them there. */
   readonly isStub: boolean
+  /** The parts of a request that it gets a new check for. */
+  readonly adds: readonly string[]
   /** Why it is not as the document has it then. */
   readonly why?: string
 }
@@ -209,13 +248,14 @@ export type Updated = Change & {
 /** A route as it is, for a reason. */
 export function kept({ naming, isStub }: Updated, why: string): Updated {
   const names = naming === 'same' ? naming : 'other'
-  return { edits: [], names: [], texts: [], naming: names, isStub, why }
+  return { edits: [], names: [], texts: [], adds: [], naming: names, isStub, why }
 }
 
 /**
  * A route that is there with what the document says of it: its checks, the names of the parameters in
  * its path, and what an empty stub is given. `segments` are those of its path in the document, without
- * what is in front of it here, and `gone` the components that the document has no more.
+ * what is in front of it here, `gone` the components that the document has no more, and `doing` what
+ * the code around it does with a request.
  *
  * One without options gets no checks. Elysia lets a hook that is behind such a route hold for it, so
  * with options it may be open where the user has a guard.
@@ -225,6 +265,7 @@ export function updateRoute(
   segments: readonly string[],
   checked: readonly [Checked, Checked],
   gone: ReadonlySet<string>,
+  doing: Doing,
 ): Updated {
   const [mine, theirs] = checked
   const [{ path, handler, options }, other] = [writtenIn(own), writtenIn(written)]
@@ -235,9 +276,10 @@ export function updateRoute(
   const isPlain = isObject && propertiesOf(options).every(({ name }) => OPTIONS.includes(name))
   const updated: Updated = {
     naming: called === text ? 'same' : 'new',
-    isStub: stub !== undefined && isPlain && !hasSpread(options),
+    isStub: stub !== undefined && isPlain && !hasSpread(options) && doing.isPlain,
     names: [],
     texts: [],
+    adds: [],
     edits:
       called === text || !path
         ? []
@@ -249,6 +291,8 @@ export function updateRoute(
     (segment, at) => segment.replace(/\?$/u, '') !== segments[at]?.replace(/\?$/u, ''),
   )
   if (isOther) return kept({ ...updated, naming: 'other' }, 'its path is written in another way')
+  const isGuarded = doing.checked.has('params') || doing.checked.has('*')
+  if (updated.naming === 'new' && isGuarded) return kept(updated, BOUND)
   const { request, response } = checksIn(other.options)
   const isUnchecked = request.length === 0 && response === undefined
   if (!options || (isObject && options.properties.length === 0)) {
@@ -256,7 +300,21 @@ export function updateRoute(
   }
   const isNamed = called === text
   if (!isObject && isUnchecked && isNamed) return updated
-  const change = isObject ? editChecks(options, other.options, checked, gone) : undefined
+  // What the generator writes, such as a description, is no code of the user.
+  const hooks = isObject ? propertiesOf(options).filter(({ name }) => !OPTIONS.includes(name)) : []
+  const code = [handler, ...hooks.map(({ property }) => property)]
+    .map((one) => (one ? textOf(mine.source.code, one) : ''))
+    .join(' ')
+  const at = { isStub: updated.isStub, isRaw: /\brequest\b|\bparse\s*:/u.test(code) }
+  const refusals = new Map(
+    REQUEST.flatMap((name) => {
+      const why = refusalOf(name, doing, at)
+      return why === undefined ? [] : [[name, why] as const]
+    }),
+  )
+  const change = isObject
+    ? editChecks(options, other.options, checked, { gone, refusals })
+    : undefined
   // A spread may have a check for the parameters, which has their names.
   if (!change || (isObject && hasSpread(options) && !isNamed)) {
     return kept(updated, 'its options are written elsewhere')
@@ -264,9 +322,11 @@ export function updateRoute(
   const params = checksIn(options).request.find(({ name }) => name === 'params')?.property.value
   if (params && !isNamed && !mine.checkOf('params', params)) return kept(updated, BOUND)
   const given = stub && saidBy(stub) !== saidBy(other.handler) ? other.handler : undefined
+  const { left, ...changed } = change
   return {
     ...updated,
-    ...change,
+    ...changed,
+    ...(left.length > 0 ? { why: left.join(', and ') } : {}),
     edits: [
       updated.edits,
       stub && given

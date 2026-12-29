@@ -1,4 +1,5 @@
 import { clashingFor } from './answer.js'
+import { doneAround } from './around.js'
 import type { Merge, Surroundings } from './call.js'
 import { compare, isTelling } from './compare.js'
 import type { Both } from './compare.js'
@@ -19,6 +20,13 @@ function settledIn(file: string, routes: readonly Refreshed[]): ReadonlySet<stri
   )
 }
 
+/** The routes that both files have, with all that the other files of the user tell of them. */
+export function refreshedWith(files: Both & Pick<Merge, 'places' | 'surroundings'>) {
+  const { file, existing, taken, surroundings } = files
+  const doing = doneAround({ path: file, source: existing }, surroundings.files, surroundings)
+  return refresh(files, checksOf(files), taken, doing)
+}
+
 /** Tells of a call whether it is one of those, in the file itself or in that of another module. */
 function settledBy({ file }: Both, routes: readonly Refreshed[], surroundings: Surroundings) {
   const known = new Map([[moduleOf(file), settledIn(file, routes)]])
@@ -27,8 +35,8 @@ function settledBy({ file }: Both, routes: readonly Refreshed[], surroundings: S
     const generated = parseSource(surroundings.modules.get(key) ?? '')
     const both = other?.source && compare(other.source, generated, other.path, surroundings)
     if (!both) return new Set()
-    const files = { ...both, ...lookedInto(both, surroundings) }
-    return settledIn(both.file, refresh(files, checksOf({ ...both, surroundings }), both.taken))
+    const files = { ...both, ...lookedInto(both, surroundings), surroundings }
+    return settledIn(both.file, refreshedWith(files))
   }
   return ({ file: at, link }: Answer) => {
     const key = moduleOf(at)

@@ -1,17 +1,15 @@
 import type { NewExpression } from 'oxc-parser'
 
 import type { Place } from './app.js'
-import { mountedBy, withParents } from './app.js'
+import { guardsAt } from './around.js'
 import { wantedOf } from './call.js'
 import type { Merge } from './call.js'
-import { routeOf } from './chain.js'
 import type { Link } from './chain.js'
 import type { Answer } from './match.js'
 import { goneFrom, missingFor, writtenIn } from './models.js'
-import { isFunction, propertiesOf, stringOf } from './node.js'
 import { segmentsOf } from './path.js'
-import { BOUND, checkedBy, hasSpread, kept, updateRoute } from './route.js'
-import type { Checked, Updated } from './route.js'
+import { checkedBy, kept, NOTHING_DONE, updateRoute } from './route.js'
+import type { Checked, Doing, Updated } from './route.js'
 import { moduleOf, targetOf } from './scope.js'
 import type { Roots } from './scope.js'
 import type { Source } from './syntax.js'
@@ -56,52 +54,33 @@ export type Refreshed = {
   readonly updated: Updated
 }
 
-/** Whether a guard around a route, or one in front of it, may check the parameters by their names. */
-function isBound(place: Place, places: readonly Place[]) {
-  const around = new Set(withParents(place))
-  return places.some((one) => {
-    const { name, args, start } = one.link
-    const isGuard = name === 'guard' || name === 'group'
-    const isNear = one.root === place.root && (!one.parent || around.has(one.parent))
-    if (!isGuard || !isNear || start > place.link.start) return false
-    if (args.some(isFunction) && !around.has(one)) return false
-    return args.some((arg) => {
-      if (isFunction(arg) || stringOf(arg) !== undefined) return false
-      if (arg.type !== 'ObjectExpression') return true
-      return hasSpread(arg) || propertiesOf(arg).some((property) => property.name === 'params')
-    })
-  })
-}
-
-/** Whether a call is one that the generator writes, so no hook that may read a parameter. */
-function isGenerated(link: Link) {
-  const isMount = link.name === 'use' && mountedBy(link).length === link.args.length
-  return routeOf(link) !== undefined || link.name === 'model' || isMount
-}
-
-/** The routes of the existing file as the document has them. `taken` are names of something else. */
+/**
+ * The routes of the existing file as the document has them. `taken` are names of something else, and
+ * `doing` is what the code around does with a request.
+ */
 export function refresh(
   files: Pick<Merge, 'found' | 'calls' | 'places' | 'app' | 'other' | 'generated'>,
   { mine, theirs, gone }: Checks,
   taken: ReadonlySet<string>,
+  doing: Doing,
 ): readonly Refreshed[] {
   const { found, calls, places, app, generated } = files
-  const isPlain = places.every(({ link }) => isGenerated(link))
 
   /** What becomes of a route at its place in the file. */
   const updatedAt = (place: Place, link: Link, wanted: readonly string[]): Updated => {
     const front = segmentsOf(place.front ?? '')
     const segments = wanted.slice(front.length)
-    const updated = updateRoute([place.link, link], segments, [mine, theirs], gone)
+    const checked = new Set([...doing.checked, ...guardsAt(place, places)])
+    const around = { ...doing, checked }
+    const updated = updateRoute([place.link, link], segments, [mine, theirs], gone, around)
     if (front.some((segment, at) => segment !== wanted[at])) {
       return kept({ ...updated, naming: 'other' }, 'its path is written elsewhere')
     }
-    if (updated.naming === 'new' && isBound(place, places)) return kept(updated, BOUND)
     const root = place.root ?? app?.root
     const models = root ? writtenIn(generated, missingFor(files, root, updated.texts)).names : []
     const others = [...new Set([...updated.names, ...models])].filter((name) => taken.has(name))
     if (others.length > 0) return kept(updated, `it has ${others.join(', ')} for something else`)
-    return { ...updated, isStub: updated.isStub && isPlain }
+    return updated
   }
 
   const routes = [...calls].flatMap(([key, { link }]) => {
@@ -120,22 +99,28 @@ export function refresh(
       ({ updated }) => JSON.stringify(updated) === JSON.stringify(first.updated),
     )
     if (route === first && isSame) return route
-    const done = { ...first.updated, edits: [], names: [], texts: [] }
+    const done = { ...first.updated, edits: [], names: [], texts: [], adds: [] }
     const other = kept(route.updated, 'its call is the one of another route too')
     return { own, link, root, updated: isSame ? done : other }
   })
 }
 
-/** Whether a route that another file has checks something else than the document says. */
-export function isOutdated(
+/** What a route in another file has that the document says otherwise, `undefined` where nothing. */
+export function outdatedIn(
   { method, path, link: own, file: at }: Answer,
   link: Link,
   { file, surroundings }: Pick<Merge, 'file' | 'surroundings'>,
   { theirs, gone }: Checks,
 ) {
   const source = at === file ? undefined : surroundings.files.get(moduleOf(at))?.source
-  if (!source || method === undefined) return false
+  if (!source || method === undefined) return undefined
   const mine = checksIn(source, at, { file, surroundings }, gone)
-  const { edits, why } = updateRoute([own, link], segmentsOf(path ?? ''), [mine, theirs], gone)
-  return edits.length > 0 || why !== undefined
+  // What is in front of its path cannot be told, so the end of that of the document is compared.
+  const { segments = [] } = wantedOf(link) ?? {}
+  const those = segmentsOf(path ?? '')
+  const names = those.length > segments.length ? those : segments.slice(-those.length)
+  const checked = [mine, theirs] as const
+  const { edits, why, naming } = updateRoute([own, link], names, checked, gone, NOTHING_DONE)
+  if (naming !== 'same') return 'names'
+  return edits.length > 0 || why !== undefined ? 'checks' : undefined
 }

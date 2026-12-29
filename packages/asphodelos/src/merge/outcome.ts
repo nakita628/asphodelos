@@ -9,7 +9,7 @@ import { missingFor, writtenIn } from './models.js'
 import { textsIn } from './node.js'
 import { placeCall } from './place.js'
 import type { Addition } from './place.js'
-import { isOutdated } from './refresh.js'
+import { outdatedIn } from './refresh.js'
 import type { Checks, Refreshed } from './refresh.js'
 import { textsOf } from './route.js'
 import { parseSource } from './syntax.js'
@@ -34,9 +34,14 @@ export function outcomeOfNew(
   if (known.is === 'unsure') return { is: 'left', text: `as ${known.text}` }
   if (known.is === 'there') {
     const { answer } = known
-    if (!answer || !isOutdated(answer, link, merge, checks)) return { is: 'there' }
+    const outdated = answer && outdatedIn(answer, link, merge, checks)
+    if (!answer || !outdated) return { is: 'there' }
     const file = path.relative(process.cwd(), answer.file)
-    return { is: 'kept', text: `as its checks in ${file} are not those of the document` }
+    const text = {
+      checks: `as its checks in ${file} are not those of the document`,
+      names: `as a parameter of it has another name in ${file}`,
+    }[outdated]
+    return { is: 'kept', text }
   }
   const addition = placeCall(key, link, merge)
   if (typeof addition === 'string') return { is: 'left', text: `as ${addition}` }

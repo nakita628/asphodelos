@@ -204,15 +204,19 @@ not looked into.
 A route that is there follows the document too, in its checks (`params`, `query`, `headers`, `cookie`,
 `body` and `response`) and in the names of the parameters in its path. Only what asphodelos writes
 there changes: a part of the model such as `ItemsModel.listQuery`, the name of a component and
-`t.Void()`. A check of your own stays, such as `query: t.Object({ … })`, and so do the handler, the
-hooks and the `detail` of a route. A check that you take out comes back. These get a warning:
+`t.Void()`. A check of your own stays, such as `query: t.Object({ … })` or the name of a model of
+yours, and so do the handler, the hooks and the `detail` of a route. A check that you take out comes
+back. These get a warning:
 
-- a route whose handler may read a parameter by its old name
+- a route whose handler or hooks may read a parameter by its old name
 - a route without options, `.get('/items', list)`. It gets no checks, as Elysia lets a hook that is
   behind such a route hold for it, and with options it may be open. `{ detail: {} }` is enough
+- a route where a new check would change the request for your code. That is one in place of a guard's,
+  a `body` where your code reads the `request`, and `headers` or `cookie` where the app has a hook, a
+  guard or a plugin, as Elysia gives those only what is declared then. Write such a check by hand
 - a route whose options or path are written elsewhere, or that cannot have the new name of a
-  parameter, as another route of yours has the old one
-- a route in another file of yours whose checks are not those of the document
+  parameter, as another route or a check of yours has the old one
+- a route in another file of yours whose checks or names are not those of the document
 
 A component that the document no longer has goes from `.model({ … })` too. A route that it no longer
 has stays: remove it by hand.
