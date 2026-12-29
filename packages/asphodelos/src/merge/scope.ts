@@ -17,10 +17,12 @@ export type Project = {
   readonly aliases: ReadonlyMap<string, string>
   /** The generated code of each module, by what an import of it leads to. */
   readonly modules: ReadonlyMap<string, string>
+  /** The constants of the components of the document, and what the modules import them by. */
+  readonly components: { readonly from: string; readonly names: ReadonlySet<string> }
 }
 
-/** What tells where an import leads to. */
-export type Roots = Pick<Project, 'aliases' | 'modules'>
+/** What tells where an import leads to, and what the document has. */
+export type Roots = Omit<Project, 'files'>
 
 /** Code with the file that it is in. */
 export type Code = { readonly file: File; readonly node: Node }

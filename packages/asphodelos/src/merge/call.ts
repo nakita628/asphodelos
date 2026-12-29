@@ -1,8 +1,8 @@
 import { appOf } from './app.js'
-import type { App, Calls } from './app.js'
+import type { App, Calls, Place } from './app.js'
 import { routeOf } from './chain.js'
 import type { Link } from './chain.js'
-import type { Wanted } from './match.js'
+import type { Answer, Wanted } from './match.js'
 import { namesIn } from './node.js'
 import { segmentsOf } from './path.js'
 import { declarationsIn } from './scope.js'
@@ -22,6 +22,7 @@ export const NO_SURROUNDINGS: Surroundings = {
   aliases: new Map(),
   app: NOTHING,
   modules: new Map(),
+  components: { from: '', names: new Set() },
 }
 
 /** The two files of a merge, with the app that both declare as `name`. */
@@ -38,6 +39,10 @@ export type Merge = {
   readonly calls: Calls
   /** What the existing file serves with all that it mounts. */
   readonly served: Served
+  /** The calls of the existing file, on whichever app, that have a known place. */
+  readonly places: readonly Place[]
+  /** Whether this run gives the parameters of a route the names that the document has for them. */
+  readonly isSettled: (one: Answer) => boolean
   readonly surroundings: Surroundings
 }
 

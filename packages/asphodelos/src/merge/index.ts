@@ -1,13 +1,14 @@
 import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'oxc-parser'
 
 import { NO_SURROUNDINGS } from './call.js'
+import type { Surroundings } from './call.js'
 import { loadedIn } from './chain.js'
 import { importsOf, namesOf, targetOf } from './scope.js'
 import type { File, Roots } from './scope.js'
 import { statementKey } from './statement-key.js'
 import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
-import { editChains, isLacking as lacksCalls } from './update.js'
+import { editChains, isWide as tellsMore } from './update.js'
 
 function isImport(statement: Statement): statement is ImportDeclaration {
   return statement.type === 'ImportDeclaration'
@@ -74,15 +75,13 @@ function isExtendable({ importKind, specifiers }: ImportDeclaration) {
  * The changes of the imports. A module that only the generated file imports is added below them, and
  * the names it binds are taken out of the others. For a module both import the existing file's
  * imports win, all that it has of it, with the names added that calls new in the file read (`read`),
- * which an `import type` does not bind. A name in `unwanted` is not imported.
+ * which an `import type` does not bind. A name in `unwanted` is not imported, and one in `dropped`
+ * not any more.
  */
 function editImports(
   existing: Source,
   generated: Source,
-  {
-    read,
-    unwanted,
-  }: { readonly read: ReadonlySet<string>; readonly unwanted: ReadonlySet<string> },
+  { read, unwanted, dropped }: Omit<ReturnType<typeof editChains>, 'edits'>,
 ): readonly Edit[] {
   const { program } = existing
   const own = program.body.filter(isImport)
@@ -97,7 +96,7 @@ function editImports(
     return names.length > 0 ? [{ declaration, names, target: imports.find(isExtendable) }] : []
   })
   const added = lacking.filter(({ target }) => target === undefined)
-  const claimed = new Set(lacking.flatMap(({ names }) => localsOf(names)))
+  const claimed = new Set([...lacking.flatMap(({ names }) => localsOf(names)), ...dropped])
   const rewritten = own.flatMap((declaration) => {
     const others = lacking
       .filter(({ target }) => target === declaration)
@@ -151,7 +150,7 @@ function editStatements(existing: Source, generated: Source): readonly Edit[] {
  * Merges the code the generator produced into what is already on disk, so that regenerating never
  * discards the user's work: the file stays as it is, comments, formatting and order included, but
  * for what only the generated file has, which is added: an import, a statement, and a route or a
- * module of its chain. Where {@link isLacking} says that there is one of those, `surroundings` tell
+ * module of its chain. Where {@link isWide} says that there is one of those, `surroundings` tell
  * whether the user has it in another file.
  *
  * An existing file that does not parse is returned exactly as it is: its tree is empty, and a merge
@@ -161,7 +160,7 @@ export function mergeSource(
   existing: string,
   generated: string,
   file = 'the existing file',
-  surroundings = NO_SURROUNDINGS,
+  surroundings: Partial<Surroundings> = {},
 ) {
   const source = parseSource(existing)
   if (source.errors.length > 0) return existing
@@ -169,7 +168,8 @@ export function mergeSource(
     return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
   }
   const other = parseSource(generated)
-  const { edits, ...names } = editChains(source, other, file, surroundings)
+  const around = { ...NO_SURROUNDINGS, ...surroundings }
+  const { edits, ...names } = editChains(source, other, file, around)
   return withEdits(existing, [
     ...editImports(source, other, names),
     // A chain ends where its statement does, so that what is added to it comes in front of the next.
@@ -178,9 +178,9 @@ export function mergeSource(
   ])
 }
 
-/** Whether the generated file has a route or a module that the app of the existing one does not. */
-export function isLacking(existing: string, generated: string, file: string, project: Roots) {
-  return lacksCalls(parseSource(existing), parseSource(generated), file, project)
+/** Whether a merge has to know the other files of the user, which are the `surroundings`. */
+export function isWide(existing: string, generated: string, file: string, project: Roots) {
+  return tellsMore(parseSource(existing), parseSource(generated), file, project)
 }
 
 /** A file of the user with its code. */

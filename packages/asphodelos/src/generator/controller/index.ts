@@ -2,7 +2,8 @@ import type { Route } from '../../helper/index.js'
 import { elysiaPath } from '../../helper/path-params.js'
 import { filterDefined, pascalCase, safeStatusKey, toSafeIdentifier } from '../../utils/index.js'
 
-function schemaIdent(name: string) {
+/** The constant that a component is exported as. */
+export function schemaIdent(name: string) {
   return `${pascalCase(name)}Schema`
 }
 

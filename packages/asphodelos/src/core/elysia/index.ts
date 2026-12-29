@@ -6,7 +6,7 @@ import { emit } from '../../emit/index.js'
 import { GenerateError } from '../../error/index.js'
 import { readFile } from '../../fsp/index.js'
 import { appFile } from '../../generator/app/index.js'
-import { controllerFile } from '../../generator/controller/index.js'
+import { controllerFile, schemaIdent } from '../../generator/controller/index.js'
 import { modelFile } from '../../generator/model/index.js'
 import { serviceFile } from '../../generator/service/index.js'
 import {
@@ -16,7 +16,7 @@ import {
   moduleInlineSchemas,
   operationsByResource,
 } from '../../helper/index.js'
-import { isLacking, mergeSource, moduleOf } from '../../merge/index.js'
+import { isWide, mergeSource, moduleOf } from '../../merge/index.js'
 import type { Roots, Surroundings } from '../../merge/index.js'
 import type { OpenAPI } from '../../openapi/index.js'
 import { readSurroundings } from './surroundings.js'
@@ -35,7 +35,7 @@ function merged<E, R>(
     const existing = yield* readFile(output)
     if (existing === null) return code
     const file = path.relative(process.cwd(), output)
-    const around = isLacking(existing, code, file, roots) ? yield* surroundings : undefined
+    const around = isWide(existing, code, file, roots) ? yield* surroundings : roots
     return mergeSource(existing, code, file, around)
   })
 }
@@ -138,6 +138,10 @@ export function elysia(
       modules: new Map(
         modules.map(({ dir, controller }) => [moduleOf(path.join(dir, 'index.ts')), controller]),
       ),
+      components: {
+        from: schemasImportFromModule,
+        names: new Set([...componentNames].map(schemaIdent)),
+      },
     }
     const surroundings = yield* Effect.cached(readSurroundings(appAbs, controllers, roots))
     const appCode = yield* merged(

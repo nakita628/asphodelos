@@ -201,8 +201,19 @@ controller even where its neighbors are in another file, or where a route for an
 entry, `.get('/*', …)`, has answered it so far. A warning says so then. A package that you mount is
 not looked into.
 
-The validators of a route that is there stay as they are, and so does a route that the document no
-longer has: change or remove them by hand.
+A route that is there follows the document too, in its checks (`params`, `query`, `headers`, `cookie`,
+`body` and `response`) and in the names of the parameters in its path. Only what asphodelos writes
+there changes: a part of the model such as `ItemsModel.listQuery`, the name of a component and
+`t.Void()`. A check of your own stays, such as `query: t.Object({ … })`, and so do the handler, the
+hooks and the `detail` of a route. One that you take out comes back. A warning names
+
+- a route whose handler may read a parameter by its old name
+- a route that stays as it is, as its options or its path are written elsewhere, or as another route of
+  yours has the old name of its parameter
+- a route in another file of yours whose checks are not those of the document
+
+A component that the document no longer has goes from `.model({ … })` too. A route that it no longer
+has stays: remove it by hand.
 
 `model.ts` and the outputs of the other options are written again on every run.
 

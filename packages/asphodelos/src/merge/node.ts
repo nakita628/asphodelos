@@ -24,12 +24,14 @@ export function stringOf(node: Node | undefined) {
   return isText ? (node.quasis[0]?.value.cooked ?? undefined) : undefined
 }
 
-/** The properties of an object literal by name. */
+/** The properties of an object literal by name, `200` of a status as well. */
 export function propertiesOf(object: ObjectExpression) {
   return object.properties.flatMap((property) => {
     if (property.type !== 'Property' || property.computed) return []
     const { key } = property
-    const name = key.type === 'Identifier' ? key.name : stringOf(key)
+    const status =
+      key.type === 'Literal' && typeof key.value === 'number' ? `${key.value}` : undefined
+    const name = key.type === 'Identifier' ? key.name : (status ?? stringOf(key))
     return name === undefined ? [] : [{ name, property }]
   })
 }
@@ -60,4 +62,12 @@ export function textsIn(value: unknown): readonly string[] {
   if (!isNode(value)) return []
   const text = stringOf(value)
   return text === undefined ? Object.values(value).flatMap(textsIn) : [text]
+}
+
+/** What a node says, however it is written: without its place, its quotes and its blanks. */
+export function saidBy(node: unknown) {
+  return JSON.stringify(node, (key, value: unknown) => {
+    if (key === 'start' || key === 'end' || key === 'raw') return undefined
+    return typeof value === 'bigint' ? String(value) : value
+  })
 }
