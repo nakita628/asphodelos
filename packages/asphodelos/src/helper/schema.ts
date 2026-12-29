@@ -230,7 +230,8 @@ export function bodyInfo(operation: Operation, components?: Components) {
 
 export function responseInfo(response: Responses) {
   const schema = jsonResponseSchema(response.content)
-  if (!schema) return { void: true }
+  // Where no value fits there is none to answer with.
+  if (!schema || schema.enum?.length === 0) return { void: true }
   const ref = wholeRefName(schema)
   return ref ? { ref } : { inline: schema }
 }

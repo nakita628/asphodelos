@@ -4,6 +4,9 @@ import { joinPatterns } from '../../helper/pattern.js'
 import type { Schema } from '../../openapi/index.js'
 import { collectSchemaRefs, makeMockFunctions, mockName, schemaToFaker } from './index.js'
 
+/** A schema that no value fits. */
+const NONE: Schema = { enum: [] }
+
 describe('schemaToFaker — primitives', () => {
   it('string (no constraints) → bounded alpha', () => {
     expect(schemaToFaker({ type: 'string' })).toBe(
@@ -196,8 +199,21 @@ describe('schemaToFaker — composites', () => {
     expect(schemaToFaker({ allOf })).toBe(expected)
   })
 
-  it('leaves a list empty whose items no value fits', () => {
-    expect(schemaToFaker({ type: 'array', items: { enum: [] } })).toBe('[]')
+  it.each<[string, Schema, string]>([
+    ['the items of a list', { type: 'array', items: NONE }, '[]'],
+    ['a choice as the items', { type: 'array', items: { oneOf: [NONE] } }, '[]'],
+    [
+      'a property',
+      { type: 'object', properties: { a: { type: 'boolean' }, email: NONE }, required: ['a'] },
+      '{ a: faker.datatype.boolean(), email: undefined }',
+    ],
+    [
+      'one of a choice',
+      { oneOf: [{ type: 'boolean' }, NONE] },
+      'faker.helpers.arrayElement([faker.datatype.boolean()])',
+    ],
+  ])('leaves out %s that no value fits', (_, schema, expected) => {
+    expect(schemaToFaker(schema)).toBe(expected)
   })
 
   it('oneOf → arrayElement of variants', () => {

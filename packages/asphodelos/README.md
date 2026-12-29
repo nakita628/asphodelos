@@ -175,6 +175,13 @@ bun add elysia
 bun run src/index.ts
 ```
 
+## Regeneration
+
+The app entry and the `index.ts` and `service.ts` of each module are yours once they exist. Running
+asphodelos again leaves them as you wrote them, comments and order included, and adds the imports and
+the declarations that they lack. `model.ts` and the outputs of the other options are written again on
+every run.
+
 ## Vite Plugin
 
 Watches your OpenAPI spec and `asphodelos.config.ts` for changes, then auto-regenerates code on save.

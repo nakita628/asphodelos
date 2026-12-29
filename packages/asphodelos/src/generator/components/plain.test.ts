@@ -18,7 +18,6 @@ describe('withPlainSchemas', () => {
     ['a place of a tuple', (schema) => ({ schema: { prefixItems: [{}, schema] } })],
     ['a property', (schema) => ({ schema: { properties: { default: schema, schema } } })],
     ['a branch', (schema) => ({ schema: { oneOf: [schema], anyOf: [schema], allOf: [schema] } })],
-    ['a not', (schema) => ({ schema: { not: schema } })],
     [
       'what is in any other property',
       (schema) => ({ schema: { additionalProperties: { items: schema } } }),
@@ -26,6 +25,13 @@ describe('withPlainSchemas', () => {
   ])('writes %s with keywords', (_, around) => {
     expect(apply(around(false))).toStrictEqual(around(NONE))
     expect(apply(around(true))).toStrictEqual(around({}))
+  })
+
+  // The generators read no other keyword beside a `not`.
+  it('drops a not that refuses nothing, and keeps one that refuses anything', () => {
+    const own = { type: 'string', maxLength: 5 }
+    expect(apply({ schema: { ...own, not: false } })).toStrictEqual({ schema: own })
+    expect(apply({ schema: { ...own, not: true } })).toStrictEqual({ schema: { ...own, not: {} } })
   })
 
   it('leaves what is no schema', () => {
