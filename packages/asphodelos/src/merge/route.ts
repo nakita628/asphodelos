@@ -72,6 +72,10 @@ function checksIn(options: Argument | undefined) {
   return { request: own.filter(({ name }) => REQUEST.includes(name)), response, answers, byStatus }
 }
 
+function hasSpread({ properties }: ObjectExpression) {
+  return properties.some(({ type }) => type === 'SpreadElement')
+}
+
 /** What an earlier run may have written and the document has no more. */
 export type Stale = {
   /** The parts of the model that are there now. */
@@ -146,8 +150,8 @@ function editChecks(
   const response = own.response ? undefined : all.response
   const added = [request.added, response ? [{ name: 'response', property: response }] : []].flat()
   // What a spread has cannot be told, so one that is missing may be there.
-  const isSpread = options.properties.some(({ type }) => type === 'SpreadElement')
-  if (isSpread && added.length > 0) return undefined
+  const isHidden = own.answers && hasSpread(own.answers) && (answers?.added.length ?? 0) > 0
+  if (isHidden || (hasSpread(options) && added.length > 0)) return undefined
   const other = [request.other, answers?.other ?? []].flat()
   const written = (list: Named) =>
     list.map(({ name, property }) => ({ name, text: textOf(theirs.source.code, property) }))
@@ -255,8 +259,9 @@ export function updateRoute(
   if (!isObject && isUnchecked && isNamed) return updated
   const change = isObject ? editChecks(options, other.options, checked, stale) : undefined
   // A spread may have a check for the parameters, which has their names.
-  const isSpread = isObject && options.properties.some(({ type }) => type === 'SpreadElement')
-  if (!change || (isSpread && !isNamed)) return kept(updated, 'its options are written elsewhere')
+  if (!change || (isObject && hasSpread(options) && !isNamed)) {
+    return kept(updated, 'its options are written elsewhere')
+  }
   const params = checksIn(options).request.find(({ name }) => name === 'params')?.property.value
   if (params && !isNamed && !mine.checkOf(params)) {
     return kept(updated, 'a check of yours has the old name of a parameter')

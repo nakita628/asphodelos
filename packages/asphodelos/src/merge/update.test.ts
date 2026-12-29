@@ -1119,6 +1119,11 @@ export const app=new Elysia().use(items).use(tags)
     ],
     ['its options are written elsewhere', '.get("/items/:key", read, { ...options })', ''],
     [
+      'its options are written elsewhere',
+      '.get("/items/:id", read, { params: ItemsModel.p, response: { ...faults } })',
+      '',
+    ],
+    [
       '.get(PATHS.key, …) may call a parameter by the old name',
       '.get("/items/:key", read, { detail: {} }).get(PATHS.key, readKey)',
       '',
@@ -1130,7 +1135,10 @@ export const app=new Elysia().use(items).use(tags)
     ],
   ])('stays where %s, and says so', (why, own, more) => {
     const chain = `${more}\nexport const items = new Elysia()${own}`.trim()
-    const generated = controller('get /items/:id').replace('{detail', '{params:ItemsModel.p,detail')
+    const generated = controller('get /items/:id').replace(
+      '{detail',
+      "{params:ItemsModel.p,response:{200:'Item'},detail",
+    )
     const existing = more === '' ? IMPORTS : IMPORTS.replace(/import \{ ItemsModel.*\n/u, '')
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
