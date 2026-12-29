@@ -150,4 +150,60 @@ describe('withPlainSchemas', () => {
     const document = { schema }
     expect(apply(document)).toBe(document)
   })
+
+  it('reads what is said of a name as said of a text, and what others depend on of an object', () => {
+    const schemas = {
+      Color: { type: 'string', enum: ['red'] },
+      Level: { type: 'integer', enum: [1, 2] },
+      Lower: { pattern: '^[a-z]+$' },
+      Needs: { required: ['b'] },
+      Loop: { anyOf: [{ $ref: `${SCHEMAS}Loop` }, { required: ['c'] }] },
+    }
+    const reference = (name: string) => ({ $ref: `${SCHEMAS}${name}` })
+    const read = (schema: unknown) => {
+      const found = apply({ schema, components: { schemas } }) as { readonly schema: unknown }
+      return found.schema
+    }
+    const names = (propertyNames: unknown) => read({ propertyNames })
+    expect(names({ anyOf: [{ pattern: '^a' }, { minLength: 3 }] })).toStrictEqual({
+      propertyNames: {
+        type: 'string',
+        anyOf: [
+          { pattern: '^a', type: 'string' },
+          { minLength: 3, type: 'string' },
+        ],
+      },
+    })
+    expect(names(reference('Color'))).toStrictEqual({ propertyNames: reference('Color') })
+    // Pydantic writes the names of a map by a number like this.
+    expect(names(reference('Level'))).toStrictEqual({
+      propertyNames: { type: 'string', enum: ['1', '2'] },
+    })
+    expect(names(reference('Lower'))).toStrictEqual({
+      propertyNames: { pattern: '^[a-z]+$', type: 'string' },
+    })
+    expect(
+      read({
+        dependentSchemas: { a: reference('Needs'), b: reference('Loop'), c: { type: 'object' } },
+      }),
+    ).toStrictEqual({
+      dependentSchemas: {
+        a: { type: 'object', required: ['b'] },
+        b: { anyOf: [reference('Loop'), { required: ['c'], type: 'object' }] },
+        c: { type: 'object' },
+      },
+    })
+  })
+
+  // An object with a check is generated in another way, and one in YAML may be left empty.
+  it.each<unknown>([
+    { propertyNames: { type: 'string' } },
+    { propertyNames: { format: 'binary' } },
+    { propertyNames: true },
+    { propertyNames: null, dependentRequired: null, dependentSchemas: null },
+    { dependentRequired: { a: null, b: 'c' }, dependentSchemas: { a: null } },
+  ])('drops what says nothing of the names in an object: %j', (said) => {
+    const own = { type: 'object', properties: { a: {} } }
+    expect(apply({ schema: { ...own, ...(said as object) } })).toStrictEqual({ schema: own })
+  })
 })

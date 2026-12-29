@@ -498,6 +498,29 @@ describe('transformWrap', () => {
     expect(transformWrap('t.Object({})', schema)).toBe('t.Object({})')
   })
 
+  it('leaves a pattern of names that JavaScript cannot read to the schema of a name', () => {
+    const schema: Schema = { propertyNames: { type: 'string', pattern: '^(?i)x-' } }
+    const wrapped = transformWrap('t.Object({})', schema, () => 't.String()')
+    expect(wrapped).toContain('const propNames=t.String();')
+    expect(wrapped).not.toContain('RegExp')
+  })
+
+  // Elysia fills in a default, and decodes it with the rest.
+  it.each<[Schema, string]>([
+    [{ type: 'string' }, `"a" in v&&(`],
+    [{ type: 'string', default: 'x' }, `"a" in v&&v["a"]!=="x"&&(`],
+    [{ type: 'integer', default: 3 }, `"a" in v&&v["a"]!==3&&(`],
+    [
+      { type: 'string', format: 'date', default: '2020-01-01' },
+      `"a" in v&&![t.Date()].some((one)=>Value.Check(one,Value.Default(one,"2020-01-01"))&&Value.Equal(v["a"],Value.Decode(one,Value.Default(one,"2020-01-01"))))&&(`,
+    ],
+  ])('tells a value that was sent from the default of %j', (a, check) => {
+    const schema: Schema = { properties: { a }, dependentRequired: { a: ['b'] } }
+    expect(transformWrap('t.Object({})', schema, () => 't.Date()')).toContain(
+      `if(${check}!("b" in v)))throw`,
+    )
+  })
+
   it('wraps with Transform when x-dependentRequired-message + dependentRequired coexist', () => {
     expect(
       transformWrap('t.Object({"label":t.Optional(t.String()),"value":t.Optional(t.String())})', {

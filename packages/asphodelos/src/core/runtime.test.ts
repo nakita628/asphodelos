@@ -1385,6 +1385,7 @@ describe('an enum or a constant beside other keywords', () => {
 // Only the text of the error depends on the message.
 describe('a check of an object with and without a message of its own', () => {
   const properties = { a: { type: 'integer' }, b: { type: 'string' } } as const
+  const day = { type: 'string', format: 'date' } as const
   const rules: { readonly [key: string]: Schema } = {
     dependentRequired: { type: 'object', properties, dependentRequired: { a: ['b'] } },
     // Elysia would remove the names that are not declared before the check.
@@ -1422,6 +1423,21 @@ describe('a check of an object with and without a message of its own', () => {
       dependentRequired: { a: ['b'] },
     },
     propertyNames: { type: 'object', propertyNames: { pattern: '^b', maxLength: 2 } },
+    numbers: { type: 'object', propertyNames: { type: 'integer', enum: [1, 2] } },
+    either: { type: 'object', propertyNames: { anyOf: [{ pattern: '^a' }, { pattern: '^b' }] } },
+    // Elysia removes what is evaluated by nothing, and what is by the other schema is here.
+    closed: {
+      type: 'object',
+      properties: { a: properties.a },
+      dependentSchemas: { a: { properties: { b: { type: 'string' } }, required: ['b'] } },
+      unevaluatedProperties: false,
+    },
+    // The check gets the dates as they are read.
+    dates: {
+      type: 'object',
+      properties: { a: { ...day, default: '2020-01-02' }, b: day, c: { type: 'string' } },
+      dependentSchemas: { a: { properties: { b: { type: 'string' } }, required: ['b'] } },
+    },
   }
   const messages = {
     'x-dependentRequired-message': 'own',
@@ -1457,6 +1473,25 @@ describe('a check of an object with and without a message of its own', () => {
       [{ b: 1 }, { bb: 1 }, {}],
       [{ a: 1 }, { b: 1, bbb: 1 }],
       'Expected property names that fit {"pattern":"^b","maxLength":2}',
+    ],
+    [
+      'numbers',
+      [{ 1: 'x' }, {}],
+      [{ 3: 'x' }],
+      'Expected property names that fit {"enum":["1","2"]}',
+    ],
+    [
+      'either',
+      [{ a: 1 }, { b: 1 }],
+      [{ c: 1 }],
+      'Expected property names that fit {"anyOf":[{"pattern":"^a","type":"string"},{"pattern":"^b","type":"string"}]}',
+    ],
+    ['closed', [{ a: 1, b: 's' }, {}], [{ a: 1 }], "Expected what 'a' depends on beside it"],
+    [
+      'dates',
+      [{ c: 's' }, {}, { a: '2021-01-01', b: '2021-01-01' }],
+      [{ a: '2021-01-01' }],
+      "Expected what 'a' depends on beside it",
     ],
   ])('takes the same by %s: %j, not %j', async (key, taken, refused, text) => {
     const app = await (await built()).mount('check')

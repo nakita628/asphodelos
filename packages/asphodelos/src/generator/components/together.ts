@@ -21,6 +21,7 @@ import {
 } from './join.js'
 import type { Nest } from './join.js'
 import { takesAmong } from './literal.js'
+import { checksIn, withoutChecks } from './said.js'
 import { DATA_KEYS, DATA_MAPS, NAMED_KEYS } from './schemas.js'
 
 type Context = {
@@ -175,8 +176,9 @@ function isSome(member: Member, is: (part: Schema) => boolean) {
   return member.parts?.some(({ schema }) => is(schema)) === true
 }
 
-// The keywords of an object that are checked in a transform, each with a message of its own.
-const WRAPPED = ['propertyNames', 'dependentRequired', 'dependentSchemas']
+function isChecked(part: Schema) {
+  return checksIn(part).length > 0
+}
 
 /** Whether TypeBox refuses a part in an intersection, as Elysia reads it through a transform. */
 function isTransform(part: Schema) {
@@ -184,10 +186,8 @@ function isTransform(part: Schema) {
   // A union of it with `null` or with another type is no transform itself.
   if (isNullable(part) || others.length > 0 || part.enum) return false
   if (part['x-transform'] !== undefined || type === 'integer') return true
-  if (type !== 'string') {
-    const isPatterned = 'patternProperties' in part && 'x-patternProperties-message' in part
-    return isPatterned || WRAPPED.some((key) => key in part)
-  }
+  // Beside the branches of a union the generators read no other keyword.
+  if (type !== 'string') return isChecked(part) && !isUnion(part)
   const steps = ['x-trim', 'x-toLowerCase', 'x-toUpperCase', 'x-normalize', 'x-lowercase']
   return isDate(part.format) || [...steps, 'x-uppercase'].some((key) => key in part)
 }
@@ -642,8 +642,6 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
       return together({ ...reference.schema, ...noted(repeated), ...described }, context)
     }
   }
-  const listing = (kept: readonly Schema[]) =>
-    kept.length === schema.allOf?.length && !keywords ? schema : { ...described, allOf: kept }
   // Beside a `$ref` the generators read no `allOf`, so its members were never intersected.
   const isBeside = schema.$ref !== undefined
   // An intersection holds a value to a union, so the rest is joined without it.
@@ -652,11 +650,16 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
   const joining = keywords && !isOpaque(keywords) ? keywords : undefined
   const isWhole = unions.length === 0
   const added = [joining, isCarried ? undefined : described, isNoted && isWhole ? notes : undefined]
-  const isMore = single.length + filterDefined(added).length > 1
+  const isEasing = !isWhole && single.some((member) => isSome(member, isChecked))
+  const listing = (kept: readonly Schema[]) => {
+    const isAsWritten = kept.length === schema.allOf?.length && !keywords && !isEasing
+    return isAsWritten ? schema : { ...described, allOf: kept }
+  }
+  const isMore = isEasing || single.length + filterDefined(added).length > 1
   const warnings = new Set<string>()
   const conflicts = new Set<string>()
   const beneath = new Set<string>()
-  const copied = isMore
+  const found = isMore
     ? copy(
         isWhole ? listed : single,
         { keywords: joining ?? {}, beside: isWhole ? beside : {} },
@@ -664,6 +667,9 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
         conflicts,
       )
     : undefined
+  // Beside a union an object goes without the checks that need a transform.
+  const checks = found && !isWhole ? checksIn(found) : []
+  const copied = found && !isWhole ? withoutChecks(found) : found
   // Members that contradict each other stay an intersection, which holds a value to all of them.
   const isLosing =
     conflicts.size > 0 &&
@@ -671,7 +677,8 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
     !isRefused(others) &&
     isContrary(isBeside ? [first] : single, context)
   // Beside a union, keywords that render nothing by themselves are checked by nothing.
-  const isIdle = unions.length > 0 && copied !== undefined && isBare(copied)
+  const isIdle =
+    !isWhole && copied !== undefined && (isEasing ? !isRendered(copied) : isBare(copied))
   // A copy that cannot hold what a component says further inside is worse than a reference to the
   // component, where an intersection holds a value to all that is written here.
   const isLacking = beneath.size > 0 && !keywords && !isBeside && isIntersection(others)
@@ -696,7 +703,7 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
       ? saidBy(member)
       : unchecked(member, kept)
   })
-  leaveOut(members, left, context.warnings)
+  leaveOut(members, [...left, ...(joined ? checks : [])], context.warnings)
   if (joined && unions.length === 0) return joined
   if (joined && kept.length === 0) return alone(joined)
   const [only, ...more] = kept

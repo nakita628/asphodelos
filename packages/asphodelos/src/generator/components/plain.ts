@@ -3,6 +3,7 @@ import type { OpenAPI, Schema } from '../../openapi/index.js'
 import { isAsserting, isAssertion, isNullable, isSame } from './join.js'
 import { takesAmong } from './literal.js'
 import type { Takes } from './literal.js'
+import { withNames } from './said.js'
 import { eachSchema } from './walk.js'
 
 // What a literal beside it is joined with later on.
@@ -81,5 +82,6 @@ export function withPlainSchemas(openAPI: OpenAPI): OpenAPI {
   const context = { takes: takesAmong(openAPI.components?.schemas ?? {}), warnings }
   const document = eachSchema(openAPI, (schema) => plain(schema, context))
   for (const warning of warnings) console.warn(warning)
-  return document
+  const schemas = document.components?.schemas ?? {}
+  return eachSchema(document, (schema) => (isRecord(schema) ? withNames(schema, schemas) : schema))
 }

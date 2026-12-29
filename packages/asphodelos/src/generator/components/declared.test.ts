@@ -153,6 +153,66 @@ describe('withRequiredNames', () => {
     }
   })
 
+  it('declares what a dependent schema evaluates beside unevaluatedProperties', () => {
+    const b: Schema = { type: 'string' }
+    const one: Schema = { type: 'object', properties: { b }, required: ['b'] }
+    for (const unevaluatedProperties of [false, { type: 'integer' }] as const) {
+      const object: Schema = {
+        type: 'object',
+        properties: { a: b },
+        dependentRequired: { a: ['c'] },
+        dependentSchemas: { a: one },
+        unevaluatedProperties,
+      }
+      expect(apply({ schema: object })).toStrictEqual({
+        schema: {
+          ...object,
+          properties: {
+            a: b,
+            b: {},
+            // Nothing evaluates this one.
+            ...(unevaluatedProperties === false ? {} : { c: unevaluatedProperties }),
+          },
+        },
+      })
+    }
+  })
+
+  // The check gets a `Date`, which fits no text.
+  it('leaves out what a dependent schema says of a date of the object', () => {
+    const schemas: { readonly [name: string]: Schema } = {
+      Day: { type: 'string', format: 'date' },
+      Text: { type: 'object', properties: { day: { type: 'string', minLength: 3 }, a: {} } },
+    }
+    const object: Schema = {
+      type: 'object',
+      properties: { day: refTo('Day'), a: {} },
+      dependentSchemas: {
+        a: { allOf: [refTo('Text'), { type: 'object', additionalProperties: { type: 'string' } }] },
+        day: { type: 'object', properties: { a: { type: 'string' } } },
+      },
+    }
+    expect(apply({ schema: object, components: { schemas } })).toStrictEqual({
+      schema: {
+        ...object,
+        dependentSchemas: {
+          ...object.dependentSchemas,
+          a: {
+            allOf: [
+              { type: 'object', properties: { day: {}, a: {} } },
+              {
+                type: 'object',
+                additionalProperties: { type: 'string' },
+                properties: { day: {} },
+              },
+            ],
+          },
+        },
+      },
+      components: { schemas },
+    })
+  })
+
   // An object without a property keeps any key, one with a property only those that it declares.
   it('declares the names of an allOf once it is one object', () => {
     const Base: Schema = { type: 'object', required: ['id'] }

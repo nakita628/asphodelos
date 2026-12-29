@@ -2,8 +2,9 @@ import { isRecord, isSchemaArray } from '../../guard/index.js'
 import { flagsOf } from '../../helper/pattern.js'
 import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema } from '../../openapi/index.js'
-import { requiredOf } from './join.js'
+import { isDate, requiredOf } from './join.js'
 import { saidByPatterns, withPatterns } from './patterns.js'
+import { withReadDates } from './said.js'
 import { eachSchema } from './walk.js'
 
 type Schemas = { readonly [name: string]: Schema }
@@ -104,11 +105,22 @@ function dependentsIn({ dependentRequired = {}, dependentSchemas = {} }: Schema,
   const required = Object.entries(dependentRequired).flatMap(([name, names]) =>
     [[name], names].flat(),
   )
-  const others = Object.entries(dependentSchemas).flatMap(([name, one]) => {
-    const parts = partsOf(one, schemas)
-    return [[name], namesIn(parts), [...parts].flatMap(requiredOf)].flat()
-  })
+  const others = Object.entries(dependentSchemas).flatMap(([name, one]) =>
+    [[name], [...partsOf(one, schemas)].flatMap(requiredOf)].flat(),
+  )
   return [required, others].flat()
+}
+
+/** The names that the schemas in an object that others depend on declare. */
+function dependentNames({ dependentSchemas = {} }: Schema, schemas: Schemas) {
+  return Object.values(dependentSchemas).flatMap((one) => namesIn(partsOf(one, schemas)))
+}
+
+/** The properties of an object that are read as a date. */
+function datesIn({ properties = {} }: Schema, schemas: Schemas) {
+  return Object.entries(properties)
+    .filter(([, one]) => [...partsOf(one, schemas)].some(({ format }) => isDate(format)))
+    .map(([name]) => name)
 }
 
 /**
@@ -127,7 +139,10 @@ function declared(schema: Schema, written: unknown, context: Context) {
   const isOpen = (said ?? unsaid ?? true) === true && Object.keys(properties).length === 0
   const isKept = isOpen || (said !== undefined && said !== false)
   const required = new Set(requiredOf(object))
-  const dependent = new Set(dependentsIn(object, schemas))
+  // What a dependent schema declares is no property that nothing evaluates.
+  const evaluated = new Set(dependentNames(object, schemas))
+  const { unevaluatedProperties: _unsaid, ...evaluating } = object
+  const dependent = new Set([...dependentsIn(object, schemas), ...evaluated])
   const entries = [...required, ...dependent].flatMap(
     (name): readonly (readonly [string, Schema])[] => {
       const own = Object.hasOwn(properties, name) ? properties[name] : undefined
@@ -138,19 +153,23 @@ function declared(schema: Schema, written: unknown, context: Context) {
       }
       const isBeside = beside.get(written)?.has(name) === true
       if (isBeside || (isKept && !required.has(name))) return []
-      const declaration = saidOf(name, object, context)
+      const isEvaluated = evaluated.has(name) && !required.has(name)
+      const declaration = saidOf(name, isEvaluated ? evaluating : object, context)
       if (declaration !== false) return [[name, declaration]]
       if (!required.has(name)) return []
       refused.add(name)
       return [[name, { enum: [] }]]
     },
   )
-  if (entries.length === 0) return object
-  return {
+  const isDependent = object.dependentSchemas !== undefined
+  const read = (one: Schema) =>
+    isDependent ? withReadDates(one, datesIn(one, schemas), schemas) : one
+  if (entries.length === 0) return read(object)
+  return read({
     ...object,
     properties: { ...properties, ...Object.fromEntries(entries) },
     ...(isOpen ? { additionalProperties: true } : {}),
-  }
+  })
 }
 
 /**

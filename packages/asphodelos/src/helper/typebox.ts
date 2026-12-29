@@ -1,6 +1,7 @@
 import type { TypeboxCtx } from '../generator/typebox/index.js'
 import type { Schema } from '../openapi/index.js'
-import { regExpCode } from './pattern.js'
+import { flagsOf, regExpCode } from './pattern.js'
+import { refSchemaName } from './schema.js'
 
 const RAW = Symbol.for('asphodelos.options.raw')
 type Raw = { readonly [RAW]: true; readonly expr: string }
@@ -302,7 +303,7 @@ export function transformWrap(
   const sections: readonly (Section | null)[] = [
     propertyNamesSection(schema, renderSubSchema),
     patternPropertiesSection(schema),
-    dependentRequiredSection(schema),
+    dependentRequiredSection(schema, renderSubSchema),
     dependentSchemasSection(schema, renderSubSchema),
   ]
   const active = sections.filter((s): s is Section => s !== null)
@@ -331,10 +332,11 @@ function propertyNamesSection(
   if (keywords.length === 0) return null
   const error = thrown(
     schema['x-propertyNames-message'],
-    `Expected property names that fit ${JSON.stringify(names)}`,
+    `Expected property names that fit ${refSchemaName(schema.propertyNames) ?? JSON.stringify(names)}`,
   )
-  const isPattern = typeof names.pattern === 'string' && keywords.length === 1
-  if (names.pattern !== undefined && isPattern) {
+  // One that JavaScript cannot read is left out of the schema of a name, with a warning.
+  const isPattern = names.pattern !== undefined && flagsOf(names.pattern) !== undefined
+  if (names.pattern !== undefined && isPattern && keywords.length === 1) {
     return {
       prelude: [`const propNamesRe=${regExpCode(names.pattern)}`],
       check: `for(const k of Object.keys(v)){if(!propNamesRe.test(k))${error}}`,
@@ -374,22 +376,37 @@ function quoted(names: readonly string[]) {
   return names.map((name) => `'${name}'`).join(', ')
 }
 
-/** The code that tells whether an object was sent with `name`. Elysia fills in a default before. */
-function sent(name: string, schema: Schema) {
-  const key = JSON.stringify(name)
-  const { default: fallback } = schema.properties?.[name] ?? {}
-  if (fallback === undefined) return `${key} in v`
-  return `${key} in v&&JSON.stringify(v[${key}])!==${JSON.stringify(JSON.stringify(fallback))}`
+/** Whether a handler gets the default of a property as it is written: no object, date or changed text. */
+function isAsWritten(property: Schema) {
+  const { type, format, default: fallback } = property
+  if (typeof fallback !== 'string') return typeof fallback !== 'object' || fallback === null
+  return type === 'string' && format === undefined && stringTransformWrap('', property) === ''
 }
 
-/** The check that an object with `trigger` has `names` too, `null` where there are none. */
-function requiring(trigger: string, names: readonly string[], schema: Schema, message?: string) {
+/** The code that tells whether an object was sent with `name`. Elysia fills in a default before. */
+function sent(name: string, schema: Schema, renderSubSchema?: (sub: Schema) => string) {
+  const key = JSON.stringify(name)
+  const property = schema.properties?.[name] ?? {}
+  if (property.default === undefined) return `${key} in v`
+  const fallback = JSON.stringify(property.default)
+  if (!renderSubSchema || isAsWritten(property)) return `${key} in v&&v[${key}]!==${fallback}`
+  // A default that does not fit is never the value.
+  const made = `Value.Default(one,${fallback})`
+  const isMade = `Value.Check(one,${made})&&Value.Equal(v[${key}],Value.Decode(one,${made}))`
+  return `${key} in v&&![${renderSubSchema(property)}].some((one)=>${isMade})`
+}
+
+/** The check that an object has `names` too where `isSent`, `null` where there are none. */
+function requiring(trigger: string, names: readonly string[], isSent: string, message?: string) {
   const missing = names.map((name) => `!(${JSON.stringify(name)} in v)`).join('||')
   const error = thrown(message, `Expected ${quoted(names)} beside '${trigger}'`)
-  return missing ? `if(${sent(trigger, schema)}&&(${missing}))${error}` : null
+  return missing ? `if(${isSent}&&(${missing}))${error}` : null
 }
 
-function dependentRequiredSection(schema: Schema): Section | null {
+function dependentRequiredSection(
+  schema: Schema,
+  renderSubSchema?: (sub: Schema) => string,
+): Section | null {
   const entries = Object.entries(schema.dependentRequired ?? {})
   const emptyEntries = entries.filter(([, names]) => names.length === 0).map(([trigger]) => trigger)
   if (emptyEntries.length > 0) {
@@ -401,7 +418,12 @@ function dependentRequiredSection(schema: Schema): Section | null {
   }
   const check = entries
     .map(([trigger, names]) =>
-      requiring(trigger, names, schema, schema['x-dependentRequired-message']),
+      requiring(
+        trigger,
+        names,
+        sent(trigger, schema, renderSubSchema),
+        schema['x-dependentRequired-message'],
+      ),
     )
     .filter((s): s is string => s !== null)
     .join(';')
@@ -449,7 +471,8 @@ function dependentSchemasSection(
       .map(([trigger]) => {
         const key = JSON.stringify(trigger)
         const error = thrown(message, `Expected what '${trigger}' depends on beside it`)
-        return `if(${sent(trigger, schema)}&&!Value.Check(depSubs[${key}],v))${error}`
+        const isSent = sent(trigger, schema, renderSubSchema)
+        return `if(${isSent}&&!Value.Check(depSubs[${key}],v))${error}`
       })
       .join(';')
     return { prelude: [`const depSubs={${subsLit}}`], check }
@@ -461,7 +484,12 @@ function dependentSchemasSection(
   )
   const check = entries
     .map(([trigger, sub]) =>
-      requiring(trigger, Array.isArray(sub.required) ? sub.required : [], schema, message),
+      requiring(
+        trigger,
+        Array.isArray(sub.required) ? sub.required : [],
+        sent(trigger, schema),
+        message,
+      ),
     )
     .filter((s): s is string => s !== null)
     .join(';')

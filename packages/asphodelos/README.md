@@ -888,8 +888,12 @@ it is declared, and a warning names the pattern that is left out for it. The val
 not held to a pattern.
 
 `propertyNames`, `dependentRequired` and `dependentSchemas` are checked by a `t.Transform` around the
-object as a request is read, with the text of the `x-…-message` or one of their own. A property that
-has its default asks for nothing, as Elysia may have filled it in. A response is not held to them.
+object as a request is read, with the text of the `x-…-message` or one of their own. A name is a text,
+so an `enum` of numbers takes them as they are spelled. A property that has its default asks for
+nothing, as Elysia may have filled it in. A response is not held to them. Nor is an object that Elysia
+reads without its transforms: a branch of a union in an `allOf` and, where nothing else in the body is
+converted, a value of a map or an item of `prefixItems`. An object that an `allOf` has beside a union
+is generated without the check, with a warning.
 
 An `enum` is generated without the members that a keyword beside it refuses: of `enum: [1, 2, 3]` with
 `multipleOf: 2` only the `2` is left. A warning names the others, and says so where none is left and
