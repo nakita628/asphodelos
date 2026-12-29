@@ -11,7 +11,7 @@ import { Elysia, t } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Schema } from '../openapi/index.js'
-import { applyTogether, elysia, schemas, withPlainSchemas } from './index.js'
+import { applyTogether, elysia, schemas, withPlainSchemas, withRequiredNames } from './index.js'
 
 /**
  * End-to-end coverage for the code asphodelos emits: every case below generates a real module
@@ -1251,6 +1251,34 @@ describe('a schema that is false', () => {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     expect((await app.handle(request)).status).toBe(status)
+  })
+})
+
+describe('a required property that is not declared', () => {
+  const built = generateOnce(
+    withRequiredNames(
+      checkDocument([
+        {
+          key: 'counts',
+          schema: { type: 'object', required: ['id'], additionalProperties: { type: 'integer' } },
+        },
+        { key: 'anything', schema: { type: 'object', required: ['id'] } },
+        { key: 'none', schema: { type: 'object', required: ['id'], additionalProperties: false } },
+      ]),
+    ),
+  )
+
+  it.each<[string, unknown, number]>([
+    ['counts', {}, 422],
+    ['counts', { n: 2 }, 422],
+    ['counts', { id: 'x' }, 422],
+    ['counts', { id: 0 }, 200],
+    ['anything', {}, 422],
+    ['anything', { id: null }, 200],
+    ['none', { id: 1 }, 422],
+  ])('of %s in %j is answered with %i', async (key, body, status) => {
+    const app = await (await built()).mount('check')
+    expect((await app.handle(jsonRequest(`/check/${key}`, body))).status).toBe(status)
   })
 })
 
