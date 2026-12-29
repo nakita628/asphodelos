@@ -3,7 +3,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 import type { Operation } from '../openapi/index.js'
 import {
   canonicalParamNames,
-  clashingPaths,
+  colonProblems,
   elysiaPath,
   isElysiaRoutePath,
   isTreatyPath,
@@ -212,38 +212,6 @@ describe('isElysiaRoutePath', () => {
     }
   })
 
-  // The parameter is `:method` to Elysia, so the params model rejects every request here as well.
-  it('refuses a colon before a path parameter in its segment', () => {
-    const warn = spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      expect(isElysiaRoutePath('/reports:{method}')).toBe(false)
-      expect(warn.mock.calls).toStrictEqual([
-        [
-          "[asphodelos] path '/reports:{method}' has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
-        ],
-      ])
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
-  // Elysia adds a route with a parameter twice, as written and as a URL escapes it, and takes one
-  // name for a place, so such a name clashes with itself.
-  it('refuses text after a colon that a URL escapes', () => {
-    const warn = spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      expect(isElysiaRoutePath('/beans:type=Cache/op/{action}')).toBe(false)
-      expect(isElysiaRoutePath('/beans:type:cache/{member-id}')).toBe(true)
-      expect(warn.mock.calls).toStrictEqual([
-        [
-          "[asphodelos] path '/beans:type=Cache/op/{action}' has 'type=Cache' after a colon, which Elysia reads as a parameter, and cannot route as a URL escapes it; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
-        ],
-      ])
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
   // The app routes a parameter after static text, `/v:version`, as the document means it.
   it('accepts static text before a path parameter in its segment', () => {
     expect(isElysiaRoutePath('/v{version}/items')).toBe(true)
@@ -253,14 +221,16 @@ describe('isElysiaRoutePath', () => {
 
 // Elysia reads `/documents:search` as `/documents` with the parameter `search` after it, and takes one
 // name for a place in the routes of a method.
-describe('clashingPaths', () => {
-  const clashing = (routes: { readonly [path: string]: readonly string[] }) => [
-    ...clashingPaths(Object.entries(routes).map(([path, methods]) => ({ path, methods }))),
+describe('colonProblems', () => {
+  const problems = (routes: { readonly [path: string]: readonly string[] }) => [
+    ...colonProblems(Object.entries(routes).map(([path, methods]) => ({ path, methods }))),
   ]
+  const beside = (name: string, other: string) =>
+    `has '${name}' after a colon, which Elysia reads as a parameter, and cannot route beside '${other}'`
 
   it('names every path that differs from another after a colon, with that one', () => {
     expect(
-      clashing({
+      problems({
         '/documents': ['get'],
         '/documents:batchGet': ['get'],
         '/documents:search': ['get'],
@@ -268,46 +238,58 @@ describe('clashingPaths', () => {
         '/documents/{id}': ['get'],
       }),
     ).toStrictEqual([
-      ['/documents:batchGet', '/documents:search'],
-      ['/documents:search', '/documents:batchGet'],
-      ['/documents:find/{id}', '/documents:batchGet'],
+      ['/documents:batchGet', beside('batchGet', '/documents:search')],
+      ['/documents:search', beside('search', '/documents:batchGet')],
+      ['/documents:find/{id}', beside('find', '/documents:batchGet')],
     ])
   })
 
-  it('names none where the routes of a method have one name for the place', () => {
-    expect(clashing({ '/documents:search': ['get'] })).toStrictEqual([])
-    expect(
-      clashing({ '/documents:search': ['get'], '/documents:batchWrite': ['post'] }),
-    ).toStrictEqual([])
-    expect(
-      clashing({ '/documents:search': ['get'], '/documents:search/{id}': ['get'] }),
-    ).toStrictEqual([])
-    expect(clashing({ '/a/{id}:x': [], '/files:search': ['get'] })).toStrictEqual([])
+  it.each<[string, { readonly [path: string]: readonly string[] }]>([
+    ['one path', { '/documents:search': ['get'] }],
+    ['two methods', { '/documents:search': ['get'], '/documents:batchWrite': ['post'] }],
+    ['one text', { '/documents:search': ['get'], '/documents:search/{id}': ['get'] }],
+    ['a parameter of that name', { '/users/:id': ['get'], '/users/{id}/posts': ['get'] }],
+    ['an optional one', { '/users/:id?': ['get'], '/users/{id}/posts': ['get'] }],
+    ['no colon', { '/users/{user id}': ['get'], '/v{version}/items': ['get'] }],
+  ])('finds none in %s', (_, routes) => {
+    expect(problems(routes)).toStrictEqual([])
   })
 
-  // A parameter keeps its route: it is what the colon text cannot be told apart from.
-  it('names the colon text beside a parameter at its place, unless both have one name', () => {
-    expect(clashing({ '/users/:me': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([
-      ['/users/:me', '/users/{id}/posts'],
+  // The names are those of the whole document, which `{user_id}` gives the place its name in.
+  it('names the colon text beside a parameter of another name at its place', () => {
+    expect(problems({ '/users/:me': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([
+      ['/users/:me', beside('me', '/users/{id}/posts')],
     ])
-    expect(clashing({ '/users/:id': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([])
-    // An optional parameter has the name without its `?`.
-    expect(clashing({ '/users/:id?': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([])
-  })
-
-  // `{user_id}` is the name of the place only for as long as the two paths with it are there.
-  it('asks again without the paths it names, as their parameters have other names then', () => {
     expect(
-      clashing({
+      problems({
         '/users/:user_id': ['get'],
         '/users/{user_id}/files:list': ['get'],
         '/users/{user_id}/files:find': ['get'],
         '/users/{id}/posts': ['get'],
-      }),
+      }).map(([path]) => path),
+    ).toStrictEqual(['/users/{user_id}/files:list', '/users/{user_id}/files:find'])
+  })
+
+  // The parameter is `:method` to Elysia, so the params model rejects every request.
+  it('names a path with a colon before a parameter in its segment', () => {
+    expect(problems({ '/reports:{method}': ['get'] })).toStrictEqual([
+      [
+        '/reports:{method}',
+        'has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name',
+      ],
+    ])
+  })
+
+  // Elysia adds a route with a parameter twice, as written and as a URL escapes it, so such a name
+  // clashes with itself.
+  it('names a path whose text after a colon a URL escapes', () => {
+    expect(
+      problems({ '/beans:type=Cache/{action}': ['get'], '/jmx:type:cache': ['get'] }),
     ).toStrictEqual([
-      ['/users/{user_id}/files:list', '/users/{user_id}/files:find'],
-      ['/users/{user_id}/files:find', '/users/{user_id}/files:list'],
-      ['/users/:user_id', '/users/{id}/posts'],
+      [
+        '/beans:type=Cache/{action}',
+        "has 'type=Cache' after a colon, which Elysia reads as a parameter, and cannot route as a URL escapes it",
+      ],
     ])
   })
 })

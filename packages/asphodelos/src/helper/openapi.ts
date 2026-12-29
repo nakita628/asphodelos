@@ -14,12 +14,13 @@ import type {
 import { pascalCase, resourcePrefix, toSafeIdentifier } from '../utils/index.js'
 import {
   canonicalParamNames,
-  clashingPaths,
+  colonProblems,
   elysiaPath,
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
   renameOperationParams,
+  warnLeftOut,
 } from './path-params.js'
 import { bodyInfo, isIgnoredParameter, makeParamsSchema, responseInfo } from './schema.js'
 
@@ -396,14 +397,10 @@ function resolvePathItem(pathItem: PathItem, api: OpenAPI) {
   return target ?? pathItem
 }
 
-const warnedClashes = new Set<string>()
-
 /**
- * A test of whether the app routes a path key, or a webhook by its `/webhooks/<event>`.
- *
- * Some keys cannot become a route at all ({@link isElysiaRoutePath}), and some not beside another
- * ({@link clashingPaths}): with both `/documents:batchGet` and `/documents:search` the app does not
- * start. Those are left out in the same way, with a warning once per key.
+ * A test of whether the app routes a path key, or a webhook by its `/webhooks/<event>`. Some keys
+ * cannot become a route by themselves ({@link isElysiaRoutePath}), and some not for a colon in their
+ * text ({@link colonProblems}). A path is left out for either with a warning once per key.
  */
 export function elysiaRouted(openAPI: OpenAPI) {
   const routes = [
@@ -416,18 +413,11 @@ export function elysiaRouted(openAPI: OpenAPI) {
     const resolved = pathItem ? resolvePathItem(pathItem, openAPI) : undefined
     return [{ path, methods: HTTP_METHODS.filter((method) => resolved?.[method]) }]
   })
-  const clashing = clashingPaths(routes)
+  const problems = colonProblems(routes)
   return (path: string) => {
-    if (!isElysiaRoutePath(path)) return false
-    const other = clashing.get(path)
-    if (other === undefined) return true
-    if (!warnedClashes.has(path)) {
-      warnedClashes.add(path)
-      console.warn(
-        `[asphodelos] path '${path}' has text after a colon, which Elysia reads as a parameter, and cannot be routed beside '${other}'; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
-      )
-    }
-    return false
+    const reason = problems.get(path)
+    if (reason !== undefined) warnLeftOut(path, reason)
+    return reason === undefined && isElysiaRoutePath(path)
   }
 }
 
@@ -557,12 +547,10 @@ function walk(
 
 export function operationsByResource(api: OpenAPI) {
   const isRouted = elysiaRouted(api)
-  const canonical = canonicalParamNames(
-    [
-      ...Object.keys(api.paths ?? {}),
-      ...Object.keys(api.webhooks ?? {}).map((event) => `/webhooks/${event}`),
-    ].filter(isRouted),
-  )
+  const canonical = canonicalParamNames([
+    ...Object.keys(api.paths ?? {}).filter(isElysiaRoutePath),
+    ...Object.keys(api.webhooks ?? {}).map((event) => `/webhooks/${event}`),
+  ])
   const grouped = new Map<
     string,
     { route: Route; inlineSchemas: { name: string; schema: Schema; context?: TypeboxCtx }[] }[]

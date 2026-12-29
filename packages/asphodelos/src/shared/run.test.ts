@@ -574,17 +574,18 @@ describe('makeJob — the paths Elysia cannot route', () => {
       expect(run.read('src/modules/webhooks/index.ts')).toContain("'/webhooks/archived'")
       expect(run.read('src/modules/webhooks/index.ts')).not.toContain('document:')
       expect(run.read('src/modules/webhooks/index.ts')).not.toContain('beans')
-      const escaped =
-        "has 'type=Cache' after a colon, which Elysia reads as a parameter, and cannot route as a URL escapes it"
-      const beside = (other: string) =>
-        `has text after a colon, which Elysia reads as a parameter, and cannot be routed beside '${other}'`
+      const read = (name: string) =>
+        `has '${name}' after a colon, which Elysia reads as a parameter`
+      const escaped = `${read('type=Cache')}, and cannot route as a URL escapes it`
+      const beside = (name: string, other: string) =>
+        `${read(name)}, and cannot route beside '${other}'`
       const warned = [
         ['/beans:type=Cache', escaped],
         ['/webhooks/beans:type=Cache', escaped],
-        ['/documents:batchGet', beside('/documents:search')],
-        ['/documents:search', beside('/documents:batchGet')],
-        ['/webhooks/document:created', beside('/webhooks/document:deleted')],
-        ['/webhooks/document:deleted', beside('/webhooks/document:created')],
+        ['/documents:batchGet', beside('batchGet', '/documents:search')],
+        ['/documents:search', beside('search', '/documents:batchGet')],
+        ['/webhooks/document:created', beside('created', '/webhooks/document:deleted')],
+        ['/webhooks/document:deleted', beside('deleted', '/webhooks/document:created')],
       ].map(
         ([left, reason]) =>
           `[asphodelos] path '${left}' ${reason}; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,

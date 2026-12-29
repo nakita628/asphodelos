@@ -136,29 +136,16 @@ export function elysiaPath(pathKey: string) {
   return pathKey.replaceAll(/\{([^}]+)\}/gu, ':$1')
 }
 
-/**
- * Where Elysia reads a parameter in a path, and the name it takes there: from a `:` to the end of
- * the segment, but for the `?` of an optional one. It does so in static text as well (`isText`), and
- * `/documents:search` is a parameter `search` after `/documents`.
- */
-function elysiaParams(path: string) {
-  const segments = path.split('/')
-  const read = segments.map((segment) =>
-    /^([^:]*:)(.+)$/u.exec(elysiaPath(segment).replace(/^(:\w+)\?$/u, '$1')),
-  )
-  const spelled = segments.map((segment, index) => read[index]?.[1] ?? segment)
-  return segments.flatMap((segment, index) => {
-    const name = read[index]?.[2]
-    const place = spelled.slice(0, index + 1).join('/')
-    return name === undefined ? [] : [{ place, name, isText: paramOf(segment) === null }]
-  })
-}
-
-function isEscaped(name: string) {
-  return encodeURIComponent(name).replaceAll('%3A', ':').replaceAll('%3F', '?') !== name
-}
-
 const warnedKeys = new Set<string>()
+
+/** Says why the app does not route a path, once per path. */
+export function warnLeftOut(pathKey: string, reason: string) {
+  if (warnedKeys.has(pathKey)) return
+  warnedKeys.add(pathKey)
+  console.warn(
+    `[asphodelos] path '${pathKey}' ${reason}; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
+  )
+}
 
 function routeProblem(pathKey: string) {
   if (/\{[^/{}]+\}\?/u.test(pathKey)) {
@@ -166,13 +153,6 @@ function routeProblem(pathKey: string) {
   }
   if (/\{[^/{}]+\}[^/?]/u.test(pathKey)) {
     return 'has static text after a path parameter in its segment, which Elysia reads as part of the parameter name'
-  }
-  if (/:[^/{}]*\{[^/{}]+\}/u.test(pathKey)) {
-    return 'has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name'
-  }
-  const escaped = elysiaParams(pathKey).find(({ name, isText }) => isText && isEscaped(name))
-  if (escaped) {
-    return `has '${escaped.name}' after a colon, which Elysia reads as a parameter, and cannot route as a URL escapes it`
   }
   return null
 }
@@ -185,50 +165,74 @@ function routeProblem(pathKey: string) {
  * beside it (`/jobs/{id}/cancel`). Nor can a key with static text after a `{param}` in its segment,
  * such as `/Accounts/{Sid}.json`: Elysia reads `:Sid.json` as the parameter `Sid.json`, so the
  * params model rejects every request, and a route that names the same position with another
- * parameter (`/Accounts/{AccountSid}/Calls.json`) keeps the app from starting. Nor can a key with a
- * colon in the text before a `{param}`, `/documents:{method}`, whose parameter is `:method`. Nor can
- * one with text after a colon that a URL escapes, `/beans:type=Cache`: Elysia adds the route a second
- * time as `:type%3DCache`, and refuses the other name. Such a key is left out of the app, its types,
- * the mock, the Eden wrappers and the hooks, with a warning once per key.
+ * parameter (`/Accounts/{AccountSid}/Calls.json`) keeps the app from starting. Such a key is left
+ * out of the app, its types, the mock, the Eden wrappers and the hooks, with a warning once per key.
  */
 export function isElysiaRoutePath(pathKey: string) {
   const reason = routeProblem(pathKey)
-  if (reason === null) return true
-  if (!warnedKeys.has(pathKey)) {
-    warnedKeys.add(pathKey)
-    console.warn(
-      `[asphodelos] path '${pathKey}' ${reason}; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
-    )
-  }
-  return false
+  if (reason !== null) warnLeftOut(pathKey, reason)
+  return reason === null
 }
 
 /**
- * The paths that Elysia cannot route beside another, each with that other one: those that differ
- * after a colon in their static text, such as `/documents:batchGet` and `/documents:search`. It
- * takes one parameter name for a place in the routes of a method, and has no way to write a colon
- * that begins none. All of them are named, as any one routed alone would answer for the others.
+ * Where Elysia reads a parameter in a path, and the name it takes there: from a `:` to the end of
+ * the segment, but for the `?` of an optional one. It does so in static text as well, and
+ * `/documents:search` is a parameter `search` after `/documents`.
  */
-export function clashingPaths(
+function elysiaParams(path: string) {
+  const segments = path.split('/')
+  const read = segments.map((segment) =>
+    /^([^:]*:)(.+)$/u.exec(elysiaPath(segment).replace(/^(:\w+)\?$/u, '$1')),
+  )
+  const spelled = segments.map((segment, index) => read[index]?.[1] ?? segment)
+  return segments.flatMap((segment, index) => {
+    const name = read[index]?.[2]
+    const place = spelled.slice(0, index + 1).join('/')
+    return name === undefined ? [] : [{ place, name, param: paramOf(segment) }]
+  })
+}
+
+/** Whether a URL escapes a name. Elysia adds a route a second time as it is escaped then. */
+function isEscaped(name: string) {
+  return encodeURIComponent(name).replaceAll('%3A', ':').replaceAll('%3F', '?') !== name
+}
+
+/**
+ * Why Elysia cannot route some of `routes`, for a colon in their static text.
+ *
+ * It has no way to write a colon that begins no parameter, and takes one parameter name for a place
+ * in the routes of a method. Two paths that differ after a colon, `/documents:batchGet` and
+ * `/documents:search`, or one with a text that a URL escapes, `/beans:type=Cache`, keep the app from
+ * starting, and the parameter of `/documents:{method}` is `:method`, which refuses every request.
+ * Of the paths that clash all are left out, as any one routed alone would answer for the others.
+ */
+export function colonProblems(
   routes: readonly { readonly path: string; readonly methods: readonly string[] }[],
 ): ReadonlyMap<string, string> {
   const canonical = canonicalParamNames(routes.map(({ path }) => path))
   const params = routes.flatMap(({ path, methods }) =>
-    elysiaParams(normalizePath(path, canonical).path).flatMap(({ place, name, isText }) =>
-      methods.map((method) => ({ path, place: `${method} ${place}`, name, isText })),
+    elysiaParams(normalizePath(path, canonical).path).flatMap(({ place, name, param }) =>
+      methods.map((method) => ({ path, place: `${method} ${place}`, name, param })),
     ),
   )
   const byPlace = Map.groupBy(params, ({ place }) => place)
-  const clashing = new Map(
-    params.flatMap(({ path, place, name, isText }) => {
-      const other = isText ? byPlace.get(place)?.find((param) => param.name !== name) : undefined
-      return other ? [[path, other.path] as const] : []
+  return new Map(
+    params.flatMap(({ path, place, name, param }): readonly (readonly [string, string])[] => {
+      if (param?.before.includes(':')) {
+        return [
+          [
+            path,
+            'has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name',
+          ],
+        ]
+      }
+      if (param) return []
+      const read = `has '${name}' after a colon, which Elysia reads as a parameter`
+      if (isEscaped(name)) return [[path, `${read}, and cannot route as a URL escapes it`]]
+      const other = byPlace.get(place)?.find((one) => one.name !== name)
+      return other ? [[path, `${read}, and cannot route beside '${other.path}'`]] : []
     }),
   )
-  if (clashing.size === 0) return clashing
-  // Without them a place may get another name, which another text then differs from.
-  const rest = routes.filter(({ path }) => !clashing.has(path))
-  return new Map([...clashing, ...clashingPaths(rest)])
 }
 
 const warnedTreatyKeys = new Set<string>()
@@ -276,8 +280,9 @@ export function routedPaths<T>(
   paths: { readonly [pathKey: string]: T } | undefined,
   isRouted: (pathKey: string) => boolean,
 ) {
-  const routed = Object.entries(paths ?? {}).filter(([pathKey]) => isRouted(pathKey))
-  const canonical = canonicalParamNames(routed.map(([pathKey]) => pathKey))
+  const entries = Object.entries(paths ?? {})
+  const canonical = canonicalParamNames(entries.map(([path]) => path).filter(isElysiaRoutePath))
+  const routed = entries.filter(([pathKey]) => isRouted(pathKey))
   return routed.map(([pathKey, item]) => {
     const { path, renames } = normalizePath(pathKey, canonical)
     return { path, renames, item }
