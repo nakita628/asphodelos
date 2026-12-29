@@ -504,6 +504,25 @@ describe('applyTogether', () => {
     expect(apply({ allOf })).toStrictEqual({ schema: { allOf, ...OPEN }, warnings: [] })
   })
 
+  // Elysia would fill in the default of the other member, which the literal refuses.
+  it('writes a literal alone that the other members take with all that is in it', () => {
+    const [one, two] = [{ size: 1 }, { size: 2, name: 'b' }]
+    const others: Schema = {
+      type: 'object',
+      properties: { size: { type: 'integer', maximum: 1 }, name: { type: 'string', default: 'a' } },
+    }
+    for (const allOf of [
+      [{ const: one }, others],
+      [others, { enum: [one, two] as never }],
+    ]) {
+      const schema: Schema = { ...others, enum: [one] as never }
+      expect(apply({ allOf })).toStrictEqual({ schema, warnings: [] })
+    }
+    // What that says of the literal is not read.
+    const allOf = [{ const: one }, { ...others, unevaluatedProperties: false }]
+    expect(apply({ allOf })).toStrictEqual({ schema: { allOf }, warnings: [] })
+  })
+
   it('stays an intersection where a property would be a copy of the object it is in', () => {
     const boss = (own: Schema): Schema => ({ type: 'object', properties: { boss: own } })
     const phone: Schema = { type: 'object', properties: { phone: { type: 'string' } } }

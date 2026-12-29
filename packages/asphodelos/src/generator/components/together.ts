@@ -20,6 +20,7 @@ import {
   typesOf,
 } from './join.js'
 import type { Nest } from './join.js'
+import { takesAmong } from './literal.js'
 import { DATA_KEYS, DATA_MAPS, NAMED_KEYS } from './schemas.js'
 
 type Context = {
@@ -403,7 +404,7 @@ function copy(
   return join(
     [...copies, beyond(plain(own.keywords), names), plain(own.beside)],
     isNullable(own.beside),
-    nest,
+    { nest, takes: takesAmong(context.schemas) },
   )
 }
 

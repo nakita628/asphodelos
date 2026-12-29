@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { flagsOf, isMatching } from '../../helper/pattern.js'
 import type { Schema, Type } from '../../openapi/index.js'
-import { isAsserting, isAssertion, isSame, join, typesOf } from './join.js'
+import { isAsserting, isAssertion, isSame, join, patternsFor, typesOf } from './join.js'
+import type { Pattern } from './join.js'
+import { takesAmong } from './literal.js'
 import { flatten, withoutNotes } from './together.js'
 
 type Schemas = { readonly [name: string]: Schema }
@@ -40,7 +41,7 @@ function scalarsIn(schema: Schema, schemas: Schemas) {
 }
 
 function asOne(scalars: readonly Schema[]) {
-  return join(scalars, false, () => undefined)
+  return join(scalars, false, { nest: () => undefined, takes: takesAmong({}) })
 }
 
 /** Whether a schema says nothing of the value. */
@@ -61,15 +62,6 @@ function heldTo(property: Schema, said: Schema, schemas: Schemas): Schema | unde
   // Of two that say the same the last one counts, with its message.
   const joined = own && more && asOne([...more, ...own])
   return own && isDeepStrictEqual(joined, asOne(own)) ? property : joined
-}
-
-type Pattern = readonly [pattern: string, said: Schema]
-
-/** The patterns of an object that match a name, those that JavaScript can read. */
-function patternsFor(name: string, { patternProperties = {} }: Schema): readonly Pattern[] {
-  return Object.entries(patternProperties).filter(
-    ([pattern]) => flagsOf(pattern) !== undefined && isMatching(name, pattern),
-  )
 }
 
 type Context = {

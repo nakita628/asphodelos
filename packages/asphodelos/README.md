@@ -887,11 +887,16 @@ are of a text, a number or a boolean: the two are written as one schema. Any oth
 it is declared, and a warning names the pattern that is left out for it. The values of other keys are
 not held to a pattern.
 
+An `enum` is generated without the members that a keyword beside it refuses: of `enum: [1, 2, 3]` with
+`multipleOf: 2` only the `2` is left. A warning names the others, and says so where none is left and
+any value is refused. The `type` and the `format` are no such keywords. Documents have `type: string`
+beside `enum: [1, 2]`, or a `null` type beside an `enum` without `null`, and mean what both say.
+
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.
-What is written beside a `not` is not checked. As members of one `allOf` both are, and an object there
-keeps its undeclared keys. Beside an integer, a date or a list the `not` is left out with a warning,
-and in a parameter or a form field beside anything but a string.
+What is written beside a `not` is not checked, but for an `enum` or a `const`. As members of one
+`allOf` both are, and an object there keeps its undeclared keys. Beside an integer, a date or a list
+the `not` is left out with a warning, and in a parameter or a form field beside anything but a string.
 
 Elysia takes one parameter name for a place in the paths. Where the document has several, as in
 `/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use one for all of them:
