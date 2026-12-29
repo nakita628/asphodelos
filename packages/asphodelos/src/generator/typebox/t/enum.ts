@@ -27,6 +27,13 @@ export function literalSchema(value: unknown): string {
   return `t.Literal(${JSON.stringify(value)})`
 }
 
+/** How far up a member of an `enum` is written: the scalars first, then the largest objects. */
+function sizeOf(value: unknown) {
+  return typeof value === 'object' && value !== null
+    ? JSON.stringify(value).length
+    : Number.MAX_SAFE_INTEGER
+}
+
 export function _enum(schema: Schema) {
   const values = schema.enum ?? []
   const opts = options([...filterDefined([enumErrorCallback(schema)]), ...commonOpts(schema)])
@@ -50,7 +57,8 @@ export function _enum(schema: Schema) {
     ])
     return `t.UnionEnum(${list},${unionOpts})`
   }
-  return opts
-    ? `t.Union([${values.map(literalSchema).join(',')}],${opts})`
-    : `t.Union([${values.map(literalSchema).join(',')}])`
+  // Elysia drops the keys that the first member does not have, where it fits without them, so
+  // `{ mode, limit }` comes before `{ mode }`.
+  const members = values.toSorted((one, other) => sizeOf(other) - sizeOf(one)).map(literalSchema)
+  return opts ? `t.Union([${members.join(',')}],${opts})` : `t.Union([${members.join(',')}])`
 }
