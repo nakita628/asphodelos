@@ -863,10 +863,11 @@ t.Union([
 ])
 ```
 
-A branch that is a component stays one: the object is intersected with the union then, as it is with a
-second union or with a `not`. An `additionalProperties: false` beside the union refuses the properties
-that neither the object nor the branch declares. A warning names what a branch contradicts, such as
-`type: array` beside one that is an object, which is generated as the branch says.
+A branch that is a component becomes a copy of it with those keywords, unless it says them itself. An
+`additionalProperties: false` beside the union refuses the properties that neither the object nor the
+branch declares. A warning names what cannot be in a branch, such as `type: array` beside one that is an
+object, and the branch is generated as it is then. A second union, and a `not` beside a union, are left
+out with a warning too. An object beside a `not` alone is intersected with it.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

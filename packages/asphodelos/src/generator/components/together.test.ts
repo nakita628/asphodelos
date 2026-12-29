@@ -703,6 +703,7 @@ describe('applyTogether', () => {
       'an object whose branches require one of its properties',
       { ...TAGGED, anyOf: [{ required: ['tag'] }, { required: ['id'] }] },
       {
+        type: 'object',
         anyOf: [
           { ...TAGGED, required: ['tag'] },
           { ...TAGGED, required: ['id'] },
@@ -723,6 +724,7 @@ describe('applyTogether', () => {
         ],
       },
       {
+        type: 'object',
         description: 'x',
         'x-oneOf-message': 'one of them',
         oneOf: [
@@ -746,6 +748,7 @@ describe('applyTogether', () => {
       'a type and a bound',
       { type: ['integer', 'null'], minimum: 1, anyOf: [{ maximum: 3 }, { minimum: 7 }] },
       {
+        type: 'integer',
         nullable: true,
         anyOf: [
           { type: 'integer', minimum: 1, maximum: 3 },
@@ -756,61 +759,82 @@ describe('applyTogether', () => {
     [
       'a type for branches without one, but no more for `null`',
       { type: 'string', maxLength: 9, anyOf: [{ format: 'uuid' }, { type: 'null' }] },
-      { anyOf: [{ type: 'string', format: 'uuid', maxLength: 9 }, { type: 'null' }] },
+      {
+        type: 'string',
+        anyOf: [{ type: 'string', format: 'uuid', maxLength: 9 }, { type: 'null' }],
+      },
+    ],
+    [
+      // Elysia would keep undeclared keys in an intersection, and read no date.
+      'an object whose branches are components',
+      { ...TAGGED, nullable: true, required: ['tag'], oneOf: [to('Pet'), { type: 'null' }] },
+      {
+        type: 'object',
+        nullable: true,
+        oneOf: [
+          {
+            type: 'object',
+            properties: { ...TAGGED.properties, ...SCHEMAS.Pet?.properties },
+            required: ['tag', 'name'],
+          },
+          { type: 'null' },
+        ],
+      },
+    ],
+    [
+      'other types than an object',
+      { ...TAGGED, type: ['object', 'string'], anyOf: [to('Name'), to('Pet')] },
+      {
+        type: ['object', 'string'],
+        anyOf: [
+          { ...SCHEMAS.Name, ...TAGGED, type: 'string' },
+          {
+            type: 'object',
+            properties: { ...TAGGED.properties, ...SCHEMAS.Pet?.properties },
+            required: ['name'],
+          },
+        ],
+      },
     ],
   ])('writes into each branch of a union what is beside it: %s', (_, schema, written) => {
     expect(apply(schema)).toStrictEqual({ schema: written, warnings: [] })
   })
 
-  // A component stays one, and an intersection holds a value to both.
-  it('intersects an object with a union of components, with two and with a not', () => {
-    const union: Schema = { oneOf: [to('Pet'), to('Owner')] }
-    const message = { 'x-oneOf-message': 'one of them' }
-    expect(apply({ ...TAGGED, ...union, ...message, title: 'x', nullable: true })).toStrictEqual({
-      schema: {
-        title: 'x',
-        nullable: true,
-        allOf: [TAGGED, { ...union, ...message }],
-        ...OPEN,
-      },
+  // Nothing else than an intersection holds a value to a `not` as well.
+  it('intersects an object with the not beside it', () => {
+    const not: Schema = { required: ['a', 'b'] }
+    const message = { 'x-not-message': 'not both' }
+    expect(apply({ ...TAGGED, not, ...message, title: 'x' })).toStrictEqual({
+      schema: { title: 'x', allOf: [TAGGED, { not, ...message }], ...OPEN },
       warnings: [],
     })
-    const anyOf: readonly Schema[] = [{ required: ['tag'] }, { required: ['id'] }]
-    const required = (name: string) => ({
-      type: 'object',
-      required: [name],
-      properties: { [name]: {} },
-    })
-    expect(apply({ ...TAGGED, ...union, anyOf }).schema).toStrictEqual({
-      allOf: [TAGGED, union, { anyOf: [required('tag'), required('id')] }],
-      ...OPEN,
-    } as Schema)
-    const not: Schema = { required: ['a', 'b'] }
-    expect(apply({ ...TAGGED, not }).schema).toStrictEqual({ allOf: [TAGGED, { not }], ...OPEN })
   })
 
   it('says what is not read beside a union', () => {
-    const left = (what: string) =>
-      `[asphodelos] ${what} written with other keywords is left out: they cannot be generated as one schema`
-    const refs: Schema = { oneOf: [to('Pet'), to('Owner')] }
-    expect(apply({ ...refs, additionalProperties: false })).toStrictEqual({
-      schema: { ...refs, additionalProperties: false },
-      warnings: [left('additionalProperties')],
-    })
+    const left = (what: string, name = 'other keywords') =>
+      `[asphodelos] ${what} written with ${name} is left out: they cannot be generated as one schema`
     // Such a document means the type of each branch, and the other one is held to what it can be.
     const list: Schema = { type: 'array', items: { type: 'string' } }
     expect(apply({ ...list, oneOf: [{ type: 'object' }, { maxItems: 2 }] })).toStrictEqual({
-      schema: { oneOf: [{ type: 'object' }, { ...list, maxItems: 2 }] },
+      schema: { type: 'array', oneOf: [{ type: 'object' }, { ...list, maxItems: 2 }] },
       warnings: [left('items')],
     })
-    expect(apply({ type: 'string', minLength: 2, anyOf: [to('Name'), {}] })).toStrictEqual({
-      schema: { anyOf: [to('Name'), { type: 'string', minLength: 2 }] },
-      warnings: [left('minLength')],
-    })
+    const Closed: Schema = { type: 'object', properties: { a: {} }, additionalProperties: false }
+    const Either: Schema = { anyOf: [to('Pet'), to('Owner')] }
+    for (const name of ['Name', 'Closed', 'Either']) {
+      const schema: Schema = { ...TAGGED, oneOf: [to(name), { type: 'null' }] }
+      expect(apply(schema, { Closed, Either })).toStrictEqual({
+        schema,
+        warnings: [left('properties', name)],
+      })
+    }
+    const both: Schema = { oneOf: [to('Pet')], anyOf: [{ required: ['name'] }], not: {} }
+    expect(apply(both)).toStrictEqual({ schema: both, warnings: [left('anyOf, not')] })
   })
 
   it.each<[string, Schema]>([
     ['is a component', { type: 'object', oneOf: [to('Pet'), to('Owner')] }],
+    ['requires the same', { type: 'object', required: ['name'], oneOf: [to('Pet')] }],
     ['says so itself', { type: 'string', anyOf: [{ type: 'string', maxLength: 2 }] }],
     ['is any value', { description: 'x', anyOf: [{}, to('Pet')] }],
     ['is not there', { ...TAGGED, oneOf: [] }],
