@@ -193,6 +193,14 @@ describe('mergeSource — routes that are new in the document', () => {
     })
   })
 
+  it('reads the slash at the end past a wildcard', () => {
+    const chain = `const list = new Elysia().get("/", all)
+export const items = new Elysia().get("/items/w/*", any).group("/items", (app) => app.use(list))`
+    expect(merge(chain, controller('post /items')).chain).toBe(
+      chain.replace('app.use(list))', 'app.use(list)).post("/items/",()=>{},{detail:{}})'),
+    )
+  })
+
   it('looks into the files that the file imports', () => {
     const chain = `import { reads } from './reads'
 import { http } from './http'

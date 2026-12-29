@@ -127,7 +127,7 @@ export function answersOf(
       return isUnclear ? 'its routes may be in what it mounts' : undefined
     },
     isSlashed: ({ path }) => {
-      const others = answers.filter((answer) => isAt(answer, path) !== false)
+      const others = answers.filter((one) => one.path !== undefined && isAt(one, path) !== false)
       const [nearest] = others.toSorted((one, other) => depthOf(other) - depthOf(one))
       return nearest?.isSlashed === true
     },
