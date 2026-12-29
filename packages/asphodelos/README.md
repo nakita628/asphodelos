@@ -724,6 +724,29 @@ Where a parameter or a form field references a component that is not an object (
 `boolean`, a numeric `enum`, an array, …), the generated schema uses a copy of the component, read
 from text the same way; the component itself stays typed for the JSON bodies that share it.
 
+### Keywords Beside a Reference
+
+The keywords written with a reference hold for the value together with the component, as JSON Schema
+2019-09 and OpenAPI 3.1 read them. They are read the same way in every document, and wherever they
+are written: beside the `$ref`, beside an `allOf`, or in a member of one.
+
+```yaml
+count: { $ref: '#/components/schemas/Count', maximum: 5 } # Count is an integer from 0 to 10
+```
+
+```ts
+count: t.Integer({ minimum: 0, maximum: 5 })
+```
+
+The generated schema is a copy of the component with the keywords in it: the stricter of two
+bounds, the members two enums share, the properties either one requires. New properties of an object
+stay an intersection with the component, `t.Intersect([PetSchema, …])`. The models, the types and
+the mock all read the result.
+
+A `type` alone beside a `$ref` only repeats the component's and is not read. Keywords that cannot be
+generated as one schema with the component are left out with a warning: a second string format, a
+component that is a `oneOf` or an `anyOf`, one that refers to itself from inside.
+
 ### String Formats
 
 Elysia validates `date`, `time`, `date-time`, `duration`, `uri`, `url`, `email`, `hostname`,
