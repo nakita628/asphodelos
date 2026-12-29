@@ -8,6 +8,7 @@ import {
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
+  readParams,
   renameOperationParams,
   routedPaths,
 } from './path-params.js'
@@ -216,6 +217,16 @@ describe('isElysiaRoutePath', () => {
   it('accepts static text before a path parameter in its segment', () => {
     expect(isElysiaRoutePath('/v{version}/items')).toBe(true)
     expect(isElysiaRoutePath('/Accounts/{AccountSid}/Calls.json')).toBe(true)
+  })
+})
+
+describe('readParams', () => {
+  it.each<[string, readonly string[], readonly string[]]>([
+    ['/projects/{project}/documents:search', ['project'], [':search']],
+    ['/logs:raw/files:by:name', [], [':raw', ':by:name']],
+    ['/v{version}/users/:id', ['version', 'id'], []],
+  ])('tells the parameters of %s from its static text', (key, names, texts) => {
+    expect(readParams(key)).toStrictEqual({ names: [...names], texts: [...texts] })
   })
 })
 

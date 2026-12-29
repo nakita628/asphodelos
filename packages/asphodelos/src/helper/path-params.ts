@@ -192,6 +192,22 @@ function elysiaParams(path: string) {
   })
 }
 
+/**
+ * The parameters that Elysia reads in a path: their `names`, and as `texts` those it reads in static
+ * text, `:search` of `/documents:search`. A segment that starts with the colon is a parameter as a
+ * whole, `id` in `/users/:id`.
+ */
+export function readParams(path: string) {
+  const params = elysiaParams(path).map(({ place, name, param }) => ({
+    name,
+    isText: param === null && !place.endsWith('/:'),
+  }))
+  return {
+    names: params.flatMap(({ name, isText }) => (isText ? [] : [name])),
+    texts: params.flatMap(({ name, isText }) => (isText ? [`:${name}`] : [])),
+  }
+}
+
 /** Whether a URL escapes a name. Elysia adds a route a second time as it is escaped then. */
 function isEscaped(name: string) {
   return encodeURIComponent(name).replaceAll('%3A', ':').replaceAll('%3F', '?') !== name

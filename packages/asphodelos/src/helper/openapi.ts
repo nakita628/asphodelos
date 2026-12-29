@@ -19,6 +19,7 @@ import {
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
+  readParams,
   renameOperationParams,
   warnLeftOut,
 } from './path-params.js'
@@ -318,6 +319,30 @@ export function expandStatusRanges<T extends { readonly status: string }>(
 }
 
 /**
+ * The path parameters of an operation. Elysia refuses every request to a route whose path has a
+ * parameter that the model lacks. One that the document does not declare is a string, and what
+ * Elysia reads in the static text of a path can be nothing but this text, or empty where Bun's own
+ * router has matched it: `/documents:batchGet` is a request to `/documents:search` as well.
+ */
+function pathParams(path: string, { parameters = [] }: Operation, components?: Components) {
+  const declared = makeParamsSchema(parameters, 'path', components)
+  const { names, texts } = readParams(path)
+  const { properties = {}, required = [] } = declared?.schema ?? {}
+  const missing = names.filter((name) => !Object.hasOwn(properties, name))
+  // Without a model Elysia takes every parameter as it is.
+  if (texts.length === 0 && (!declared || missing.length === 0)) return declared
+  const added = missing.map((name): [string, Schema] => [name, { type: 'string' }])
+  const schema: Schema = {
+    type: 'object',
+    ...declared?.schema,
+    properties: { ...properties, ...Object.fromEntries(added) },
+    required: [...required, ...missing],
+    ...(texts.length > 0 ? { additionalProperties: { enum: ['', ...texts] } } : {}),
+  }
+  return { ...declared, schema }
+}
+
+/**
  * Exported for its unit tests; nothing outside this module imports it.
  *
  * @internal
@@ -330,7 +355,7 @@ export function makeRoute(
 ) {
   const operationId = resolveOperationId(operation, method, path)
   const tags = operation.tags ?? []
-  const params = makeParamsSchema(operation.parameters ?? [], 'path', components)
+  const params = pathParams(path, operation, components)
   const query = makeParamsSchema(operation.parameters ?? [], 'query', components)
   const headers = makeParamsSchema(operation.parameters ?? [], 'header', components)
   const cookie = makeParamsSchema(operation.parameters ?? [], 'cookie', components)

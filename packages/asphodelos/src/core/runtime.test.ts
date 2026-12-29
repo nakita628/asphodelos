@@ -1522,6 +1522,55 @@ describe('a union in an allOf', () => {
   })
 })
 
+// Elysia closes the params model, so one that lacks a parameter of the path refuses every request.
+// It reads one in `/documents:search` too: `search`, which it hands over as `:search`, or empty
+// where Bun's own router has matched the path.
+describe('a path parameter that the document does not declare', () => {
+  const responses = { '204': { description: 'OK' } }
+  const project = { name: 'project', in: 'path', required: true, schema: { type: 'integer' } }
+  const built = generateOnce({
+    openapi: '3.1.0',
+    info: { title: 'projects', version: '1.0.0' },
+    paths: {
+      '/projects/{project}/jobs/{job}': {
+        get: { operationId: 'getJob', parameters: [project], responses },
+      },
+      '/projects/{project}/documents:search': {
+        get: { operationId: 'searchDocuments', parameters: [project], responses },
+      },
+      '/projects/backups:nightly/files:all': { post: { operationId: 'copyFiles', responses } },
+      '/projects/hooks/:token': { put: { operationId: 'putHook', responses } },
+    },
+  } as unknown as OpenAPI)
+
+  it.each([
+    ['app.handle', false],
+    ['app.listen', true],
+  ])('is taken as it is, and as the text it stands for, by %s', async (_, isListening) => {
+    const app = await (await built()).mount('projects')
+    if (isListening) app.listen(0)
+    const { origin } = app.server?.url ?? new URL('http://localhost')
+    const statusOf = async (method: string, url: string) => {
+      const request = new Request(`${origin}${url}`, { method })
+      return (await (isListening ? fetch(request) : app.handle(request))).status
+    }
+    try {
+      expect(await statusOf('GET', '/projects/5/jobs/a')).toBe(200)
+      expect(await statusOf('GET', '/projects/x/jobs/a')).toBe(422)
+      expect(await statusOf('GET', '/projects/5/documents:search')).toBe(200)
+      expect(await statusOf('GET', `/projects/5/documents${encodeURIComponent(':search')}`)).toBe(
+        200,
+      )
+      expect(await statusOf('GET', '/projects/5/documents:purge')).toBe(422)
+      expect(await statusOf('POST', '/projects/backups:nightly/files:all')).toBe(200)
+      expect(await statusOf('POST', '/projects/backups:nightly/files:old')).toBe(422)
+      expect(await statusOf('PUT', '/projects/hooks/a')).toBe(200)
+    } finally {
+      await app.server?.stop(true)
+    }
+  })
+})
+
 describe('header / cookie / query parameter wiring', () => {
   const built = generateOnce({
     openapi: '3.1.0',

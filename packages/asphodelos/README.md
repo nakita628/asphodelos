@@ -290,10 +290,14 @@ A document whose every operation is left out, such as one of Google's custom met
 (`/v1/{name}:generateAccessToken`), still gets its app, with no module, and the rest of the run.
 
 Elysia reads a parameter from a colon to the end of its segment in static text as well. One path
-such as `/documents:search` is routed, but takes `/documents` with any other text after it, too.
-Several for one HTTP method, `/documents:batchGet` and `/documents:search`, would keep the app from
-starting, so all of them are left out in the same way. So is one whose text after the colon a URL
-escapes, such as `/beans:type=Cache`, which Elysia cannot route at all.
+such as `/documents:search` is routed, and its params model allows only this text, so a request to
+`/documents:purge` gets a 422. Several for one HTTP method, `/documents:batchGet` and
+`/documents:search`, would keep the app from starting, so all of them are left out in the same way.
+So is one whose text after the colon a URL escapes, such as `/beans:type=Cache`, which Elysia cannot
+route at all. In `/users/:id` the segment is a parameter as a whole, which takes any value.
+
+Elysia refuses every request whose path has a parameter that the params model lacks, so a path
+parameter that the document does not declare is a string in the model.
 
 Static text before a path parameter in its segment, as in `/v{version}/items`, is routed by the app,
 but the key is left out of the Eden wrappers and the hooks, with a warning: treaty calls a segment
