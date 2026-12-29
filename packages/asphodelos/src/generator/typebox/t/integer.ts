@@ -1,3 +1,4 @@
+import { withExactStep } from '../../../helper/step.js'
 import { commonOpts, errorCallback, normalizeBounds, options } from '../../../helper/typebox.js'
 import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
@@ -40,7 +41,8 @@ export function integerBounds(schema: Schema) {
   }
 }
 
-export function integer(schema: Schema, context: TypeboxCtx = {}) {
+export function integer(written: Schema, context: TypeboxCtx = {}) {
+  const schema = withExactStep(written)
   const bounds = integerBounds(schema)
   const opts = options([
     ['format', schema.format],

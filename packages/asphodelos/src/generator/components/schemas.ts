@@ -7,14 +7,15 @@ import { typebox } from '../typebox/index.js'
 // A string literal of the rendered code (`"…"`, `'…'`, `` `…` ``), escapes included.
 const STRING_LITERAL = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/su
 
-// Where the dependent schemas a `.Decode(…)` closure checks against (`const depSubs={…}`, written
-// by `transformWrap`) open and close in the code between the string literals. The closure runs
-// when a value is decoded, after every const of the module exists, so a const named there
-// (`{"k":BSchema}`) is left as it is: a `t.Ref` or `Self` there is checked outside the module or
-// the recursion, where it resolves to nothing. Only that literal is kept, bounded by counting its
-// braces, so nothing else in a closure is left out of the rewrite, and a literal left open at the
-// end is dropped. Like the split on string literals, the count reads the code as text: a raw
-// `x-transform` with a lone brace or quote in a regex literal can still throw it off.
+// Where the schemas a `.Decode(…)` closure checks against (`const depSubs={…}`, written by
+// `transformWrap` and for a list that is read by the places of its elements) open and close in the
+// code between the string literals. The closure runs when a value is decoded, after every const of
+// the module exists, so a const named there (`{"k":BSchema}`) is left as it is: a `t.Ref` or `Self`
+// there is checked outside the module or the recursion, where it resolves to nothing. Only that
+// literal is kept, bounded by counting its braces, so nothing else in a closure is left out of the
+// rewrite, and a literal left open at the end is dropped. Like the split on string literals, the
+// count reads the code as text: a raw `x-transform` with a lone brace or quote in a regex literal
+// can still throw it off.
 const DEPENDENT = 'const depSubs={'
 
 function closures(parts: readonly string[]): readonly (readonly [number, number])[] {
@@ -61,6 +62,37 @@ function sub(code: string, from: string, to: string) {
       return pieces
         .map((piece) => (piece.inside ? piece.text : piece.text.replaceAll(ident, () => to)))
         .join('')
+    })
+    .join('')
+}
+
+/**
+ * `code` of a component that refers to itself through `idents`. A closure that checks against one of
+ * them takes its schemas as `any`, as the type of the const would depend on itself.
+ */
+function untyped(code: string, idents: readonly string[]) {
+  if (!code.includes(DEPENDENT)) return code
+  const parts = code.split(STRING_LITERAL)
+  const marks = closures(parts)
+  const named = new Set(idents)
+  const textOf = ([from, start]: readonly [number, number], [to, end]: readonly [number, number]) =>
+    parts
+      .slice(from, to + 1)
+      .filter((_, index) => (from + index) % 2 === 0)
+      .map((part, index, all) =>
+        part.slice(index === 0 ? start : 0, index === all.length - 1 ? end : undefined),
+      )
+      .join(' ')
+  const opened = marks.flatMap((open, index) => {
+    const close = marks[index + 1]
+    if (index % 2 === 1 || !close) return []
+    const names = textOf(open, close).match(/[\w$]+/gu) ?? []
+    return names.some((name) => named.has(name)) ? [open] : []
+  })
+  return parts
+    .map((part, index) => {
+      const cuts = opened.filter(([at]) => at === index).map(([, offset]) => offset - 2)
+      return [0, ...cuts].map((start, at) => part.slice(start, cuts[at])).join(':any')
     })
     .join('')
 }
@@ -409,7 +441,8 @@ function emitStar(
       sub(acc, `${pascalCase(s.name)}Schema`, `(${sub(typebox(s.schema), hubRef, 'Self')})`),
     typebox(hub.schema),
   )
-  const hubExpr = `t.Recursive((Self)=>${sub(hubBody, hubRef, 'Self')})`
+  const idents = [hub, ...spokes].map(({ name }) => `${pascalCase(name)}Schema`)
+  const hubExpr = `t.Recursive((Self)=>${untyped(sub(hubBody, hubRef, 'Self'), idents)})`
   const decl = (name: string, expr: string) => {
     const ident = `${pascalCase(name)}Schema`
     const declaration = `${exportKw}const ${ident}=${readonly(expr, readonlyMode)}`
@@ -436,13 +469,16 @@ function emitGroup(
     const ident = `${pascalCase(name)}Schema`
     const refs = collectSchemaRefs(schema)
     const inner = typebox(schema)
-    const expr = refs.has(name) ? `t.Recursive((Self)=>${sub(inner, ident, 'Self')})` : inner
+    const expr = refs.has(name)
+      ? `t.Recursive((Self)=>${untyped(sub(inner, ident, 'Self'), [ident])})`
+      : inner
     const decl = `${exportKw}const ${ident}=${readonly(expr, readonlyMode)}`
     return exportTypes ? `${decl}\n\nexport type ${pascalCase(name)}=Static<typeof ${ident}>` : decl
   }
   const star = findStar(group)
   if (star) return emitStar(star, exportKw, readonlyMode, exportTypes)
   const memberNames = new Set(group.map((member) => member.name))
+  const idents = [...memberNames].map((name) => `${pascalCase(name)}Schema`)
   const moduleEntries = group
     .map(({ name, schema }) => {
       const inner = typebox(schema)
@@ -450,7 +486,7 @@ function emitGroup(
         (acc, m) => sub(acc, `${pascalCase(m)}Schema`, `t.Ref(${JSON.stringify(m)})`),
         inner,
       )
-      return `${moduleKey(name)}:${rewritten}`
+      return `${moduleKey(name)}:${untyped(rewritten, idents)}`
     })
     .join(',')
   const moduleId = head ? `${pascalCase(head.name)}Module` : 'Module'

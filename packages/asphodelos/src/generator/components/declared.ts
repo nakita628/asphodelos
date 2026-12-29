@@ -2,9 +2,9 @@ import { isRecord, isSchemaArray } from '../../guard/index.js'
 import { flagsOf } from '../../helper/pattern.js'
 import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema } from '../../openapi/index.js'
-import { isDate, requiredOf } from './join.js'
+import { partsOf, withChecks, withReadProperties } from './checks.js'
+import { requiredOf } from './join.js'
 import { saidByPatterns, withPatterns } from './patterns.js'
-import { withReadDates } from './said.js'
 import { eachSchema } from './walk.js'
 
 type Schemas = { readonly [name: string]: Schema }
@@ -14,18 +14,6 @@ const BESIDE = ['$ref', 'allOf', 'oneOf', 'anyOf', 'not', 'enum', 'const', 'x-tr
 
 function isPlain(schema: Schema) {
   return BESIDE.every((key) => !(key in schema))
-}
-
-/** A schema with all that it is made of: the component it refers to, its members, its branches. */
-function partsOf(schema: Schema, schemas: Schemas, seen = new Set<Schema>()): ReadonlySet<Schema> {
-  if (seen.has(schema)) return seen
-  seen.add(schema)
-  const { allOf = [], oneOf = [], anyOf = [] } = schema
-  const target = schemas[refSchemaName(schema) ?? '']
-  for (const part of [target ? [target] : [], allOf, oneOf, anyOf].flat()) {
-    partsOf(part, schemas, seen)
-  }
-  return seen
 }
 
 function namesIn(parts: ReadonlySet<Schema>) {
@@ -72,6 +60,7 @@ function withoutAny(schema: Schema, schemas: Schemas): Schema {
 
 type Context = {
   readonly schemas: Schemas
+  readonly warnings: Set<string>
   /** The names that are declared beside a schema. */
   readonly beside: ReadonlyMap<unknown, ReadonlySet<string>>
   /** The names that an object requires and refuses. */
@@ -91,15 +80,6 @@ function saidOf(name: string, schema: Schema, context: Context): Schema | false 
   return other === true ? {} : other
 }
 
-/**
- * A property with its default written beside it where its component or a branch gives one. Elysia
- * fills that in too, and what depends on the property has to tell it from what was sent.
- */
-function withDefault(property: Schema, schemas: Schemas): Schema {
-  const found = [...partsOf(property, schemas)].find((part) => part.default !== undefined)
-  return found && found !== property ? { ...property, default: found.default } : property
-}
-
 /** The names in an object that others depend on, and those others. */
 function dependentsIn({ dependentRequired = {}, dependentSchemas = {} }: Schema, schemas: Schemas) {
   const required = Object.entries(dependentRequired).flatMap(([name, names]) =>
@@ -114,13 +94,6 @@ function dependentsIn({ dependentRequired = {}, dependentSchemas = {} }: Schema,
 /** The names that the schemas in an object that others depend on declare. */
 function dependentNames({ dependentSchemas = {} }: Schema, schemas: Schemas) {
   return Object.values(dependentSchemas).flatMap((one) => namesIn(partsOf(one, schemas)))
-}
-
-/** The properties of an object that are read as a date. */
-function datesIn({ properties = {} }: Schema, schemas: Schemas) {
-  return Object.entries(properties)
-    .filter(([, one]) => [...partsOf(one, schemas)].some(({ format }) => isDate(format)))
-    .map(([name]) => name)
 }
 
 /**
@@ -148,8 +121,7 @@ function declared(schema: Schema, written: unknown, context: Context) {
       const own = Object.hasOwn(properties, name) ? properties[name] : undefined
       if (own) {
         const read = required.has(name) ? withoutAny(own, schemas) : own
-        const found = dependent.has(name) ? withDefault(read, schemas) : read
-        return found === own ? [] : [[name, found]]
+        return read === own ? [] : [[name, read]]
       }
       const isBeside = beside.get(written)?.has(name) === true
       if (isBeside || (isKept && !required.has(name))) return []
@@ -161,15 +133,12 @@ function declared(schema: Schema, written: unknown, context: Context) {
       return [[name, { enum: [] }]]
     },
   )
-  const isDependent = object.dependentSchemas !== undefined
-  const read = (one: Schema) =>
-    isDependent ? withReadDates(one, datesIn(one, schemas), schemas) : one
-  if (entries.length === 0) return read(object)
-  return read({
+  const declaring = {
     ...object,
     properties: { ...properties, ...Object.fromEntries(entries) },
     ...(isOpen ? { additionalProperties: true } : {}),
-  })
+  }
+  return withReadProperties(entries.length === 0 ? object : declaring, context)
 }
 
 /**
@@ -177,14 +146,18 @@ function declared(schema: Schema, written: unknown, context: Context) {
  * each held to the patterns that match it. It comes last: an `allOf` that is one object by then is
  * read as such, with the names and the patterns of all its members.
  */
-export function withRequiredNames(openAPI: OpenAPI): OpenAPI {
+export function withRequiredNames(document: OpenAPI): OpenAPI {
+  const openAPI = withChecks(document)
   const schemas = openAPI.components?.schemas ?? {}
+  const warnings = new Set<string>()
   const refused = new Set<string>()
   const left = new Map<string, Set<string>>()
-  const context = { schemas, beside: namesBeside(openAPI, schemas), refused, left }
-  const document = eachSchema(openAPI, (schema, written) =>
+  const beside = namesBeside(openAPI, schemas)
+  const context = { schemas, warnings, beside, refused, left }
+  const declaring = eachSchema(openAPI, (schema, written) =>
     isRecord(schema) ? declared(schema, written, context) : schema,
   )
+  for (const warning of warnings) console.warn(warning)
   for (const name of refused) {
     console.warn(
       `[asphodelos] no value fits an object that requires '${name}', as it neither declares it nor allows another property`,
@@ -196,5 +169,5 @@ export function withRequiredNames(openAPI: OpenAPI): OpenAPI {
       `[asphodelos] '${pattern}' of a patternProperties is left out for ${list}: they cannot be generated as one schema`,
     )
   }
-  return document
+  return declaring
 }

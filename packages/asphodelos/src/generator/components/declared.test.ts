@@ -120,27 +120,16 @@ describe('withRequiredNames', () => {
 
   // Elysia removes a key that an object says nothing of before the check of the others.
   it('declares the names that others depend on where they would be removed', () => {
+    const more: Schema = { allOf: [{ type: 'object', properties: { e: {} } }] }
     const dependent: Schema = {
       type: 'object',
       dependentRequired: { a: ['b'] },
-      dependentSchemas: { c: { required: ['d'], properties: { d: {} } }, f: refTo('More') },
+      dependentSchemas: { c: { type: 'object', required: ['d'], properties: { d: {} } }, f: more },
     }
-    const components = { schemas: { More: { allOf: [{ properties: { e: {} } }] } } }
     const names = { a: {}, b: {}, c: {}, d: {}, e: {}, f: {} }
     const some: Schema = { ...dependent, properties: { b: { type: 'string' } } }
-    expect(apply({ schema: some, components })).toStrictEqual({
+    expect(apply({ schema: some })).toStrictEqual({
       schema: { ...some, properties: { ...names, b: { type: 'string' } } },
-      components,
-    })
-    // The default of a component is one that the check has to know.
-    const Text: Schema = { type: 'string', default: 'a' }
-    const filled: Schema = { ...dependent, properties: { a: refTo('Text'), b: Text } }
-    expect(
-      apply({ components: { schemas: { Text, It: { ...filled, additionalProperties: true } } } }),
-    ).toMatchObject({
-      components: {
-        schemas: { It: { properties: { a: { ...refTo('Text'), default: 'a' }, b: Text } } },
-      },
     })
     for (const schema of [
       dependent,
@@ -178,38 +167,26 @@ describe('withRequiredNames', () => {
     }
   })
 
-  // The check gets a `Date`, which fits no text.
-  it('leaves out what a dependent schema says of a date of the object', () => {
-    const schemas: { readonly [name: string]: Schema } = {
-      Day: { type: 'string', format: 'date' },
-      Text: { type: 'object', properties: { day: { type: 'string', minLength: 3 }, a: {} } },
+  // A component is copied for the check, and its own names are declared there too.
+  it('declares what a dependent schema requires, and says nothing of a date in it', () => {
+    const Day: Schema = { type: 'string', format: 'date' }
+    const Dated: Schema = {
+      type: 'object',
+      properties: { day: { type: 'string', minLength: 3 } },
+      required: ['b'],
     }
     const object: Schema = {
       type: 'object',
       properties: { day: refTo('Day'), a: {} },
-      dependentSchemas: {
-        a: { allOf: [refTo('Text'), { type: 'object', additionalProperties: { type: 'string' } }] },
-        day: { type: 'object', properties: { a: { type: 'string' } } },
-      },
+      dependentSchemas: { a: refTo('Dated') },
     }
-    expect(apply({ schema: object, components: { schemas } })).toStrictEqual({
-      schema: {
-        ...object,
-        dependentSchemas: {
-          ...object.dependentSchemas,
-          a: {
-            allOf: [
-              { type: 'object', properties: { day: {}, a: {} } },
-              {
-                type: 'object',
-                additionalProperties: { type: 'string' },
-                properties: { day: {} },
-              },
-            ],
-          },
-        },
-      },
-      components: { schemas },
+    const { schema } = apply({ schema: object, components: { schemas: { Day, Dated } } }) as {
+      readonly schema: Schema
+    }
+    expect(schema).toStrictEqual({
+      ...object,
+      properties: { ...object.properties, b: {} },
+      dependentSchemas: { a: { ...Dated, properties: { day: {}, b: {} } } },
     })
   })
 

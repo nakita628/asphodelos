@@ -303,7 +303,7 @@ export function transformWrap(
   const sections: readonly (Section | null)[] = [
     propertyNamesSection(schema, renderSubSchema),
     patternPropertiesSection(schema),
-    dependentRequiredSection(schema, renderSubSchema),
+    dependentRequiredSection(schema),
     dependentSchemasSection(schema, renderSubSchema),
   ]
   const active = sections.filter((s): s is Section => s !== null)
@@ -376,24 +376,15 @@ function quoted(names: readonly string[]) {
   return names.map((name) => `'${name}'`).join(', ')
 }
 
-/** Whether a handler gets the default of a property as it is written: no object, date or changed text. */
-function isAsWritten(property: Schema) {
-  const { type, format, default: fallback } = property
-  if (typeof fallback !== 'string') return typeof fallback !== 'object' || fallback === null
-  return type === 'string' && format === undefined && stringTransformWrap('', property) === ''
-}
-
-/** The code that tells whether an object was sent with `name`. Elysia fills in a default before. */
-function sent(name: string, schema: Schema, renderSubSchema?: (sub: Schema) => string) {
+/**
+ * The code that tells whether an object was sent with `name`. Elysia fills in a default before the
+ * check, so a property that has it asks for nothing.
+ */
+function sent(name: string, { properties }: Schema) {
   const key = JSON.stringify(name)
-  const property = schema.properties?.[name] ?? {}
-  if (property.default === undefined) return `${key} in v`
-  const fallback = JSON.stringify(property.default)
-  if (!renderSubSchema || isAsWritten(property)) return `${key} in v&&v[${key}]!==${fallback}`
-  // A default that does not fit is never the value.
-  const made = `Value.Default(one,${fallback})`
-  const isMade = `Value.Check(one,${made})&&Value.Equal(v[${key}],Value.Decode(one,${made}))`
-  return `${key} in v&&![${renderSubSchema(property)}].some((one)=>${isMade})`
+  const fallback = properties?.[name]?.default
+  if (fallback === undefined) return `${key} in v`
+  return `${key} in v&&(v[${key}] as unknown)!==${JSON.stringify(fallback)}`
 }
 
 /** The check that an object has `names` too where `isSent`, `null` where there are none. */
@@ -403,10 +394,7 @@ function requiring(trigger: string, names: readonly string[], isSent: string, me
   return missing ? `if(${isSent}&&(${missing}))${error}` : null
 }
 
-function dependentRequiredSection(
-  schema: Schema,
-  renderSubSchema?: (sub: Schema) => string,
-): Section | null {
+function dependentRequiredSection(schema: Schema): Section | null {
   const entries = Object.entries(schema.dependentRequired ?? {})
   const emptyEntries = entries.filter(([, names]) => names.length === 0).map(([trigger]) => trigger)
   if (emptyEntries.length > 0) {
@@ -418,12 +406,7 @@ function dependentRequiredSection(
   }
   const check = entries
     .map(([trigger, names]) =>
-      requiring(
-        trigger,
-        names,
-        sent(trigger, schema, renderSubSchema),
-        schema['x-dependentRequired-message'],
-      ),
+      requiring(trigger, names, sent(trigger, schema), schema['x-dependentRequired-message']),
     )
     .filter((s): s is string => s !== null)
     .join(';')
@@ -454,7 +437,7 @@ function dependentSchemasSection(
         }
       }
       const subType = sub.type
-      if (subType !== undefined && subType !== 'object') {
+      if (subType !== undefined && ![subType].flat().includes('object')) {
         console.warn(
           `[asphodelos] dependentSchemas: sub-schema for \`${trigger}\` has ` +
             `\`type: ${typeof subType === 'string' ? subType : JSON.stringify(subType)}\` — ` +
@@ -471,8 +454,7 @@ function dependentSchemasSection(
       .map(([trigger]) => {
         const key = JSON.stringify(trigger)
         const error = thrown(message, `Expected what '${trigger}' depends on beside it`)
-        const isSent = sent(trigger, schema, renderSubSchema)
-        return `if(${isSent}&&!Value.Check(depSubs[${key}],v))${error}`
+        return `if(${sent(trigger, schema)}&&!Value.Check(depSubs[${key}],v))${error}`
       })
       .join(';')
     return { prelude: [`const depSubs={${subsLit}}`], check }

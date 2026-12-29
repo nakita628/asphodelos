@@ -1063,6 +1063,29 @@ describe('nullable $ref', () => {
   })
 })
 
+// TypeBox compares the remainder of binary numbers, and neither `0.3 % 0.1` nor `1 % 0.1` is zero.
+describe('a multipleOf that is a decimal fraction', () => {
+  const built = generateOnce(
+    checkDocument([
+      { key: 'Tenth', schema: { type: 'number', multipleOf: 0.1, maximum: 9 } },
+      { key: 'Cents', schema: { type: 'integer', multipleOf: 0.01 } },
+      { key: 'Quarter', schema: { type: 'number', multipleOf: 0.25 } },
+    ]),
+  )
+
+  it.each<[string, readonly number[], readonly number[]]>([
+    ['Tenth', [0, 0.1, 0.3, 1, 0.7], [10]],
+    ['Cents', [0, 1, 7], [0.5]],
+    ['Quarter', [0, 0.25, 1, 1.75], [0.3]],
+  ])('as in %s takes %j, not %j', async (key, taken, refused) => {
+    const app = await (await built()).mount('check')
+    const statusOf = async (value: number) =>
+      (await app.handle(jsonRequest(`/check/${key}`, value))).status
+    expect(await Promise.all(taken.map(statusOf))).not.toContain(422)
+    expect(new Set(await Promise.all(refused.map(statusOf)))).toStrictEqual(new Set([422]))
+  })
+})
+
 // A response declared only as a `+json` subtype is JSON all the same: it is validated by its
 // schema, not as void. A response with no content stays void.
 const VENDOR_JSON_DOCUMENT = {
@@ -1460,14 +1483,6 @@ describe('a check of an object with and without a message of its own', () => {
       properties: { ...properties, a: { type: 'integer', default: 3 } },
       dependentRequired: { a: ['b'] },
     },
-    branch: {
-      type: 'object',
-      properties: {
-        ...properties,
-        a: { oneOf: [{ type: 'integer', default: 3 }, { type: 'null' }] },
-      },
-      dependentRequired: { a: ['b'] },
-    },
     propertyNames: { type: 'object', propertyNames: { pattern: '^b', maxLength: 2 } },
     numbers: { type: 'object', propertyNames: { type: 'integer', enum: [1, 2] } },
     either: { type: 'object', propertyNames: { anyOf: [{ pattern: '^a' }, { pattern: '^b' }] } },
@@ -1481,7 +1496,7 @@ describe('a check of an object with and without a message of its own', () => {
     // The check gets the dates as they are read.
     dates: {
       type: 'object',
-      properties: { a: { ...day, default: '2020-01-02' }, b: day, c: { type: 'string' } },
+      properties: { a: day, b: day, c: { type: 'string' } },
       dependentSchemas: { a: { properties: { b: { type: 'string' } }, required: ['b'] } },
     },
   }
@@ -1513,7 +1528,6 @@ describe('a check of an object with and without a message of its own', () => {
     ],
     ['branches', [{ a: 's', b: 1 }, {}], [{ a: 's' }], "Expected what 'a' depends on beside it"],
     ['default', [{}, { a: 1, b: 's' }], [{ a: 1 }], "Expected 'b' beside 'a'"],
-    ['branch', [{}, { a: 1, b: 's' }], [{ a: 1 }], "Expected 'b' beside 'a'"],
     [
       'propertyNames',
       [{ b: 1 }, { bb: 1 }, {}],
@@ -2200,11 +2214,14 @@ describe('a document that has more than the app was generated from', () => {
   const content = { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } } as const
   const responses = { '204': { description: 'OK' } }
   const id = { name: 'id', in: 'path', required: true, schema: { type: 'integer' } } as const
-  const documentOf = (paths: OpenAPI['paths']): OpenAPI => ({
+  const documentOf = (
+    paths: OpenAPI['paths'],
+    more?: { readonly [name: string]: Schema },
+  ): OpenAPI => ({
     openapi: '3.1.0',
     info: { title: 'items', version: '1.0.0' },
     paths,
-    components: { schemas: { Item: item } },
+    components: { schemas: more ?? { Item: item } },
   })
   const read = { get: { operationId: 'readItem', parameters: [id], responses } }
   const before = documentOf({ '/items/{id}': read })
@@ -2250,6 +2267,58 @@ describe('a document that has more than the app was generated from', () => {
     for (const file of ['src/index.ts', 'src/modules/items/index.ts']) {
       expect(await chainOf(dir, file)).toStrictEqual(await chainOf(fresh.dir, file))
     }
+  })
+
+  it('is answered with the checks that it has now, by the handlers that are there', async () => {
+    const contentOf = (name: string) =>
+      ({ 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } }) as const
+    const taking = (name: string) => ({
+      operationId: 'addItem',
+      requestBody: { required: true, content: contentOf(name) },
+      responses: { '200': { description: 'OK', content: contentOf(name) } },
+    })
+    const listed = { operationId: 'listItems', responses }
+    const old = documentOf({
+      '/items': { get: listed, post: taking('Item') },
+      '/items/{id}': read,
+    })
+    const limit = {
+      name: 'limit',
+      in: 'query',
+      required: true,
+      schema: { type: 'integer' },
+    } as const
+    const itemId = { ...id, name: 'itemId', schema: { type: 'string', maxLength: 2 } } as const
+    const now = documentOf(
+      {
+        '/items': { get: { ...listed, parameters: [limit] }, post: taking('Note') },
+        '/items/{itemId}': { get: { ...read.get, parameters: [itemId] } },
+      },
+      { Note: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } } },
+    )
+    const file = 'src/modules/items/index.ts'
+    /** The user has the item that is added for the answer. */
+    const handle = async ({ dir }: { readonly dir: string }) => {
+      const code = await readFile(path.join(dir, file), 'utf8')
+      await writeFile(path.join(dir, file), code.replace('({ body }) => {}', '({ body }) => body'))
+      return dir
+    }
+    const dir = await handle(await generate(old))
+    await generate(now, dir)
+    const fresh = await handle(await generate(now))
+    expect(await readFile(path.join(dir, file), 'utf8')).toBe(
+      await readFile(path.join(fresh, file), 'utf8'),
+    )
+    const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
+    const statusOf = async (request: Request) => (await app.handle(request)).status
+    const get = (url: string) => statusOf(new Request(`http://localhost${url}`))
+    expect(await get('/items')).toBe(422)
+    expect(await get('/items?limit=2')).toBe(200)
+    expect(await get('/items/ab')).toBe(200)
+    expect(await get('/items/123')).toBe(422)
+    expect(await statusOf(jsonRequest('/items', { title: 'x' }))).toBe(422)
+    const response = await app.handle(jsonRequest('/items', { text: 'x' }))
+    expect([response.status, await response.json()]).toStrictEqual([200, { text: 'x' }])
   })
 
   it('keeps the handlers and the guard that the user has in other files', async () => {

@@ -1,9 +1,10 @@
 import { isRecord } from '../../guard/index.js'
+import { refSchemaName } from '../../helper/schema.js'
+import { isExact } from '../../helper/step.js'
 import type { OpenAPI, Schema } from '../../openapi/index.js'
 import { isAsserting, isAssertion, isNullable, isSame } from './join.js'
 import { takesAmong } from './literal.js'
 import type { Takes } from './literal.js'
-import { withNames } from './said.js'
 import { eachSchema } from './walk.js'
 
 // What a literal beside it is joined with later on.
@@ -61,15 +62,65 @@ function withLiterals(schema: Schema, { takes, warnings }: Context): Schema {
   }
 }
 
-type Context = { readonly takes: Takes; readonly warnings: Set<string> }
+/** Whether a schema has a step that is not checked, in itself, in a part or in a component of it. */
+function hasLostStep(schema: Schema, schemas: Schemas, seen = new Set<string>()): boolean {
+  const lost: Schema[] = []
+  eachSchema({ schema }, (one) => {
+    const {
+      multipleOf: step,
+      enum: members,
+      const: constant,
+      ...others
+    }: Schema = isRecord(one) ? one : {}
+    const name = refSchemaName(others) ?? ''
+    const target = seen.has(name) ? undefined : schemas[name]
+    seen.add(name)
+    // Of a literal only the value is generated.
+    const isOwn = typeof step === 'number' && !isExact(step) && !members && constant === undefined
+    if (isOwn || (target && hasLostStep(target, schemas, seen))) lost.push(others)
+    return one
+  })
+  return lost.length > 0
+}
+
+/**
+ * A schema without a `not` and a `maxContains` that would refuse more, as what they are for takes any
+ * number once a step in it is left out.
+ */
+function withoutLostSteps(schema: Schema, written: Schema, { schemas, warnings }: Context): Schema {
+  const { not, maxContains, ...others } = schema
+  const { not: refused, contains: counted } = written
+  const isNot = not !== undefined && refused !== undefined && hasLostStep(refused, schemas)
+  const isMost = maxContains !== undefined && counted !== undefined && hasLostStep(counted, schemas)
+  const leaveOut = (keyword: string, part: string) =>
+    warnings.add(
+      `[asphodelos] a multipleOf in '${part}' is one that TypeBox cannot check; the '${keyword}' is left out`,
+    )
+  if (isNot) leaveOut('not', 'not')
+  if (isMost) leaveOut('maxContains', 'contains')
+  if (!isNot && !isMost) return schema
+  return {
+    ...others,
+    ...(isNot || not === undefined ? {} : { not }),
+    ...(isMost || maxContains === undefined ? {} : { maxContains }),
+  }
+}
+
+type Schemas = { readonly [name: string]: Schema }
+type Context = {
+  readonly takes: Takes
+  readonly schemas: Schemas
+  readonly warnings: Set<string>
+}
 
 /** A schema in keywords that the generators read, where those in it already are. */
-function plain(schema: unknown, context: Context) {
+function plain(schema: unknown, written: unknown, context: Context) {
   if (typeof schema === 'boolean') return schema ? {} : { enum: [] }
   if (!isRecord(schema)) return schema
   // A `not` that is `false` refuses nothing. The generators read no other keyword beside a `not`.
   const { not, ...others }: Schema = schema
-  return withLiterals(not?.enum?.length === 0 ? others : schema, context)
+  const read = withLiterals(not?.enum?.length === 0 ? others : schema, context)
+  return isRecord(written) ? withoutLostSteps(read, written, context) : read
 }
 
 /**
@@ -79,9 +130,9 @@ function plain(schema: unknown, context: Context) {
  */
 export function withPlainSchemas(openAPI: OpenAPI): OpenAPI {
   const warnings = new Set<string>()
-  const context = { takes: takesAmong(openAPI.components?.schemas ?? {}), warnings }
-  const document = eachSchema(openAPI, (schema) => plain(schema, context))
+  const schemas = openAPI.components?.schemas ?? {}
+  const context = { takes: takesAmong(schemas), schemas, warnings }
+  const document = eachSchema(openAPI, (schema, written) => plain(schema, written, context))
   for (const warning of warnings) console.warn(warning)
-  const schemas = document.components?.schemas ?? {}
-  return eachSchema(document, (schema) => (isRecord(schema) ? withNames(schema, schemas) : schema))
+  return document
 }

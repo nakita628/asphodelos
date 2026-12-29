@@ -697,38 +697,6 @@ describe('applyTogether', () => {
     expect(warnings).toStrictEqual([])
   })
 
-  // TypeBox intersects no transform, which is what makes the check.
-  it('leaves out only the check of an object that is intersected with a union', () => {
-    const union: Schema = { oneOf: [to('Pet'), TAGGED] }
-    const own: Schema = { type: 'object', properties: { id: {} }, required: ['id'] }
-    const names = { propertyNames: { pattern: '^[a-z]' }, 'x-propertyNames-message': 'low' }
-    const Named: Schema = { ...own, ...names }
-    const left = (what: string, name = 'other keywords') =>
-      `[asphodelos] ${what} written with ${name} is left out: they cannot be generated as one schema`
-    const intersected = { allOf: [own, union], ...OPEN }
-    expect(apply({ allOf: [union, Named] })).toStrictEqual({
-      schema: intersected,
-      warnings: [left('propertyNames')],
-    })
-    expect(apply({ allOf: [to('Named'), union] }, { Named })).toStrictEqual({
-      schema: intersected,
-      warnings: [left('propertyNames', 'Named')],
-    })
-    const dependent: Schema = { dependentRequired: { id: ['name'] } }
-    expect(apply({ allOf: [union, own], ...dependent })).toStrictEqual({
-      schema: intersected,
-      warnings: [left('dependentRequired')],
-    })
-    // Neither of them is a check that a transform makes.
-    for (const checked of [
-      { oneOf: [own], ...names },
-      { ...own, dependentRequired: { id: [] } },
-    ]) {
-      const allOf: readonly Schema[] = [union, checked]
-      expect(apply({ allOf }).schema).toMatchObject({ allOf })
-    }
-  })
-
   // At the top of a body or a response Elysia closes each object, which refuses what another
   // declares then. The schema says so for `t.Intersect` to keep them open.
   it.each<[string, readonly Schema[], boolean]>([

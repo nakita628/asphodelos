@@ -201,8 +201,29 @@ controller even where its neighbors are in another file, or where a route for an
 entry, `.get('/*', …)`, has answered it so far. A warning says so then. A package that you mount is
 not looked into.
 
-The validators of a route that is there stay as they are, and so does a route that the document no
-longer has: change or remove them by hand.
+A route that is there follows the document too, in its checks (`params`, `query`, `headers`, `cookie`,
+`body` and `response`) and in the names of the parameters in its path. Only what asphodelos writes
+there changes: a part of the model such as `ItemsModel.listQuery`, the name of a component and
+`t.Void()`. A check of your own stays, such as `query: t.Object({ … })` or the name of a model of
+yours, and so do the handler, the hooks and the `detail` of a route. A check that you take out comes
+back. These get a warning:
+
+- a route whose handler or hooks may read a parameter by its old name
+- a route without options, `.get('/items', list)`. It gets no checks, as Elysia lets a hook that is
+  behind such a route hold for it, and with options it may be open. `{ detail: {} }` is enough
+- a route where a new check would change the request for your code. That is one in place of a guard's,
+  and a `body` where a handler or a hook reads that of the `request` itself. It is a `query`, `headers`
+  or `cookie` too where one reads those, as Elysia leaves only what the check declares. asphodelos
+  follows a function of yours into the file that has it. Code that it cannot follow counts as reading
+  all, and a package that you use as reading `headers` and `cookie`. Write such a check by hand
+- a route whose options or path are written elsewhere, or that cannot have the new name of a
+  parameter, as another route or a check of yours has the old one
+- a route in another file of yours whose checks or names are not those of the document
+- a route that would name a component which its app has not: another model of yours has the name, or
+  the app is made by a function and registers it nowhere in the file
+
+A component that the document no longer has goes from `.model({ … })` too, and a warning names the
+routes and guards that still name it. A route that it no longer has stays: remove it by hand.
 
 `model.ts` and the outputs of the other options are written again on every run.
 
@@ -889,11 +910,28 @@ not held to a pattern.
 
 `propertyNames`, `dependentRequired` and `dependentSchemas` are checked by a `t.Transform` around the
 object as a request is read, with the text of the `x-…-message` or one of their own. A name is a text,
-so an `enum` of numbers takes them as they are spelled. A property that has its default asks for
-nothing, as Elysia may have filled it in. A response is not held to them. Nor is an object that Elysia
-reads without its transforms: a branch of a union in an `allOf` and, where nothing else in the body is
-converted, a value of a map or an item of `prefixItems`. An object that an `allOf` has beside a union
-is generated without the check, with a warning.
+so an `enum` of numbers takes them as they are spelled. These are left out with a warning, as a valid
+request would be refused there:
+
+- the checks of an object in an intersection, and of one in a union where another object may fit
+- a `not` with such a check in it, and a check inside of another one
+- what depends on a property that gets its default from a component, as Elysia fills it in before
+- what a `dependentSchemas` says of a property that is a date, an object or a list or has a default, as
+  Elysia has read it by then
+
+A property that has its own default asks for nothing. A response is not held to these checks, and
+neither is an object in a map or in a tuple where nothing else in the body is converted, as Elysia looks
+for no transform there.
+
+A `multipleOf` is checked where a binary number holds it: a whole number, or a fraction of halves such
+as `0.25`. One such as `0.01` is left out with a warning. TypeBox compares the remainder with zero,
+which it is not even for `0.3` and `0.1`, so it would refuse valid numbers. A `not` with such a step in
+it is left out as a whole, and so is the `maxContains` beside a `contains` with one. An `enum` beside it
+is still held to it.
+
+`minLength` and `maxLength` count UTF-16 code units, as TypeBox does. JSON Schema counts characters: `🍄`
+is one, and has a length of 2 here. Where that matters, write the bounds as a `pattern`, which counts
+characters where it has a `\u{…}` or a `\p{…}`: `^[\u{0}-\u{10FFFF}]{1,20}$`.
 
 An `enum` is generated without the members that a keyword beside it refuses: of `enum: [1, 2, 3]` with
 `multipleOf: 2` only the `2` is left. A warning names the others, and says so where none is left and

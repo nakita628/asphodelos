@@ -505,20 +505,14 @@ describe('transformWrap', () => {
     expect(wrapped).not.toContain('RegExp')
   })
 
-  // Elysia fills in a default, and decodes it with the rest.
+  // Elysia fills in a default before.
   it.each<[Schema, string]>([
     [{ type: 'string' }, `"a" in v&&(`],
-    [{ type: 'string', default: 'x' }, `"a" in v&&v["a"]!=="x"&&(`],
-    [{ type: 'integer', default: 3 }, `"a" in v&&v["a"]!==3&&(`],
-    [
-      { type: 'string', format: 'date', default: '2020-01-01' },
-      `"a" in v&&![t.Date()].some((one)=>Value.Check(one,Value.Default(one,"2020-01-01"))&&Value.Equal(v["a"],Value.Decode(one,Value.Default(one,"2020-01-01"))))&&(`,
-    ],
+    [{ type: 'string', default: 'x' }, `"a" in v&&(v["a"] as unknown)!=="x"&&(`],
+    [{ type: 'integer', default: 3 }, `"a" in v&&(v["a"] as unknown)!==3&&(`],
   ])('tells a value that was sent from the default of %j', (a, check) => {
     const schema: Schema = { properties: { a }, dependentRequired: { a: ['b'] } }
-    expect(transformWrap('t.Object({})', schema, () => 't.Date()')).toContain(
-      `if(${check}!("b" in v)))throw`,
-    )
+    expect(transformWrap('t.Object({})', schema)).toContain(`if(${check}!("b" in v)))throw`)
   })
 
   it('wraps with Transform when x-dependentRequired-message + dependentRequired coexist', () => {
