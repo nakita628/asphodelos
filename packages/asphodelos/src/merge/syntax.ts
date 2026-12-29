@@ -69,6 +69,21 @@ export function statementText(source: Source, index: number) {
 /** A change of a file: what it has from `start` to `end` becomes `text`. */
 export type Edit = { readonly start: number; readonly end: number; readonly text: string }
 
+/** Whether a text ends in front of `rest`, which would go on with it on its line or with a `[`. */
+function isEndedBy(rest: string) {
+  return rest.trim() === '' || (/^[^\S\n]*\n/u.test(rest) && !/^\s*[[(`]/u.test(rest))
+}
+
+/** The change that puts `text` below the statement at `index`, or on top of the file for `-1`. */
+export function below(source: Source, index: number, text: string): Edit {
+  const { code, program } = source
+  const isTop = index === -1
+  const at = isTop ? (program.hashbang?.end ?? 0) : endOf(source, index)
+  const after = isTop ? '\n\n' : ''
+  const end = isEndedBy(`${after}${code.slice(at)}`) ? '' : ';'
+  return { start: at, end: at, text: `${at === 0 ? '' : '\n'}${text}${end}${after}` }
+}
+
 /** `code` with the `edits` made, those at one place in the order they are listed in. */
 export function withEdits(code: string, edits: readonly Edit[]) {
   const sorted = edits.toSorted((one, other) => one.start - other.start)

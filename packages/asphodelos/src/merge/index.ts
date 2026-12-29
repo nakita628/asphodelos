@@ -1,7 +1,7 @@
 import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'oxc-parser'
 
 import { statementKey } from './statement-key.js'
-import { endOf, parseSource, statementText, textOf, withEdits } from './syntax.js'
+import { below, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 import { editChains } from './update.js'
 
@@ -82,10 +82,7 @@ function editImports(
       return importText(generated, declaration, new Set(others.map(({ local }) => local.name)), [])
     })
     .join('\n')
-  const last = own.at(-1)
-  if (!last) return [{ start: 0, end: 0, text: `${text}\n\n` }]
-  const at = endOf(existing, program.body.indexOf(last))
-  return [...rewritten, { start: at, end: at, text: `\n${text}` }]
+  return [...rewritten, below(existing, program.body.findLastIndex(isImport), text)]
 }
 
 /** Every top-level statement that is not an import, with its key and its text. */
@@ -99,25 +96,24 @@ function keyedStatements(source: Source) {
 
 /**
  * The generated statements that the existing file lacks, by their `statementKey`, each in front of
- * the one that follows it in the generated file, or at the end. An `expr:` statement, a bare call
- * such as the startup `console.log`, is added only where the file holds no statement at all, so that
- * deleting it is an edit that lasts.
+ * the one that follows it in the generated file, or else behind the one before it. A lone one goes
+ * below the imports, which are all that it reads, as the file may read it further down. An `expr:`
+ * statement, a bare call such as the startup `console.log`, is added only where the file holds no
+ * statement at all, so that deleting it is an edit that lasts.
  */
 function editStatements(existing: Source, generated: Source): readonly Edit[] {
   const own = keyedStatements(existing)
   const statements = keyedStatements(generated)
-  const placeOf = (key: string | null) =>
-    key === null ? undefined : own.find((statement) => statement.key === key)?.index
+  const places = statements.map(
+    ({ key }) => own.find((statement) => key !== null && statement.key === key)?.index,
+  )
   return statements.flatMap(({ key, text }, index) => {
-    if (placeOf(key) !== undefined || (own.length > 0 && key?.startsWith('expr:'))) return []
-    const next = statements
-      .slice(index + 1)
-      .map((statement) => placeOf(statement.key))
-      .find((place) => place !== undefined)
-    const place = next ?? existing.program.body.length
-    if (place === 0) return [{ start: 0, end: 0, text: `${text}\n\n` }]
-    const at = endOf(existing, place - 1)
-    return [{ start: at, end: at, text: `\n\n${text}` }]
+    if (places[index] !== undefined || (own.length > 0 && key?.startsWith('expr:'))) return []
+    const next = places.slice(index + 1).find((place) => place !== undefined)
+    const previous = places.slice(0, index).findLast((place) => place !== undefined)
+    const imports = existing.program.body.findLastIndex(isImport)
+    const place = next === undefined ? (previous ?? imports) : next - 1
+    return [below(existing, place, place === -1 ? text : `\n${text}`)]
   })
 }
 
@@ -133,7 +129,9 @@ function editStatements(existing: Source, generated: Source): readonly Edit[] {
 export function mergeSource(existing: string, generated: string, file = 'the existing file') {
   const source = parseSource(existing)
   if (source.errors.length > 0) return existing
-  if (source.program.body.length === 0) return `${existing}${generated}`
+  if (source.program.body.length === 0) {
+    return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
+  }
   const other = parseSource(generated)
   const { edits, ...names } = editChains(source, other, file)
   return withEdits(existing, [
