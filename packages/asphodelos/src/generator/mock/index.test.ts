@@ -274,7 +274,7 @@ if (import.meta.main) {
 `)
   })
 
-  it('marks a self-referential schema factory with `: any` to escape infinite types', () => {
+  it('types a self-referential schema factory as `any`, and ends it by its depth', () => {
     const spec: OpenAPI = {
       openapi: '3.1.0',
       info: { title: 'T', version: '1' },
@@ -307,8 +307,8 @@ if (import.meta.main) {
       .toBe(`import { Elysia } from 'elysia'
 import { faker } from '@faker-js/faker'
 
-function mockNode(): any {
-  return { id: faker.number.int({ min: 1, max: 99999 }), children: faker.helpers.arrayElement([Array.from({ length: faker.number.int({ min: 1, max: 5 }) }, () => (mockNode())), undefined]) }
+function mockNode(depth = 0): any {
+  return { id: faker.number.int({ min: 1, max: 99999 }), children: (depth < 2 ? faker.helpers.maybe(() => (Array.from({ length: faker.number.int({ min: 1, max: 5 }) }, () => (mockNode(depth + 1))))) : undefined) }
 }
 
 /* resolvePrefer, preferProblem */

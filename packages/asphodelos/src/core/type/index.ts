@@ -3,7 +3,13 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { emit } from '../../emit/index.js'
-import { isMediaWithSchema, isSchemaArray, isStringRef, isTypeArray } from '../../guard/index.js'
+import {
+  isMediaWithSchema,
+  isRecord,
+  isSchemaArray,
+  isStringRef,
+  isTypeArray,
+} from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
 import { expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
@@ -13,6 +19,7 @@ import {
   jsonResponseSchema,
   parameterSchema,
   refSchemaName,
+  schemaType,
 } from '../../helper/schema.js'
 import type {
   Media,
@@ -79,18 +86,26 @@ function isNullable(s: Schema) {
   return false
 }
 
-function primaryType(s: Schema) {
-  if (typeof s.type === 'string') return s.type
-  if (Array.isArray(s.type)) return s.type.find((kind) => kind !== 'null')
-  return undefined
+/** What the type of a schema is put together with, where nothing holds it together. */
+function operatorOf(schema: Schema) {
+  if (schema.$ref !== undefined || isNullable(schema)) return undefined
+  const choices = [schema.enum, schema.oneOf, schema.anyOf]
+  if (choices.some((list) => list !== undefined) || isTypeArray(schema.type)) return '|'
+  const members = [schema.allOf, schema.additionalProperties]
+  return members.some((member) => member !== undefined) ? '&' : undefined
 }
 
 /** The type of a member of an intersection, which binds tighter than a union. */
 function memberToTs(schema: Schema) {
   const type = schemaToTs(schema)
-  const isChoice = [schema.enum, schema.oneOf, schema.anyOf].some((list) => list !== undefined)
-  const isUnion = isChoice || isTypeArray(schema.type)
-  return isUnion && type.includes(' | ') && !isNullable(schema) ? `(${type})` : type
+  return operatorOf(schema) === '|' && type.includes(' | ') ? `(${type})` : type
+}
+
+/** The type of a list, which binds tighter than a union and an intersection. */
+function listToTs(items: Schema | undefined) {
+  const type = schemaToTs(items)
+  const isLoose = isRecord(items) && operatorOf(items) !== undefined && / [|&] /u.test(type)
+  return isLoose ? `(${type})[]` : `${type}[]`
 }
 
 /**
@@ -99,7 +114,8 @@ function memberToTs(schema: Schema) {
  * @internal
  */
 export function schemaToTs(schema: Schema | undefined): string {
-  if (!schema) return 'unknown'
+  // The schema `true` allows any value, as does one left empty in YAML.
+  if (!isRecord(schema)) return 'unknown'
   if (schema.$ref) {
     // Only a component has an alias; a pointer into one is unknown to the model as well.
     const name = refSchemaName(schema)
@@ -122,13 +138,13 @@ export function schemaToTs(schema: Schema | undefined): string {
       return wrap(nonNull.map(primitiveTypeToTs).join(' | '))
     }
   }
-  const primary = primaryType(schema)
+  const primary = schemaType(schema)
   if (primary === 'array') {
-    if (Array.isArray(schema.prefixItems) && schema.prefixItems.length > 0) {
-      return wrap(`[${schema.prefixItems.map(schemaToTs).join(', ')}]`)
-    }
-    const items = isSchemaArray(schema.items) ? schema.items[0] : schema.items
-    return wrap(`${schemaToTs(items)}[]`)
+    const { prefixItems, items } = schema
+    // A tuple is a `prefixItems` or, before JSON Schema 2020-12, a list of `items`.
+    const places = prefixItems ?? (isSchemaArray(items) ? items : undefined)
+    if (places) return wrap(`[${places.map(schemaToTs).join(', ')}]`)
+    return wrap(listToTs(isSchemaArray(items) ? undefined : items))
   }
   if (primary === 'object' || schema.properties || schema.additionalProperties !== undefined) {
     const props = schema.properties ?? {}
@@ -151,6 +167,8 @@ export function schemaToTs(schema: Schema | undefined): string {
     return wrap(propsTs === '' ? '{}' : propsTs)
   }
   if (primary === 'null') return 'null'
+  // The model reads it as `t.File()`.
+  if (primary === 'string' && schema.format === 'binary') return wrap('File')
   if (primary !== undefined) return wrap(primitiveTypeToTs(primary))
   return wrap('unknown')
 }

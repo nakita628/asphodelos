@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 
 import { joinPatterns } from '../../helper/pattern.js'
 import type { Schema } from '../../openapi/index.js'
-import { mockName, schemaToFaker } from './index.js'
+import { collectSchemaRefs, makeMockFunctions, mockName, schemaToFaker } from './index.js'
 
 describe('schemaToFaker — primitives', () => {
   it('string (no constraints) → bounded alpha', () => {
@@ -338,6 +338,109 @@ describe('schemaToFaker — maps, arrays and examples', () => {
     ).toBe(
       'Object.fromEntries(Array.from({ length: faker.number.int({ min: 2, max: 4 }) }, () => [faker.string.alpha(8), faker.datatype.boolean()] satisfies [string, unknown]))',
     )
+  })
+
+  // The model reads them the same way.
+  it.each<[string, Schema, Schema]>([
+    ['properties', { properties: { a: { type: 'boolean' } }, required: ['a'] }, { type: 'object' }],
+    ['additionalProperties', { additionalProperties: { type: 'boolean' } }, { type: 'object' }],
+    ['items', { items: { type: 'boolean' } }, { type: 'array' }],
+    ['prefixItems', { prefixItems: [{ type: 'boolean' }] }, { type: 'array' }],
+  ])('reads a schema without a type by its %s', (_, schema, typed) => {
+    expect(schemaToFaker(schema)).toContain('faker.datatype.boolean()')
+    expect(schemaToFaker(schema)).toBe(schemaToFaker({ ...schema, ...typed }))
+  })
+
+  it.each<[string, Schema]>([
+    ['prefixItems', { type: 'array', prefixItems: [{ type: 'boolean' }, { type: 'null' }] }],
+    ['a list of items', { type: 'array', items: [{ type: 'boolean' }, { type: 'null' }] }],
+  ])('fills every place of a tuple written as %s', (_, schema) => {
+    expect(schemaToFaker(schema)).toBe('[faker.datatype.boolean(), null]')
+  })
+
+  it('mocks a reference by the name its component has', () => {
+    const spaced: Schema = { $ref: '#/components/schemas/Foo%20Bar' }
+    expect(schemaToFaker(spaced)).toBe('mockFoo_Bar()')
+    expect(collectSchemaRefs(spaced)).toStrictEqual(['Foo Bar'])
+    const inside: Schema = { $ref: '#/components/schemas/Foo/properties/id' }
+    expect(schemaToFaker(inside)).toBe('undefined')
+    expect(collectSchemaRefs(inside)).toStrictEqual([])
+  })
+
+  it('mocks the only member of an allOf as it is', () => {
+    const described = {
+      allOf: [{ $ref: '#/components/schemas/Status' }],
+      description: 'the status',
+    }
+    expect(schemaToFaker(described as Schema)).toBe('mockStatus()')
+  })
+
+  it('gives a required property that may be anything a value', () => {
+    const schema: Schema = { type: 'object', required: ['a'], properties: { a: {}, b: {} } }
+    expect(schemaToFaker(schema)).toBe(
+      '{ a: null, b: faker.helpers.arrayElement([undefined, undefined]) }',
+    )
+  })
+
+  it('collects a component that only a map or a tuple refers to', () => {
+    const [entry, place] = ['Entry', 'Place'].map((name) => ({
+      $ref: `#/components/schemas/${name}` as const,
+    }))
+    const schema = { properties: { map: { additionalProperties: entry }, t: { items: [place] } } }
+    expect(collectSchemaRefs(schema as Schema)).toStrictEqual(['Entry', 'Place'])
+  })
+
+  it('gives a map of anything the entries it needs', () => {
+    expect(schemaToFaker({ type: 'object', additionalProperties: true })).toBe('{}')
+    expect(schemaToFaker({ type: 'object', minProperties: 2 })).toBe(
+      'Object.fromEntries(Array.from({ length: faker.number.int({ min: 2, max: 3 }) }, () => [faker.string.alpha(8), null] satisfies [string, unknown]))',
+    )
+  })
+
+  // An allOf spreads the member that the union gives, and nothing unknown can be spread.
+  it('types a member of a union that leads back as any', () => {
+    const Tree: Schema = {
+      allOf: [
+        { type: 'object', properties: { id: { type: 'integer' } } },
+        { oneOf: [{ $ref: '#/components/schemas/Tree' }, { type: 'object' }] },
+      ],
+    }
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Tree', version: '1' },
+      paths: {},
+      components: { schemas: { Tree } },
+    }
+    expect(makeMockFunctions(spec, new Set(['Tree']))).toContain(
+      '...faker.helpers.arrayElement<() => any>([() => ({}), ...(depth < 2 ? [() => (mockTree(depth + 1))] : [])])()',
+    )
+  })
+
+  it('cuts off a component that no value ends', () => {
+    const Loop: Schema = {
+      type: 'object',
+      required: ['next'],
+      properties: { next: { $ref: '#/components/schemas/Loop' } },
+    }
+    const Holder: Schema = {
+      type: 'object',
+      properties: { loop: { $ref: '#/components/schemas/Loop' } },
+    }
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Loop', version: '1' },
+      paths: {},
+      components: { schemas: { Loop, Holder } },
+    }
+    expect(makeMockFunctions(spec, new Set(['Loop', 'Holder'])))
+      .toBe(`function mockLoop(depth = 0): any {
+  if (depth > 1) return undefined
+  return { next: mockLoop(depth + 1) }
+}
+
+function mockHolder() {
+  return { loop: undefined }
+}`)
   })
 
   it('clamps arrayMin to maxItems and raises arrayMax to minItems', () => {

@@ -92,6 +92,44 @@ describe('schemaToTs', () => {
     expect(schemaToTs({ type: 'array', items: { type: 'string' } })).toBe('string[]')
   })
 
+  it('reads an array without a type by its items', () => {
+    expect(schemaToTs({ items: { type: 'string' } })).toBe('string[]')
+    expect(schemaToTs({ items: true } as unknown as Schema)).toBe('unknown[]')
+    expect(schemaToTs({ items: [{ type: 'string' }, { type: 'integer' }] })).toBe(
+      '[string, number]',
+    )
+  })
+
+  it('reads an array whose items are left empty in YAML as one of anything', () => {
+    const parsed: unknown = JSON.parse('{ "type": "array", "items": null }')
+    expect(schemaToTs(parsed as Schema)).toBe('unknown[]')
+  })
+
+  // `[]` binds tighter than `|` and `&`, so without parentheses the type is an A or a list of B.
+  it.each<[string, Schema, string]>([
+    ['literals', { enum: ['a', 'b'] }, '("a" | "b")[]'],
+    ['a oneOf', { oneOf: [to('A'), to('B')] }, '(A | B)[]'],
+    ['several types', { type: ['string', 'integer'] }, '(string | number)[]'],
+    ['an allOf', { allOf: [to('A'), to('B')] }, '(A & B)[]'],
+    [
+      'an object that is a map too',
+      { properties: { a: { type: 'string' } }, additionalProperties: true },
+      '({ "a"?: string } & Record<string, unknown>)[]',
+    ],
+    ['a value that may be null', { type: ['string', 'null'] }, '(string | null)[]'],
+    ['a oneOf with one member', { oneOf: [to('A')] }, 'A[]'],
+    ['objects', { properties: { a: { enum: [1, 2] } } }, '{ "a"?: 1 | 2 }[]'],
+  ])('puts parentheses around what a list holds where it needs them: %s', (_, items, expected) => {
+    expect(schemaToTs({ type: 'array', items })).toBe(expected)
+    expect(schemaToTs({ items })).toBe(expected)
+  })
+
+  it('emits File for a binary string, as the model reads it', () => {
+    expect(schemaToTs({ type: 'array', items: { type: 'string', format: 'binary' } })).toBe(
+      'File[]',
+    )
+  })
+
   it('emits a tuple type when prefixItems is present', () => {
     expect(
       schemaToTs({
@@ -768,7 +806,7 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     }
     const { appType } = makeAppType(openAPI)
     expect(appType).toBe(
-      `export type App = Elysia<"", { decorator: {}; store: {}; derive: {}; resolve: {} }, { typebox: {}; error: {} }, { schema: {}; standaloneSchema: {}; macro: {}; macroFn: {}; parser: {}; response: {} }, { "upload": { post: { body: { "file": string }; params: {}; query: unknown; headers: unknown; response: { 200: unknown; 422: ${VALIDATION_ENVELOPE} } } } }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }>`,
+      `export type App = Elysia<"", { decorator: {}; store: {}; derive: {}; resolve: {} }, { typebox: {}; error: {} }, { schema: {}; standaloneSchema: {}; macro: {}; macroFn: {}; parser: {}; response: {} }, { "upload": { post: { body: { "file": File }; params: {}; query: unknown; headers: unknown; response: { 200: unknown; 422: ${VALIDATION_ENVELOPE} } } } }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }>`,
     )
   })
 
