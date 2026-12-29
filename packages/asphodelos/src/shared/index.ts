@@ -26,6 +26,7 @@ import {
   securitySchemes,
   types,
   uniqueComponentKeys,
+  withPlainSchemas,
 } from '../core/index.js'
 import { GenerateError } from '../error/index.js'
 import { readdir, unlink } from '../fsp/index.js'
@@ -199,7 +200,9 @@ export function makeJob(document: OpenAPI, config: Config) {
   // case are told apart, and the keywords written with a reference are applied together with it,
   // once, here, for every generator.
   const openAPI = applyTogether(
-    uniqueComponentKeys(inheritPathItemParameters(withoutExtensionKeys(document))),
+    uniqueComponentKeys(
+      withPlainSchemas(inheritPathItemParameters(withoutExtensionKeys(document))),
+    ),
   )
   const { client: clientConfig, eden: edenConfig } = config
   const appOutput = config.output ?? 'src/index.ts'

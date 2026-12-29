@@ -378,6 +378,8 @@ function isDeepLiteral(parts: readonly Schema[], joined: Schema) {
 
 /** One schema for `parts`, which all hold for a value, `undefined` when it cannot be written. */
 export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Schema | undefined {
+  // What no value fits stays that, whatever else holds.
+  if (parts.some((part) => part.enum?.length === 0 && !isNullable(part))) return { enum: [] }
   const types = parts.map(typesOf).reduce(commonTypes)
   const joined = parts
     .map(({ type: _type, nullable: _nullable, ...part }): Schema => part)

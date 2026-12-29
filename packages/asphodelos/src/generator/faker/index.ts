@@ -280,12 +280,13 @@ function isRecursive(schema: Schema, { cycle }: FakerOptions) {
 
 /**
  * How many factories the shortest mock of a schema calls, one inside another: `Infinity` where every
- * mock leads back to itself. What may be left out, empty or `null` calls none. It reads a schema in
- * the order `schemaToFaker` does.
+ * mock leads back to itself, or where no value fits. What may be left out, empty or `null` calls
+ * none. It reads a schema in the order `schemaToFaker` does.
  */
 function heightOf(schema: Schema, heights: ReadonlyMap<string, number>): number {
   const isLiteral = schema.const !== undefined || (schema.enum && schema.enum.length > 0)
   if (isLiteral || schema.nullable || isNullType(schema.type)) return 0
+  if (schema.enum) return Infinity
   if (schema.$ref) return 1 + (heights.get(refSchemaName(schema) ?? '') ?? 0)
   const highest = (parts: readonly Schema[]) =>
     Math.max(0, ...parts.map((part) => heightOf(part, heights)))
@@ -319,9 +320,9 @@ export function heightsOf(
   return isSettled ? heights : heightsOf(schemas, next)
 }
 
-/** Whether every mock of a schema leads back to itself. */
-function isEndless(schema: Schema, { heights }: FakerOptions) {
-  return heights !== undefined && heightOf(schema, heights) === Infinity
+/** Whether every mock of a schema leads back to itself, or there is none. */
+function isEndless(schema: Schema, { heights = new Map() }: FakerOptions) {
+  return heightOf(schema, heights) === Infinity
 }
 
 type Render = (schema: Schema, options: FakerOptions) => string
