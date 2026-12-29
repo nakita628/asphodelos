@@ -7,11 +7,11 @@ import {
   inlineScalarRefs,
   isBodiless,
   isIgnoredParameter,
+  isOptionalBody,
   jsonMediaType,
   jsonSchema,
   makeParamsSchema,
   moduleComponentRefs,
-  optionalBody,
   refSchemaName,
   responseInfo,
   responseSchema,
@@ -879,48 +879,45 @@ describe('makeParamsSchema', () => {
   })
 })
 
-describe('optionalBody', () => {
-  const json = (schema: Schema, required?: boolean): RequestBody => ({
+describe('isOptionalBody', () => {
+  const sent = (schema: Schema, required?: boolean, mediaType = 'application/json') => ({
     ...(required === undefined ? {} : { required }),
-    content: { 'application/json': { schema } },
+    content: { [mediaType]: { schema } },
   })
   const title = { type: 'string' } as const
   const size = { type: 'integer', default: 10 } as const
+  const item: Schema = { type: 'object', required: ['title'], properties: { title } }
 
-  it('is undefined for a body that has to be sent, which one without the flag is too', () => {
-    const item: Schema = { type: 'object', required: ['title'], properties: { title } }
-    expect(optionalBody(undefined)).toBeUndefined()
-    expect(optionalBody({ $ref: '#/components/requestBodies/Create' })).toBeUndefined()
-    expect(optionalBody(json(item, true))).toBeUndefined()
-    expect(optionalBody(json(item))).toBeUndefined()
-    expect(optionalBody(json(item, false))).toStrictEqual({ defaults: [] })
+  it('is for a body whose flag is false, not for one without the flag', () => {
+    expect(isOptionalBody(undefined)).toBe(false)
+    expect(isOptionalBody({ $ref: '#/components/requestBodies/Create' })).toBe(false)
+    expect(isOptionalBody(sent(item, true))).toBe(false)
+    expect(isOptionalBody(sent(item))).toBe(false)
+    expect(isOptionalBody(sent(item, false))).toBe(true)
+    expect(isOptionalBody(sent(title, false, 'text/plain'))).toBe(true)
   })
 
-  it('is undefined for an object that Elysia makes of its defaults', () => {
-    const optional = (required: readonly string[]) =>
-      optionalBody(json({ type: 'object', required, properties: { size, title } }, false))
-    expect(optional([])).toBeUndefined()
-    expect(optional(['size'])).toBeUndefined()
-    expect(optional(['size', 'title'])).toStrictEqual({ defaults: ['"size":10'] })
-  })
-
-  it('has the defaults as a handler gets them, those of a component too', () => {
-    const day: Schema = { type: 'string', format: 'date', default: '2020-01-02' }
-    const schemas = {
-      Item: { type: 'object', required: ['title'], properties: { title, day } },
+  it('is not for an object that Elysia makes of its defaults', () => {
+    const schemas: { readonly [name: string]: Schema } = {
+      Page: { type: 'object', required: ['size'], properties: { size, title } },
       Size: size,
-    } as const
-    const inline: Schema = {
-      type: 'object',
-      required: ['title'],
-      properties: { title, size: { $ref: '#/components/schemas/Size' } },
     }
-    expect(
-      optionalBody(json({ $ref: '#/components/schemas/Item' }, false), { schemas }),
-    ).toStrictEqual({ defaults: ['"day":new Date("2020-01-02")'] })
-    expect(optionalBody(json(inline, false), { schemas })).toStrictEqual({
-      defaults: ['"size":10'],
-    })
+    const of = (schema: Schema, mediaType?: string) =>
+      isOptionalBody(sent(schema, false, mediaType), { schemas })
+    const page = (property: Schema): Schema => ({ type: 'object', properties: { size: property } })
+    const Size: Schema = { $ref: '#/components/schemas/Size' }
+    expect(of({ $ref: '#/components/schemas/Page' })).toBe(false)
+    for (const property of [size, Size, { allOf: [Size] }, { anyOf: [title, Size] }]) {
+      expect(of(page(property))).toBe(false)
+    }
+    expect(of(page(title))).toBe(true)
+    expect(of({ ...page(size), required: ['size', 'title'] })).toBe(true)
+    // Elysia fills in none where it has a choice.
+    expect(of({ ...page(size), nullable: true })).toBe(true)
+    expect(of({ $ref: '#/components/schemas/Page', nullable: true })).toBe(true)
+    expect(of({ ...page(size), type: ['object', 'array'] })).toBe(true)
+    expect(of({ anyOf: [page(size), title] })).toBe(true)
+    expect(of(page(size), 'multipart/form-data')).toBe(true)
   })
 })
 

@@ -17,7 +17,7 @@ import {
   collectSchemaRefs,
   isBodiless,
   isIgnoredParameter,
-  optionalBody,
+  isOptionalBody,
   parameterSchema,
   pickBodyMedia,
   refSchemaName,
@@ -218,12 +218,12 @@ function requestBodyTs(
       mediaType === 'application/octet-stream' && isBytes
         ? 'Blob | File | ArrayBuffer'
         : schemaToTs(schema)
-    return optionalBody(body, components) ? `${ts} | undefined` : ts
+    return isOptionalBody(body, components) ? `${ts} | undefined` : ts
   }
   for (const [, entry] of Object.entries(content)) {
     if (!isMedia(entry) || !entry.schema) continue
     const ts = schemaToTs(entry.schema)
-    return 'required' in body && body.required === false ? `${ts} | undefined` : ts
+    return isOptionalBody(body, components) ? `${ts} | undefined` : ts
   }
   return 'unknown'
 }

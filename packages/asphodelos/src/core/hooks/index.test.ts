@@ -502,6 +502,10 @@ export function useImmutableGetItemsId<
     expect(await bodyOf({ content, required: true })).toBe('body: Parameters')
     expect(await bodyOf({ content, required: false })).toBe('body?: Parameters')
     expect(await bodyOf({ $ref: '#/components/requestBodies/Item' })).toBe('body?: Parameters')
+    // Elysia makes this one of its defaults, so Eden may ask for it.
+    const properties = { size: { type: 'integer', default: 10 } } as const
+    const page = { 'application/json': { schema: { type: 'object', properties } } } as const
+    expect(await bodyOf({ content: page, required: false })).toBe('body: Parameters')
   })
 
   it('POST (body method): emits useSWRMutation with `{ body, options? }` variables and a swrKey override', async () => {

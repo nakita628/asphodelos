@@ -27,8 +27,8 @@ import {
   bodyInfo,
   isBodiless,
   isIgnoredParameter,
+  isOptionalBody,
   makeParamsSchema,
-  optionalBody,
   responseInfo,
 } from './schema.js'
 
@@ -392,7 +392,7 @@ export function makeRoute(
     name: string
     schema: Schema
     context?: TypeboxCtx
-    optional?: ReturnType<typeof optionalBody>
+    isOptional?: boolean
   }[] = [
     ...(params ? [{ name: synth('Params'), schema: params.schema, context: params.context }] : []),
     ...(query ? [{ name: synth('Query'), schema: query.schema, context: query.context }] : []),
@@ -406,7 +406,7 @@ export function makeRoute(
             name: synth('Body'),
             schema: body.inline,
             context: body.context,
-            optional: optionalBody(operation.requestBody, components),
+            isOptional: isOptionalBody(operation.requestBody, components),
           },
         ]
       : []),

@@ -7,7 +7,7 @@ import path from 'node:path'
 
 import type { TSchema } from '@sinclair/typebox'
 import { Effect } from 'effect'
-import { Elysia, t } from 'elysia'
+import { Elysia, t, ValidationError } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Responses, Schema } from '../openapi/index.js'
@@ -1263,30 +1263,34 @@ describe('request body media type', () => {
 
 describe('a request body that may be left out', () => {
   const title = { type: 'string', minLength: 3, 'x-minLength-message': 'too short' }
-  const day = { type: 'string', format: 'date', default: '2020-01-02' }
   const size = { type: 'integer', default: 10 }
+  const page = { type: 'object', properties: { size } }
   const item = { type: 'object', required: ['title'], properties: { title } }
-  const dated = { type: 'object', required: ['title'], properties: { title, day, size } }
+  const defaults = {
+    day: { type: 'string', format: 'date', default: '2020-01-02' },
+    code: { type: 'string', 'x-toUpperCase': true, default: 'usd' },
+    text: { type: 'integer', default: '7' },
+    sort: { allOf: [{ $ref: '#/components/schemas/Sort' }], description: 'the order' },
+  }
+  const json = (schema: object, more: object = { required: false }) => ({
+    ...more,
+    content: { 'application/json': { schema } },
+  })
   const bodies = {
-    sent: { required: true, content: { 'application/json': { schema: item } } },
-    unsaid: { content: { 'application/json': { schema: item } } },
-    item: { required: false, content: { 'application/json': { schema: item } } },
-    whole: {
-      required: false,
-      content: { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } },
-    },
-    dated: { required: false, content: { 'application/json': { schema: dated } } },
-    page: {
-      required: false,
-      content: { 'application/json': { schema: { type: 'object', properties: { size } } } },
-    },
-    list: {
-      required: false,
-      content: { 'application/json': { schema: { type: 'array', items: size } } },
-    },
+    sent: json(item, { required: true }),
+    unsaid: json(item, {}),
+    item: json(item),
+    whole: json({ $ref: '#/components/schemas/Item' }),
+    filled: json({ ...item, required: ['title', 'size'], properties: { title, size, ...defaults } }),
+    page: json(page),
+    list: json({ type: 'array', items: size }),
+    either: json({ ...item, type: ['object', 'array'], properties: { title, size }, items: size }),
+    nullable: json({ ...page, type: ['object', 'null'] }),
     form: { required: false, content: { 'application/x-www-form-urlencoded': { schema: item } } },
+    upload: { required: false, content: { 'multipart/form-data': { schema: page } } },
   } as const
   type Name = keyof typeof bodies
+  const Sort = { type: 'string', enum: ['asc', 'desc'], default: 'asc' }
   const built = generateOnce({
     openapi: '3.1.0',
     info: { title: 'items', version: '1.0.0' },
@@ -1296,7 +1300,7 @@ describe('a request body that may be left out', () => {
         { post: { operationId, requestBody, responses: { '204': { description: 'OK' } } } },
       ]),
     ),
-    components: { schemas: { Item: item } },
+    components: { schemas: { Item: item, Sort } },
   } as unknown as OpenAPI)
 
   /** Sends a body, or nothing, to a route that answers with what its handler gets. */
@@ -1306,7 +1310,13 @@ describe('a request body that may be left out', () => {
       ItemsModel: { readonly [k: string]: TSchema }
     }
     const { ItemSchema } = await import(path.join(dir, 'src/components/schemas.ts'))
+    const paths: string[] = []
     const response = await new Elysia()
+      .onError(({ error }) => {
+        if (!(error instanceof ValidationError)) return
+        const all: readonly { readonly path?: string }[] = error.all
+        paths.push(...all.flatMap((one) => one.path ?? []))
+      })
       .post('/', ({ body: got }) => ({ got }), { body: ItemsModel[`${name}Body`] ?? ItemSchema })
       .handle(
         new Request('http://localhost/', {
@@ -1315,58 +1325,61 @@ describe('a request body that may be left out', () => {
           ...(body === undefined ? {} : { body }),
         }),
       )
-    return { status: response.status, text: await response.text() }
+    return { status: response.status, text: await response.text(), paths }
   }
+
+  const given = { size: 10, day: '2020-01-02T00:00:00.000Z', code: 'USD', text: 7, sort: 'asc' }
 
   it.each<[Name, string | undefined, unknown]>([
     ['item', undefined, {}],
     ['item', '{"title":"abc","extra":1}', { got: { title: 'abc' } }],
     ['whole', undefined, {}],
     ['whole', '{"title":"abc"}', { got: { title: 'abc' } }],
-    ['dated', undefined, {}],
+    ['filled', undefined, {}],
+    ['filled', '{"title":"abc"}', { got: { title: 'abc', ...given } }],
     [
-      'dated',
-      '{"title":"abc"}',
-      { got: { title: 'abc', size: 10, day: '2020-01-02T00:00:00.000Z' } },
-    ],
-    [
-      'dated',
+      'filled',
       '{"title":"abc","size":5,"day":"2024-05-06"}',
-      { got: { title: 'abc', size: 5, day: '2024-05-06T00:00:00.000Z' } },
+      { got: { title: 'abc', ...given, size: 5, day: '2024-05-06T00:00:00.000Z' } },
     ],
     // Elysia makes an object of its defaults, sent or not.
     ['page', undefined, { got: { size: 10 } }],
     ['list', undefined, {}],
     ['list', '[1,"2"]', { got: [1, 2] }],
+    ['either', '[1,2]', { got: [1, 2] }],
+    ['nullable', undefined, {}],
+    ['nullable', 'null', { got: null }],
     ['sent', '{"title":"abc"}', { got: { title: 'abc' } }],
   ])('%s takes %s', async (name, body, answer) => {
     const { status, text } = await send(name, body)
     expect({ status, answer: JSON.parse(text) }).toStrictEqual({ status: 200, answer })
   })
 
-  it.each<[Name, string | undefined, string]>([
-    ['sent', undefined, 'Expected object'],
-    ['unsaid', undefined, 'Expected object'],
-    ['sent', '{"title":"a"}', 'too short'],
-    ['item', '{"title":"a"}', 'too short'],
-    ['item', '{}', "Property 'title' is missing"],
-    ['whole', '{}', "Property 'title' is missing"],
-    ['dated', '{}', "Property 'title' is missing"],
-    ['list', '{}', 'Expected array'],
-  ])('%s refuses %s', async (name, body, message) => {
-    const { status, text } = await send(name, body)
+  it.each<[Name, string | undefined, string, string]>([
+    ['sent', undefined, 'Expected object', ''],
+    ['unsaid', undefined, 'Expected object', ''],
+    ['sent', '{"title":"a"}', 'too short', '/title'],
+    ['item', '{"title":"a"}', 'too short', '/title'],
+    ['item', '{}', "Property 'title' is missing", '/title'],
+    ['whole', '{}', "Property 'title' is missing", '/title'],
+    ['filled', '{}', "Property 'title' is missing", '/title'],
+    ['list', '{}', 'Expected array', ''],
+  ])('%s refuses %s', async (name, body, message, at) => {
+    const { status, text, paths } = await send(name, body)
     expect(status).toBe(422)
     expect(text).toContain(message)
+    expect(paths[0]).toBe(at)
   })
 
   it('reads a form, and none', async () => {
     const type = 'application/x-www-form-urlencoded'
-    expect(await send('form', undefined, type)).toStrictEqual({ status: 200, text: '{}' })
-    expect(await send('form', 'title=abc', type)).toStrictEqual({
+    expect(await send('form', undefined, type)).toMatchObject({ status: 200, text: '{}' })
+    expect(await send('form', 'title=abc', type)).toMatchObject({
       status: 200,
       text: '{"got":{"title":"abc"}}',
     })
     expect((await send('form', 'title=a', type)).status).toBe(422)
+    expect(await send('upload', undefined, 'multipart/form-data')).toMatchObject({ status: 200 })
   })
 
   it('refuses text that is no JSON', async () => {

@@ -280,40 +280,41 @@ function inlinePropertyRefs(schema: Schema, components: Components | undefined):
   }
 }
 
-/** The component that a schema refers to, with what is written beside the reference. */
-function withComponent(schema: Schema, components: Components | undefined): Schema {
+/** A schema with what it is made of: its component, the members of an `allOf`, the branches of a union. */
+function piecesOf(
+  schema: Schema,
+  components: Components | undefined,
+  seen = new Set<Schema>(),
+): readonly Schema[] {
+  if (seen.has(schema)) return []
+  seen.add(schema)
   const target = components?.schemas?.[refSchemaName(schema) ?? '']
-  return target ? { ...target, ...schema } : schema
-}
-
-/** The code of a value that a property has by default, as a handler gets it. */
-function defaultCode({ default: value, format }: Schema) {
-  const isDate = typeof value === 'string' && (format === 'date' || format === 'date-time')
-  return isDate ? `new Date(${JSON.stringify(value)})` : JSON.stringify(value)
+  const { allOf = [], oneOf = [], anyOf = [] } = schema
+  const inner = [target ?? [], allOf, oneOf, anyOf].flat()
+  return [schema, ...inner.flatMap((one) => piecesOf(one, components, seen))]
 }
 
 /**
- * What the properties of a body that may be left out have by default, as Elysia fills none in where it
- * has a choice. `undefined` for a body that has to be sent, and for an object that Elysia makes of its
- * defaults where nothing is sent.
+ * Whether Elysia makes a body of its defaults where nothing is sent: an object that requires nothing
+ * else. It fills none in where it has a choice, as for a form or for `null`.
  */
-export function optionalBody(
-  body: RequestBody | Reference | undefined,
-  components?: Components,
-): { readonly defaults: readonly string[] } | undefined {
-  if (!body || isReference(body) || body.required !== false) return undefined
-  const picked = pickBodyMedia(body.content)
-  if (!picked) return undefined
-  const { properties = {}, required = [] } = withComponent(picked.schema, components)
-  const given = Object.entries(properties).flatMap(([name, written]) => {
-    const property = withComponent(written, components)
-    return property.default === undefined ? [] : [{ name, code: defaultCode(property) }]
-  })
-  const isMade =
-    given.length > 0 && required.every((name) => given.some((one) => one.name === name))
-  return isMade
-    ? undefined
-    : { defaults: given.map(({ name, code }) => `${JSON.stringify(name)}:${code}`) }
+function isMadeOfDefaults(content: RequestBody['content'], components: Components | undefined) {
+  const picked = pickBodyMedia(content)
+  if (!picked || picked.mediaType === 'multipart/form-data') return false
+  const target = components?.schemas?.[refSchemaName(picked.schema) ?? '']
+  const { properties = {}, required = [], ...said } = { ...target, ...picked.schema }
+  const isChoice = [said.oneOf, said.anyOf].some((branches) => branches !== undefined)
+  if (isChoice || isTypeArray(said.type) || said.nullable === true) return false
+  const given = Object.entries(properties)
+    .filter(([, one]) => piecesOf(one, components).some((piece) => piece.default !== undefined))
+    .map(([name]) => name)
+  return given.length > 0 && required.every((name) => given.includes(name))
+}
+
+/** Whether a client may leave out a body, whose handler gets `undefined` then. */
+export function isOptionalBody(body: RequestBody | Reference | undefined, components?: Components) {
+  if (!body || isReference(body) || body.required !== false) return false
+  return !isMadeOfDefaults(body.content, components)
 }
 
 export function bodyInfo(operation: Operation, components?: Components) {
@@ -327,7 +328,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
     mediaType === 'multipart/form-data' || mediaType === 'application/x-www-form-urlencoded'
   const component = ref && isForm ? components?.schemas?.[ref] : undefined
   if (ref && !component) {
-    return optionalBody(body, components) ? { inline: picked.schema } : { ref }
+    return isOptionalBody(body, components) ? { inline: picked.schema } : { ref }
   }
   const schema = isForm ? inlinePropertyRefs(component ?? picked.schema, components) : picked.schema
   const mediaExt = isReference(picked.media) ? {} : pickVendorExtensions(picked.media)
