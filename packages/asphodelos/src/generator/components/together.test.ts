@@ -638,12 +638,16 @@ describe('applyTogether', () => {
     ['a branch declares more', [to('Pet'), { oneOf: [TAGGED, to('Owner')] }], true],
     ['a branch is an object without any', [to('Pet'), { anyOf: [{ type: 'object' }] }], true],
     ['a branch is a component with a union', [to('Pet'), { anyOf: [to('Kinds')] }], true],
+    ['a branch is a map', [to('Pet'), { anyOf: [{ additionalProperties: TAGGED }] }], true],
+    ['a branch cannot be read', [to('Pet'), { anyOf: [to('Owner/properties/pet')] }], true],
     ['the branches only require', [to('Pet'), { anyOf: [{ required: ['born'] }] }], false],
     ['they declare the same', [to('Pet'), { anyOf: [SCHEMAS.Pet ?? {}] }], false],
+    ['all are maps', [to('Tagged'), { anyOf: [{ additionalProperties: TAGGED }] }], false],
     ['none is an object', [{ anyOf: [to('Count'), to('Name')] }, { oneOf: [to('Name')] }], false],
   ])('marks an intersection with a union where %s', (_, allOf, isOpen) => {
     const Kinds: Schema = { oneOf: [TAGGED, to('Kinds')] }
-    const { schema } = apply({ allOf }, { Kinds })
+    const Tagged: Schema = { type: 'object', additionalProperties: TAGGED }
+    const { schema } = apply({ allOf }, { Kinds, Tagged })
     expect(schema).toEqual({ allOf, ...(isOpen ? OPEN : {}) })
   })
 

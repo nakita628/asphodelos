@@ -452,12 +452,19 @@ function noted(notes: readonly Member[]): Schema {
   return said
 }
 
-/** An object in an intersection: what it declares, and whether Elysia closes it. */
-type Shape = { readonly names: readonly string[]; readonly isClosed: boolean }
+/** An object in an intersection. */
+type Shape = {
+  /** The properties it declares. */
+  readonly names: readonly string[]
+  /** Whether it takes properties of any name, as a map does. */
+  readonly isAny: boolean
+  /** Whether Elysia closes it. */
+  readonly isClosed: boolean
+}
 
 /**
- * The objects in `list`, those among the branches of a union as well. `seen` are the components met
- * before, which declare nothing new.
+ * The objects in `list`, those among the branches of a union as well. What no generator reads is
+ * one that takes any value. `seen` are the components met before, which declare nothing new.
  */
 function objectsIn(
   list: readonly Schema[],
@@ -466,17 +473,18 @@ function objectsIn(
 ): readonly Shape[] {
   return list.flatMap((schema) => {
     const found = flatten(schema, schemas, { from: [], isNull: false }, new Map())
-    const parts = (found?.parts ?? []).filter(({ from }) => !from.some((name) => seen.has(name)))
+    if (!found) return [{ names: [], isAny: true, isClosed: false }]
+    const parts = found.parts.filter(({ from }) => !from.some((name) => seen.has(name)))
     for (const { from } of parts) for (const name of from) seen.add(name)
     const written = parts.map((part) => part.schema)
+    // One that says what any other property is keeps that.
+    const others = written.map(({ additionalProperties = true }) => additionalProperties)
+    const isAny = others.some((other) => typeof other === 'object')
+    const isClosed = others.every((other) => other === true)
     const isShown = written.some(
       (part) => part.properties !== undefined || typesOf(part)?.includes('object') === true,
     )
-    // One that says what any other property is keeps that.
-    const isClosed = written.every(
-      ({ additionalProperties = true }) => additionalProperties === true,
-    )
-    const own = isShown && found ? [{ names: found.names, isClosed }] : []
+    const own = isShown || isAny ? [{ names: found.names, isAny, isClosed }] : []
     const branches = written.flatMap(({ oneOf = [], anyOf = [] }) => [oneOf, anyOf].flat())
     return [own, objectsIn(branches, schemas, seen)].flat()
   })
@@ -488,8 +496,11 @@ function objectsIn(
  */
 function isRefusing(list: readonly Schema[], { schemas }: Context) {
   const objects = objectsIn(list, schemas)
+  const isAny = objects.some((object) => object.isAny)
   const all = new Set(objects.flatMap(({ names }) => names))
-  return objects.some(({ names, isClosed }) => isClosed && new Set(names).size < all.size)
+  return objects.some(
+    ({ names, isClosed }) => isClosed && (isAny || new Set(names).size < all.size),
+  )
 }
 
 /** Two declarations of a property, of which `unnamed` is what one object says of any other. */

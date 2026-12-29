@@ -772,7 +772,8 @@ of them at the top of a body or a response, as one would refuse the properties o
 value keeps the keys that no member declares, which Elysia removes from an object, and a date that
 only some of the branches declare stays a string. With `normalize: 'typebox'`, and in a response
 with `aot: false`, TypeBox cleans the value instead, and keeps of the union only what the first
-branch to accept the value declares.
+branch to accept the value declares. Elysia reads no such value from the text of a query or a header
+parameter, so a request that sends one gets a 422.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords
