@@ -901,14 +901,36 @@ describe('isOptionalBody', () => {
     const schemas: { readonly [name: string]: Schema } = {
       Page: { type: 'object', required: ['size'], properties: { size, title } },
       Size: size,
+      Title: title,
     }
     const of = (schema: Schema, mediaType?: string) =>
       isOptionalBody(sent(schema, false, mediaType), { schemas })
     const page = (property: Schema): Schema => ({ type: 'object', properties: { size: property } })
     const Size: Schema = { $ref: '#/components/schemas/Size' }
     expect(of({ $ref: '#/components/schemas/Page' })).toBe(false)
-    for (const property of [size, Size, { allOf: [Size] }, { anyOf: [title, Size] }]) {
+    const none: Schema = { type: 'string', nullable: true, default: null }
+    const either: Schema = { anyOf: [title, { type: 'null' }], default: null }
+    for (const property of [
+      size,
+      Size,
+      { allOf: [Size] },
+      { anyOf: [title, Size] },
+      none,
+      either,
+    ]) {
       expect(of(page(property))).toBe(false)
+    }
+    expect(of({ allOf: [{ $ref: '#/components/schemas/Page' }], description: 'x' })).toBe(false)
+    // Elysia refuses a body with a default that does not fit.
+    const latest: Schema = { type: 'string', enum: ['true', 'false'], default: true }
+    const Sizes: Schema = { $ref: '#/components/schemas/Title', default: 1 }
+    for (const property of [
+      latest,
+      Sizes,
+      { type: 'boolean', default: 'true' },
+      { ...title, default: null },
+    ]) {
+      expect(of({ type: 'object', properties: { size, property: property as Schema } })).toBe(true)
     }
     expect(of(page(title))).toBe(true)
     expect(of({ ...page(size), required: ['size', 'title'] })).toBe(true)

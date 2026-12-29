@@ -294,21 +294,57 @@ function piecesOf(
   return [schema, ...inner.flatMap((one) => piecesOf(one, components, seen))]
 }
 
+/** Whether a default is of the type of its schema and among the members of an `enum`. */
+function isFitting(
+  schema: Schema,
+  value: unknown,
+  components: Components | undefined,
+  seen: readonly Schema[] = [],
+): boolean {
+  if (seen.includes(schema)) return true
+  const { type, enum: members, nullable, allOf = [], oneOf, anyOf } = schema
+  const isIn = (one: Schema) => isFitting(one, value, components, [...seen, schema])
+  const types = [type ?? []].flat()
+  const isTyped = types.some((one) =>
+    one === 'string' || one === 'boolean'
+      ? typeof value === one
+      : (one === 'null') === (value === null),
+  )
+  const target = components?.schemas?.[refSchemaName(schema) ?? '']
+  const branches = oneOf ?? anyOf ?? []
+  return (
+    (types.length === 0 || isTyped || (value === null && nullable === true)) &&
+    members?.some((member) => member === value) !== false &&
+    [target ?? [], allOf].flat().every(isIn) &&
+    (branches.length === 0 || branches.some(isIn))
+  )
+}
+
 /**
  * Whether Elysia makes a body of its defaults where nothing is sent: an object that requires nothing
- * else. It fills none in where it has a choice, as for a form or for `null`.
+ * else. It fills none in where it has a choice, as for a form or for `null`, and refuses the body for
+ * one that does not fit.
  */
 function isMadeOfDefaults(content: RequestBody['content'], components: Components | undefined) {
   const picked = pickBodyMedia(content)
   if (!picked || picked.mediaType === 'multipart/form-data') return false
-  const target = components?.schemas?.[refSchemaName(picked.schema) ?? '']
-  const { properties = {}, required = [], ...said } = { ...target, ...picked.schema }
+  const { allOf = [], ...own } = picked.schema
+  const written: Schema = allOf.length === 1 ? { ...allOf[0], ...own } : picked.schema
+  const target = components?.schemas?.[refSchemaName(written) ?? '']
+  const { properties = {}, required = [], ...said } = { ...target, ...written }
   const isChoice = [said.oneOf, said.anyOf].some((branches) => branches !== undefined)
   if (isChoice || isTypeArray(said.type) || said.nullable === true) return false
-  const given = Object.entries(properties)
-    .filter(([, one]) => piecesOf(one, components).some((piece) => piece.default !== undefined))
-    .map(([name]) => name)
-  return given.length > 0 && required.every((name) => given.includes(name))
+  const given = Object.entries(properties).flatMap(([name, property]) => {
+    const pieces = piecesOf(property, components)
+    const value = pieces.find((piece) => piece.default !== undefined)?.default
+    return value === undefined ? [] : [{ name, isFit: isFitting(property, value, components) }]
+  })
+  const names = new Set(given.map(({ name }) => name))
+  return (
+    given.length > 0 &&
+    given.every(({ isFit }) => isFit) &&
+    required.every((name) => names.has(name))
+  )
 }
 
 /** Whether a client may leave out a body, whose handler gets `undefined` then. */

@@ -373,7 +373,11 @@ export function makeRoute(
   const headers = makeParamsSchema(operation.parameters ?? [], 'header', components)
   const cookie = makeParamsSchema(operation.parameters ?? [], 'cookie', components)
   const body = bodyInfo(operation, components)
-  const synth = (kind: string) => `${toSafeIdentifier(operationId)}${kind}`
+  // The app looks a model up by its name, where a component may have the same.
+  const synth = (kind: string) => {
+    const name = `${toSafeIdentifier(operationId)}${kind}`
+    return Object.hasOwn(components?.schemas ?? {}, name) ? `${name}Model` : name
+  }
 
   const responsesAndInline = Object.entries(operation.responses ?? {}).map(([status, response]) => {
     const info = responseInfo(response, { components, isBodiless: isBodiless(method, status) })

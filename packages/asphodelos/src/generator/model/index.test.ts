@@ -141,7 +141,7 @@ describe('modelFile', () => {
       new Set(['Item']),
     )
     expect(code).toStartWith(
-      `import {t,ValidationError,type TSchema as Body,type UnwrapSchema} from 'elysia'\nimport {Value} from '@sinclair/typebox/value'\nimport {ItemSchema} from '../../components'\n`,
+      `import {t,ValidationError,type TSchema as Body,type UnwrapSchema} from 'elysia'\nimport {TransformKind} from '@sinclair/typebox'\nimport {Value} from '@sinclair/typebox/value'\nimport {ItemSchema} from '../../components'\n`,
     )
     expect(code).toContain('const optional=<T extends Body>(body:T)=>{')
     expect(code).toContain(

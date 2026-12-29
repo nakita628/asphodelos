@@ -1287,6 +1287,10 @@ describe('a request body that may be left out', () => {
       properties: { title, size, ...defaults },
     }),
     page: json(page),
+    tagged: json({
+      ...item,
+      properties: { title, tags: { type: 'array', items: { type: 'string' }, default: [] } },
+    }),
     list: json({ type: 'array', items: size }),
     either: json({ ...item, type: ['object', 'array'], properties: { title, size }, items: size }),
     nullable: json({ ...page, type: ['object', 'null'] }),
@@ -1373,6 +1377,27 @@ describe('a request body that may be left out', () => {
     expect(status).toBe(422)
     expect(text).toContain(message)
     expect(paths[0]).toBe(at)
+  })
+
+  // A handler may change what it gets.
+  it('gives each request its own defaults', async () => {
+    const { dir } = await built()
+    const { ItemsModel } = (await import(path.join(dir, 'src/modules/items/model.ts'))) as {
+      ItemsModel: { readonly [k: string]: TSchema }
+    }
+    const app = new Elysia().post(
+      '/',
+      ({ body }) => {
+        const { title: tag, tags } = body as { readonly title: string; readonly tags: string[] }
+        tags.push(tag)
+        return tags
+      },
+      { body: ItemsModel.taggedBody },
+    )
+    for (const tag of ['one', 'two']) {
+      const response = await app.handle(jsonRequest('/', { title: tag }))
+      expect(await response.json()).toStrictEqual([tag])
+    }
   })
 
   it('reads a form, and none', async () => {

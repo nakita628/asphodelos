@@ -18,12 +18,14 @@ type ModelSchema = {
 // for what the type requires.
 const OPTIONAL = `/** A body that may be left out. One that is sent gets its defaults, and the errors of its own schema. */
 const optional=<T extends Body>(body:T)=>{
-const given:{[name:string]:unknown}={}
-const properties:{[name:string]:Body}={...body.properties}
-for(const [name,one] of Object.entries(properties)){const value=Value.Default(one,[body],undefined);if(value===undefined||!Value.Check(one,[body],value))continue;given[name]=Value.Decode(one,[body],value);properties[name]=t.Optional(one)}
-const isFilled=Object.keys(given).length>0
-const sent:T=isFilled?Object.assign({...body,required:[]},t.Object(properties)):body
-return t.Transform(t.Union([sent,t.Undefined()],{error:({found}:{found?:unknown},validator)=>{throw new ValidationError('body',validator['schema'].anyOf[0],found)}})).Decode((v):typeof v=>isFilled&&v&&typeof v==='object'&&!Array.isArray(v)?{...given,...v}:v).Encode((v)=>v)
+const properties:{[name:string]:Body}={...body['properties']}
+const given=Object.entries(properties).filter(([,one])=>{const value=Value.Default(one,[body],undefined);return value!==undefined&&Value.Check(one,[body],value)})
+for(const [name,one] of given)properties[name]=t.Optional(one)
+const sent:T=given.length>0?Object.assign({...body,required:[]},t.Object(properties)):body
+const own=given.length>0?Reflect.get(body,TransformKind):undefined
+if(own)Reflect.deleteProperty(sent,TransformKind)
+const filled=<V extends object>(v:V):V=>{const all=Object.assign({},v);for(const [name,one] of given)if(!Object.hasOwn(all,name))Object.assign(all,{[name]:Value.Decode(one,[body],Value.Default(one,[body],undefined))});return own?own.Decode(all):all}
+return t.Transform(t.Union([sent,t.Undefined()],{error:({found}:{found?:unknown},validator)=>{throw new ValidationError('body',validator['schema'].anyOf[0],found)}})).Decode((v):typeof v=>given.length>0&&v&&typeof v==='object'&&!Array.isArray(v)?filled(v):v).Encode((v)=>v)
 }
 `
 
@@ -62,6 +64,7 @@ export type ${className}=typeof ${className}
   // A delimited array decodes its elements, and a dependent schema is checked, with TypeBox's
   // `Value`, a peer dependency of Elysia.
   const hasOptional = schemas.some(({ isOptional }) => isOptional)
+  const kindImport = hasOptional ? `import {TransformKind} from '@sinclair/typebox'\n` : ''
   const valueImport =
     hasOptional || /\bValue\.(?:Check|Decode)\(/u.test(entries)
       ? `import {Value} from '@sinclair/typebox/value'\n`
@@ -71,7 +74,7 @@ export type ${className}=typeof ${className}
     ? `import {t,ValidationError,type TSchema as Body,type UnwrapSchema} from 'elysia'`
     : `import {t,type UnwrapSchema} from 'elysia'`
   return `${elysiaImport}
-${valueImport}${componentImport}
+${kindImport}${valueImport}${componentImport}
 ${hasOptional ? `${OPTIONAL}\n` : ''}export const ${className}={${entries}} as const
 
 export type ${className}={[k in keyof typeof ${className}]:UnwrapSchema<(typeof ${className})[k]>}

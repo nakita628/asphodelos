@@ -777,8 +777,9 @@ component itself stays typed for the JSON bodies that share it.
 A body declared with `required: false` may be left out, and the handler then gets `undefined`. One that
 is sent is checked as the schema says: `{}` is refused where a property is required. Elysia reads no
 body with a media type that it does not know, so one of those counts as left out. A JSON object that has
-defaults and requires nothing else is made of them, so its handler gets `{ size: 10 }` instead. A body
-without the flag has to be sent, although OpenAPI takes it as optional too.
+defaults and requires nothing else is made of them, so its handler gets `{ size: 10 }` instead, and that
+of a multipart form without a file may get `{}`. A body without the flag has to be sent, although
+OpenAPI takes it as optional too.
 
 The media type of a request body is compared without its parameters and its case: one declared as
 `application/json; charset=utf-8` is read as `application/json`. One declared only in versions,
