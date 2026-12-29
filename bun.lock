@@ -22,7 +22,7 @@
     },
     "packages/asphodelos": {
       "name": "asphodelos",
-      "version": "0.11.1",
+      "version": "0.11.2",
       "bin": {
         "asphodelos": "dist/cli.mjs",
       },

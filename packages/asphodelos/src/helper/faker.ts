@@ -1,5 +1,5 @@
 import type { Schema } from '../openapi/index.js'
-import { patternsOf } from './pattern.js'
+import { flagsOf, patternsOf } from './pattern.js'
 import { normalizeBounds } from './typebox.js'
 
 // True when the schema carries an explicit numeric bound. Such a constraint is
@@ -53,6 +53,62 @@ export function numericFakerExpr(schema: Schema, isInt: boolean) {
   return `faker.number.float({ min: ${lo}, max: ${hi}, fractionDigits: 2 })`
 }
 
+// What faker takes in a class, the plainest first.
+const CHARACTERS = [
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',
+  '-!@#$&()`.+,/"',
+]
+const RANGES = [
+  ['ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'A-Z'],
+  ['abcdefghijklmnopqrstuvwxyz', 'a-z'],
+  ['0123456789', '0-9'],
+] as const
+
+/** What faker reads as more than itself outside of a class. */
+const SYNTAX = /[*?^[\]{}\\]/u
+
+function firstCharacter(isFitting: (character: string) => boolean) {
+  for (let codePoint = 0x20; codePoint <= 0x10_ff_ff; codePoint += 1) {
+    const character = String.fromCodePoint(codePoint)
+    if (isFitting(character)) return character
+  }
+  return undefined
+}
+
+/** The first character a regular expression matches, best one faker copies: a space, a kanji. */
+function representative(matcher: RegExp) {
+  return (
+    firstCharacter((character) => matcher.test(character) && !SYNTAX.test(character)) ??
+    firstCharacter((character) => matcher.test(character))
+  )
+}
+
+/** `atom`, a class or an escape, as faker samples it with the quantifier after it. */
+function sampledAtom(atom: string, quantifier: string) {
+  const matcher = new RegExp(`^${atom}$`, 'u')
+  const listed = CHARACTERS.map((characters) =>
+    characters.replaceAll(/./gu, (character) => (matcher.test(character) ? character : '')),
+  ).find((characters) => characters !== '')
+  // faker finds nothing in a class of a hyphen alone.
+  if (listed !== undefined && listed !== '-') {
+    const ranged = RANGES.reduce((text, [all, range]) => text.replace(all, range), listed)
+    return `[${ranged}]${quantifier.replace(',}', '}')}`
+  }
+  // faker repeats few characters outside of a class, so this one is written as often as it needs.
+  const least = Number(/\d+/u.exec(quantifier)?.[0] ?? 1)
+  return (representative(matcher) ?? '').repeat(least)
+}
+
+/** `pattern` with characters for what only the `u` flag reads, of which faker knows nothing. */
+function withSampledAtoms(pattern: string) {
+  if (flagsOf(pattern) !== 'u') return pattern
+  return pattern.replaceAll(
+    /\\[^pPu]|(\[(?:\\[\s\S]|[^\]\\])*\]|\\(?:[pP]|u)\{[^}]*\})([?*+]|\{\d+(?:,\d*)?\})?\??/gu,
+    (part: string, atom: string | undefined, quantifier: string | undefined) =>
+      atom !== undefined && flagsOf(atom) === 'u' ? sampledAtom(atom, quantifier ?? '') : part,
+  )
+}
+
 /**
  * Rewrites a `pattern` into the string `faker.helpers.fromRegExp` samples.
  *
@@ -61,7 +117,7 @@ export function numericFakerExpr(schema: Schema, isInt: boolean) {
  * here instead, together with the no-op `\/` escape that faker would copy verbatim as well.
  */
 function fakerPattern(pattern: string) {
-  return pattern
+  return withSampledAtoms(pattern)
     .replace(/^\^+/u, '')
     .replace(/(?<!\\)(?:\\\\)*\$+$/u, (anchor) => anchor.replaceAll('$', ''))
     .replaceAll(/\\([\s\S])/gu, (match: string, escaped: string) => (escaped === '/' ? '/' : match))
@@ -79,9 +135,12 @@ function isEnd(pattern: string) {
  * The faker expression of a value that matches `pattern`. Patterns that hold together are sampled
  * one after another, those that end a value last. One that describes the whole value is sampled
  * alone, as nothing can be added to it, unless it ends in a repetition (`^[a-z-]+$`).
+ * `undefined` where JavaScript can read none.
  */
 function patternExpr(pattern: string) {
-  const patterns = patternsOf(pattern)
+  // The model leaves out what JavaScript cannot read.
+  const patterns = patternsOf(pattern).filter((part) => flagsOf(part) !== undefined)
+  if (patterns.length === 0) return undefined
   const whole = patterns.filter((part) => isStart(part) && isEnd(part)).slice(-1)
   const isClosed = whole.some((part) => !/(?:[*+]|\{\d+,\})\$$/u.test(part))
   const ordered = [
@@ -100,7 +159,8 @@ function patternExpr(pattern: string) {
 // fromRegExp — the regex itself bounds the value, and expressing the length too
 // is the input spec's responsibility (single source of truth).
 export function stringFakerExpr(schema: Schema) {
-  if (schema.pattern !== undefined) return patternExpr(schema.pattern)
+  const matched = schema.pattern === undefined ? undefined : patternExpr(schema.pattern)
+  if (matched !== undefined) return matched
   const lower = schema.minLength ?? 5
   const max = schema.maxLength ?? Math.max(lower, 20)
   const min = Math.min(lower, max)
@@ -193,6 +253,7 @@ export function nonExistentPathValue(
   if (schema.format === 'uuid') {
     return { kind: 'literal', value: '00000000-0000-0000-0000-000000000000' }
   }
-  if (schema.pattern !== undefined) return { kind: 'expr', code: patternExpr(schema.pattern) }
+  const code = schema.pattern === undefined ? undefined : patternExpr(schema.pattern)
+  if (code !== undefined) return { kind: 'expr', code }
   return { kind: 'literal', value: nonExistentStringLiteral(schema) }
 }
