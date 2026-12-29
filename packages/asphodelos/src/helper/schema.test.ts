@@ -11,6 +11,7 @@ import {
   jsonSchema,
   makeParamsSchema,
   moduleComponentRefs,
+  optionalBody,
   refSchemaName,
   responseInfo,
   responseSchema,
@@ -255,6 +256,22 @@ describe('bodyInfo', () => {
         } satisfies RequestBody),
       ),
     ).toStrictEqual({ inline: { type: 'object', properties: { id: { type: 'integer' } } } })
+  })
+
+  it('returns { inline } for a $ref that may be left out, but not for one made of its defaults', () => {
+    const body = (name: string) =>
+      op({
+        required: false,
+        content: { 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } },
+      } satisfies RequestBody)
+    const schemas = {
+      Pet: { type: 'object', properties: { id: { type: 'integer' } } },
+      Page: { type: 'object', properties: { size: { type: 'integer', default: 10 } } },
+    } as const
+    expect(bodyInfo(body('Pet'), { schemas })).toStrictEqual({
+      inline: { $ref: '#/components/schemas/Pet' },
+    })
+    expect(bodyInfo(body('Page'), { schemas })).toStrictEqual({ ref: 'Page' })
   })
 
   it('returns {} when the body has no application/json content', () => {
@@ -858,6 +875,51 @@ describe('makeParamsSchema', () => {
     const param: Parameter = { name: 'Int_Opt', in: 'query', schema: { type: 'string' } }
     expect(makeParamsSchema([param], 'query')?.schema.properties).toStrictEqual({
       Int_Opt: { type: 'string' },
+    })
+  })
+})
+
+describe('optionalBody', () => {
+  const json = (schema: Schema, required?: boolean): RequestBody => ({
+    ...(required === undefined ? {} : { required }),
+    content: { 'application/json': { schema } },
+  })
+  const title = { type: 'string' } as const
+  const size = { type: 'integer', default: 10 } as const
+
+  it('is undefined for a body that has to be sent, which one without the flag is too', () => {
+    const item: Schema = { type: 'object', required: ['title'], properties: { title } }
+    expect(optionalBody(undefined)).toBeUndefined()
+    expect(optionalBody({ $ref: '#/components/requestBodies/Create' })).toBeUndefined()
+    expect(optionalBody(json(item, true))).toBeUndefined()
+    expect(optionalBody(json(item))).toBeUndefined()
+    expect(optionalBody(json(item, false))).toStrictEqual({ defaults: [] })
+  })
+
+  it('is undefined for an object that Elysia makes of its defaults', () => {
+    const optional = (required: readonly string[]) =>
+      optionalBody(json({ type: 'object', required, properties: { size, title } }, false))
+    expect(optional([])).toBeUndefined()
+    expect(optional(['size'])).toBeUndefined()
+    expect(optional(['size', 'title'])).toStrictEqual({ defaults: ['"size":10'] })
+  })
+
+  it('has the defaults as a handler gets them, those of a component too', () => {
+    const day: Schema = { type: 'string', format: 'date', default: '2020-01-02' }
+    const schemas = {
+      Item: { type: 'object', required: ['title'], properties: { title, day } },
+      Size: size,
+    } as const
+    const inline: Schema = {
+      type: 'object',
+      required: ['title'],
+      properties: { title, size: { $ref: '#/components/schemas/Size' } },
+    }
+    expect(
+      optionalBody(json({ $ref: '#/components/schemas/Item' }, false), { schemas }),
+    ).toStrictEqual({ defaults: ['"day":new Date("2020-01-02")'] })
+    expect(optionalBody(json(inline, false), { schemas })).toStrictEqual({
+      defaults: ['"size":10'],
     })
   })
 })

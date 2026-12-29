@@ -5,6 +5,7 @@ import type {
   Operation,
   Parameter,
   Reference,
+  RequestBody,
   Responses,
   Schema,
   Type,
@@ -253,6 +254,42 @@ function inlinePropertyRefs(schema: Schema, components: Components | undefined):
   }
 }
 
+/** The component that a schema refers to, with what is written beside the reference. */
+function withComponent(schema: Schema, components: Components | undefined): Schema {
+  const target = components?.schemas?.[refSchemaName(schema) ?? '']
+  return target ? { ...target, ...schema } : schema
+}
+
+/** The code of a value that a property has by default, as a handler gets it. */
+function defaultCode({ default: value, format }: Schema) {
+  const isDate = typeof value === 'string' && (format === 'date' || format === 'date-time')
+  return isDate ? `new Date(${JSON.stringify(value)})` : JSON.stringify(value)
+}
+
+/**
+ * What the properties of a body that may be left out have by default, as Elysia fills none in where it
+ * has a choice. `undefined` for a body that has to be sent, and for an object that Elysia makes of its
+ * defaults where nothing is sent.
+ */
+export function optionalBody(
+  body: RequestBody | Reference | undefined,
+  components?: Components,
+): { readonly defaults: readonly string[] } | undefined {
+  if (!body || isReference(body) || body.required !== false) return undefined
+  const picked = pickBodyMedia(body.content)
+  if (!picked) return undefined
+  const { properties = {}, required = [] } = withComponent(picked.schema, components)
+  const given = Object.entries(properties).flatMap(([name, written]) => {
+    const property = withComponent(written, components)
+    return property.default === undefined ? [] : [{ name, code: defaultCode(property) }]
+  })
+  const isMade =
+    given.length > 0 && required.every((name) => given.some((one) => one.name === name))
+  return isMade
+    ? undefined
+    : { defaults: given.map(({ name, code }) => `${JSON.stringify(name)}:${code}`) }
+}
+
 export function bodyInfo(operation: Operation, components?: Components) {
   const body = operation.requestBody
   if (!body || isReference(body)) return {}
@@ -263,7 +300,9 @@ export function bodyInfo(operation: Operation, components?: Components) {
   const isForm =
     mediaType === 'multipart/form-data' || mediaType === 'application/x-www-form-urlencoded'
   const component = ref && isForm ? components?.schemas?.[ref] : undefined
-  if (ref && !component) return { ref }
+  if (ref && !component) {
+    return optionalBody(body, components) ? { inline: picked.schema } : { ref }
+  }
   const schema = isForm ? inlinePropertyRefs(component ?? picked.schema, components) : picked.schema
   const mediaExt = isReference(picked.media) ? {} : pickVendorExtensions(picked.media)
   const bodyExt = pickVendorExtensions(body)

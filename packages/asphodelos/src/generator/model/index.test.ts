@@ -127,4 +127,32 @@ describe('modelFile', () => {
       `import {Value} from '@sinclair/typebox/value'`,
     )
   })
+
+  it('takes none for a body that may be left out, and fills in the defaults of one that is sent', () => {
+    const schema: Schema = {
+      type: 'object',
+      required: ['title'],
+      properties: { title: { type: 'string' }, size: { type: 'integer', default: 10 } },
+    }
+    const item: Schema = { $ref: '#/components/schemas/Item' }
+    const code = modelFile(
+      'items',
+      [
+        { name: 'createBody', schema, optional: { defaults: ['"size":10'] } },
+        { name: 'updateBody', schema: item, optional: { defaults: [] } },
+        { name: 'replaceBody', schema: item },
+      ],
+      new Set(['Item']),
+    )
+    expect(code).toContain(
+      `import {t,ValidationError,type TSchema,type UnwrapSchema} from 'elysia'\n`,
+    )
+    expect(code).toContain(
+      `const optional=<T extends TSchema>(body:T)=>t.Union([body,t.Undefined()],{error:({found}:{found?:unknown})=>new ValidationError('body',body,found).message})\n`,
+    )
+    expect(code).toContain(
+      `createBody:t.Transform(optional(t.Object({"title":t.String(),"size":t.Optional(t.Integer({maximum:9007199254740991,default:10}))}))).Decode((v):typeof v=>v&&{"size":10,...v}).Encode((v)=>v),updateBody:optional(ItemSchema),replaceBody:ItemSchema}`,
+    )
+    expect(modelFile('items', [{ name: 'createBody', schema }])).not.toContain('optional')
+  })
 })

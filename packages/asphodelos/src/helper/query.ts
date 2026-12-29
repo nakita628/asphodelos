@@ -3,6 +3,7 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { emit } from '../emit/index.js'
+import { isReference } from '../guard/index.js'
 import type { OpenAPI, Operation } from '../openapi/index.js'
 import { capitalize, filterDefined, methodPath, resourcePrefix } from '../utils/index.js'
 import { edenChain } from './eden.js'
@@ -139,6 +140,7 @@ function edenTarget(
   operation: Operation,
   client: string,
 ): Target {
+  const { requestBody } = operation
   const { callExpr, methodHostTypeExpr, paramArgs } = edenChain(fullPath, client, method)
   const argsType = `Parameters<${methodHostTypeExpr}>`
   // Eden treaty types every method except get/head as `(body, options)`: the first argument is the
@@ -171,8 +173,9 @@ function edenTarget(
     errorT: `Exclude<${response}['error'], null>`,
     ...(withBody ? { bodyType: `${argsType}[0]` } : {}),
     // Eden types the body of a method without a schema as an optional `unknown`, so the variables
-    // leave it optional too and a DELETE is triggered with `{}`.
-    bodyRequired: operation.requestBody !== undefined,
+    // leave it optional too and a DELETE is triggered with `{}`. So is one that may be left out.
+    bodyRequired:
+      requestBody !== undefined && (isReference(requestBody) || requestBody.required !== false),
     queryBody: (exprs, options, signal) =>
       `const{data,error}=await ${call(exprs)}(${signal ? `{...${options},fetch:{...${options}${access}fetch,signal}}` : options});if(error)throw error;return data`,
     mutationBody: (exprs, body, options) =>

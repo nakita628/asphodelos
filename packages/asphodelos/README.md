@@ -753,6 +753,11 @@ one repeated; `integer` fields are read from text by `t.Integer()` as they are. 
 references a component schema takes a copy of that schema, read from text the same way; the
 component itself stays typed for the JSON bodies that share it.
 
+A body declared with `required: false` may be left out, and the handler then gets `undefined`. One that
+is sent is checked as the schema says: `{}` is refused where a property is required. An object that has
+defaults and requires nothing else is made of them, so its handler gets `{ size: 10 }` instead. A body
+without the flag has to be sent, although OpenAPI takes it as optional too.
+
 The media type of a request body is compared without its parameters and its case: one declared as
 `application/json; charset=utf-8` is read as `application/json`. One declared only in versions,
 `application/json;version=1` and `application/json;version=2`, can be either. A client has to send

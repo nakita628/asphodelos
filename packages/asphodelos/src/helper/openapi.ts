@@ -28,6 +28,7 @@ import {
   isBodiless,
   isIgnoredParameter,
   makeParamsSchema,
+  optionalBody,
   responseInfo,
 } from './schema.js'
 
@@ -387,14 +388,28 @@ export function makeRoute(
     return { entry: { status, schema: { kind: 'void' as const } } }
   })
 
-  const inlineSchemas: { name: string; schema: Schema; context?: TypeboxCtx }[] = [
+  const inlineSchemas: {
+    name: string
+    schema: Schema
+    context?: TypeboxCtx
+    optional?: ReturnType<typeof optionalBody>
+  }[] = [
     ...(params ? [{ name: synth('Params'), schema: params.schema, context: params.context }] : []),
     ...(query ? [{ name: synth('Query'), schema: query.schema, context: query.context }] : []),
     ...(headers
       ? [{ name: synth('Headers'), schema: headers.schema, context: headers.context }]
       : []),
     ...(cookie ? [{ name: synth('Cookie'), schema: cookie.schema, context: cookie.context }] : []),
-    ...(body.inline ? [{ name: synth('Body'), schema: body.inline, context: body.context }] : []),
+    ...(body.inline
+      ? [
+          {
+            name: synth('Body'),
+            schema: body.inline,
+            context: body.context,
+            optional: optionalBody(operation.requestBody, components),
+          },
+        ]
+      : []),
     ...responsesAndInline.flatMap((item) => ('inline' in item && item.inline ? [item.inline] : [])),
   ]
 
