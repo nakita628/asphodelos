@@ -1246,6 +1246,38 @@ describe('keys an object does not declare', () => {
   })
 })
 
+describe('a constant that is an object', () => {
+  const built = generateOnce(
+    checkDocument([
+      { key: 'const', schema: { const: { x: 1, in: { y: [2] } } } },
+      { key: 'enum', schema: { enum: [{ x: 1 }, 'none'] } },
+    ]),
+  )
+  const constant = { x: 1, in: { y: [2] } }
+
+  // By default Elysia removes the keys that an object does not declare before it validates.
+  it.each<[string, unknown, number, number]>([
+    ['const', constant, 200, 200],
+    ['const', { x: 1 }, 422, 422],
+    ['const', { ...constant, x: 2 }, 422, 422],
+    ['const', { ...constant, z: 3 }, 200, 422],
+    ['const', { x: 1, in: { y: [2], z: 3 } }, 200, 422],
+    ['enum', { x: 1 }, 200, 200],
+    ['enum', { x: 1, z: 3 }, 200, 422],
+  ])('of an %s takes %j with %i, and with %i as it is sent', async (key, body, status, asSent) => {
+    const { dir } = await built()
+    const all: { readonly [name: string]: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = all[key === 'const' ? 'ConstInputSchema' : 'EnumInputSchema']
+    const answers = [{}, { normalize: false }].map(async (config) => {
+      const app = new Elysia(config).post('/', () => 'ok', { body: schema })
+      return (await app.handle(jsonRequest('/', body))).status
+    })
+    expect(await Promise.all(answers)).toStrictEqual([status, asSent])
+  })
+})
+
 describe('response status range', () => {
   const built = generateOnce(STATUS_RANGE_DOCUMENT)
 

@@ -14,14 +14,15 @@ function isUnionEnumValue(v: unknown): v is string | number {
 // t.Literal only accepts string | number | boolean. A composite const/enum value
 // (array/object — valid JSON Schema) must become the structural literal so it
 // typechecks: array → t.Tuple of element literals, object → t.Object of property
-// literals. `null` is t.Null().
+// literals and no other. `null` is t.Null().
 export function literalSchema(value: unknown): string {
   if (value === null) return 't.Null()'
   if (Array.isArray(value)) return `t.Tuple([${value.map(literalSchema).join(',')}])`
   if (isRecord(value)) {
-    return `t.Object({${Object.entries(value)
-      .map(([key, v]) => `${JSON.stringify(key)}:${literalSchema(v)}`)
-      .join(',')}})`
+    const properties = Object.entries(value).map(
+      ([key, v]) => `${JSON.stringify(key)}:${literalSchema(v)}`,
+    )
+    return `t.Object({${properties.join(',')}},{additionalProperties:false})`
   }
   return `t.Literal(${JSON.stringify(value)})`
 }
