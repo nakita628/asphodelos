@@ -401,6 +401,21 @@ describe('applyTogether', () => {
     )
   })
 
+  it('reads a type beside an allOf that names none', () => {
+    expect(apply({ type: 'string', allOf: [{ minLength: 1 }] }).schema).toStrictEqual({
+      type: 'string',
+      minLength: 1,
+    })
+    const listed: Schema = {
+      type: 'object',
+      allOf: [
+        { type: 'object', properties: { a: { type: 'string' } } },
+        { type: 'object', properties: { b: { type: 'string' } } },
+      ],
+    }
+    expect(apply(listed).schema).toBe(listed)
+  })
+
   it('uses a verbatim transform for the whole schema', () => {
     const transform = { 'x-transform': 't.String()' }
     expect(apply({ ...to('Count'), maximum: 5, ...transform }).warnings).toStrictEqual([])
@@ -486,6 +501,39 @@ describe('applyTogether', () => {
     )
     expect(schema).toStrictEqual({ allOf })
     expect(warnings).toHaveLength(1)
+  })
+
+  // Read strictly, it would also hold for the properties of the component it is written beside,
+  // also where that component is met a second time.
+  it('starts additionalProperties past the properties of the component it is beside', () => {
+    const Lists: Schema = {
+      ...to('Pet'),
+      additionalProperties: { type: 'array', items: { type: 'string' } },
+    }
+    const { schema, warnings } = apply(
+      { ...to('Both'), required: ['born'] },
+      { Lists, Both: { allOf: [to('Pet'), to('Lists')] } },
+    )
+    expect(schema).toStrictEqual({
+      ...SCHEMAS.Pet,
+      required: ['name', 'born'],
+      additionalProperties: { type: 'array', items: { type: 'string' } },
+    })
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('joins an object whose message is given in a transform', () => {
+    const Dependent: Schema = {
+      type: 'object',
+      properties: { a: { type: 'string' } },
+      dependentRequired: { a: ['b'] },
+      'x-dependentRequired-message': 'a needs b',
+    }
+    const own: Schema = { type: 'object', properties: { b: { type: 'string' } } }
+    expect(apply({ allOf: [to('Dependent'), own] }, { Dependent }).schema).toStrictEqual({
+      ...Dependent,
+      properties: { ...Dependent.properties, ...own.properties },
+    })
   })
 
   it('tells a property named like what every object inherits from a declared one', () => {
@@ -605,6 +653,70 @@ describe('applyTogether', () => {
       schema: { type: 'number' },
       warnings: [
         '[asphodelos] enum written with other keywords is left out: they cannot be generated as one schema',
+      ],
+    })
+  })
+
+  // The intersection stays, and checks what each member gives a type.
+  it.each<[string, Schema, string]>([
+    [
+      'requires a property that it types otherwise',
+      {
+        type: 'object',
+        properties: { tag: { type: 'string' } },
+        required: ['born'],
+        additionalProperties: { type: 'integer' },
+      },
+      'required',
+    ],
+    [
+      'narrows a property of a closed component',
+      {
+        type: 'object',
+        properties: { name: { maxLength: 9 }, tag: { type: 'string' } },
+        additionalProperties: false,
+      },
+      'properties',
+    ],
+  ])('reports what an intersection does not check of a member that %s', (_, member, keyword) => {
+    const listed: Schema = { allOf: [to('Pet'), member] }
+    const { schema, warnings } = apply(listed)
+    expect(schema).toBe(listed)
+    expect(warnings).toStrictEqual([
+      `[asphodelos] ${keyword} written with Pet is left out: they cannot be generated as one schema`,
+    ])
+  })
+
+  // `Mixed` allows no `n`: an integer that is a string. It stays the intersection that refuses it.
+  it('leaves out the keywords of members that contradict each other', () => {
+    const Mixed: Schema = {
+      allOf: [
+        { type: 'object', properties: { n: { type: 'integer' }, name: { type: 'string' } } },
+        { type: 'object', additionalProperties: { type: 'string' } },
+      ],
+    }
+    const { schema, warnings } = apply({ ...to('Mixed'), required: ['name'] }, { Mixed })
+    expect(schema).toStrictEqual(to('Mixed'))
+    expect(warnings).toStrictEqual([
+      '[asphodelos] required written with Mixed is left out: they cannot be generated as one schema',
+    ])
+  })
+
+  // An intersection of objects does not load in a query, and beside a `$ref` there was none.
+  it('joins a component with the allOf beside it, or leaves that out', () => {
+    const schemas: { readonly [name: string]: Schema } = {
+      Paging: { type: 'object', properties: { page: { type: 'integer' } } },
+      Either: { oneOf: [to('Pet'), to('Owner')] },
+    }
+    expect(
+      Object.keys(
+        apply({ ...to('Owner'), allOf: [to('Paging')] }, schemas).schema?.properties ?? {},
+      ),
+    ).toStrictEqual(['pet', 'page'])
+    expect(apply({ ...to('Owner'), allOf: [to('Either')] }, schemas)).toStrictEqual({
+      schema: to('Owner'),
+      warnings: [
+        '[asphodelos] Either written with Owner, Either is left out: they cannot be generated as one schema',
       ],
     })
   })
