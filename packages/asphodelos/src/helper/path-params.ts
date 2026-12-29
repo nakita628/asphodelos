@@ -136,6 +136,26 @@ export function elysiaPath(pathKey: string) {
   return pathKey.replaceAll(/\{([^}]+)\}/gu, ':$1')
 }
 
+/**
+ * Where Elysia reads a parameter in a path, and the name it takes there: from a `:` to the end of
+ * the segment. It does so in static text as well (`isText`), and `/documents:search` is a parameter
+ * `search` after `/documents`.
+ */
+function elysiaParams(path: string) {
+  const segments = path.split('/')
+  const read = segments.map((segment) => /^([^:]*:)(.+)$/u.exec(elysiaPath(segment)))
+  const spelled = segments.map((segment, index) => read[index]?.[1] ?? segment)
+  return segments.flatMap((segment, index) => {
+    const name = read[index]?.[2]
+    const place = spelled.slice(0, index + 1).join('/')
+    return name === undefined ? [] : [{ place, name, isText: paramOf(segment) === null }]
+  })
+}
+
+function isEscaped(name: string) {
+  return encodeURIComponent(name).replaceAll('%3A', ':').replaceAll('%3F', '?') !== name
+}
+
 const warnedKeys = new Set<string>()
 
 function routeProblem(pathKey: string) {
@@ -144,6 +164,13 @@ function routeProblem(pathKey: string) {
   }
   if (/\{[^/{}]+\}[^/?]/u.test(pathKey)) {
     return 'has static text after a path parameter in its segment, which Elysia reads as part of the parameter name'
+  }
+  if (/:[^/{}]*\{[^/{}]+\}/u.test(pathKey)) {
+    return 'has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name'
+  }
+  const escaped = elysiaParams(pathKey).find(({ name }) => isEscaped(name))
+  if (escaped) {
+    return `has the parameter '${escaped.name}' to Elysia, which cannot route a name that a URL escapes`
   }
   return null
 }
@@ -156,8 +183,11 @@ function routeProblem(pathKey: string) {
  * beside it (`/jobs/{id}/cancel`). Nor can a key with static text after a `{param}` in its segment,
  * such as `/Accounts/{Sid}.json`: Elysia reads `:Sid.json` as the parameter `Sid.json`, so the
  * params model rejects every request, and a route that names the same position with another
- * parameter (`/Accounts/{AccountSid}/Calls.json`) keeps the app from starting. Such a key is left
- * out of the app, its types, the mock, the Eden wrappers and the hooks, with a warning once per key.
+ * parameter (`/Accounts/{AccountSid}/Calls.json`) keeps the app from starting. Nor can a key with a
+ * colon in the text before a `{param}`, `/documents:{method}`, whose parameter is `:method`. Nor can
+ * one with a parameter that a URL escapes, `/users/{user id}` or `/beans:type=Cache`: Elysia adds the
+ * route a second time as `:user%20id`, and refuses the other name. Such a key is left out of the
+ * app, its types, the mock, the Eden wrappers and the hooks, with a warning once per key.
  */
 export function isElysiaRoutePath(pathKey: string) {
   const reason = routeProblem(pathKey)
@@ -169,6 +199,30 @@ export function isElysiaRoutePath(pathKey: string) {
     )
   }
   return false
+}
+
+/**
+ * The paths that Elysia cannot route beside another, each with that other one: those that differ
+ * after a colon in their static text, such as `/documents:batchGet` and `/documents:search`. It
+ * takes one parameter name for a place in the routes of a method, and has no way to write a colon
+ * that begins none. All of them are named, as any one routed alone would answer for the others.
+ */
+export function clashingPaths(
+  routes: readonly { readonly path: string; readonly methods: readonly string[] }[],
+): ReadonlyMap<string, string> {
+  const canonical = canonicalParamNames(routes.map(({ path }) => path))
+  const params = routes.flatMap(({ path, methods }) =>
+    elysiaParams(normalizePath(path, canonical).path).flatMap(({ place, name, isText }) =>
+      methods.map((method) => ({ path, place: `${method} ${place}`, name, isText })),
+    ),
+  )
+  const byPlace = Map.groupBy(params, ({ place }) => place)
+  return new Map(
+    params.flatMap(({ path, place, name, isText }) => {
+      const other = isText ? byPlace.get(place)?.find((param) => param.name !== name) : undefined
+      return other ? [[path, other.path] as const] : []
+    }),
+  )
 }
 
 const warnedTreatyKeys = new Set<string>()

@@ -289,6 +289,12 @@ module generated before keeps its handlers on regeneration, so remove such a rou
 A document whose every operation is left out, such as one of Google's custom methods only
 (`/v1/{name}:generateAccessToken`), still gets its app, with no module, and the rest of the run.
 
+Elysia reads a parameter from a colon to the end of its segment in static text as well. One path
+such as `/documents:search` is routed, but takes `/documents` with any other text after it, too.
+Several for one HTTP method, `/documents:batchGet` and `/documents:search`, would keep the app from
+starting, so all of them are left out in the same way. So is a path with a parameter that a URL
+escapes, `/members/{user id}` or `/beans:type=Cache`, which Elysia cannot route at all.
+
 Static text before a path parameter in its segment, as in `/v{version}/items`, is routed by the app,
 but the key is left out of the Eden wrappers and the hooks, with a warning: treaty calls a segment
 as a parameter only when it starts with `:`, so the call would send the literal `/v:version/items`.

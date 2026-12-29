@@ -3,6 +3,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 import type { Operation } from '../openapi/index.js'
 import {
   canonicalParamNames,
+  clashingPaths,
   elysiaPath,
   isElysiaRoutePath,
   isTreatyPath,
@@ -214,10 +215,89 @@ describe('isElysiaRoutePath', () => {
     }
   })
 
+  // The parameter is `:method` to Elysia, so the params model rejects every request here as well.
+  it('refuses a colon before a path parameter in its segment', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(isElysiaRoutePath('/reports:{method}')).toBe(false)
+      expect(warn.mock.calls).toStrictEqual([
+        [
+          "[asphodelos] path '/reports:{method}' has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+        ],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  // Elysia adds a route with a parameter twice, as written and as a URL escapes it, and takes one
+  // name for a place, so such a name clashes with itself.
+  it('refuses a parameter that a URL escapes, in braces or after a colon', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(isElysiaRoutePath('/members/{user id}')).toBe(false)
+      expect(isElysiaRoutePath('/beans:type=Cache/op/{action}')).toBe(false)
+      expect(isElysiaRoutePath('/beans:type:cache/{member-id}/{it~s}')).toBe(true)
+      expect(warn.mock.calls).toStrictEqual([
+        [
+          "[asphodelos] path '/members/{user id}' has the parameter 'user id' to Elysia, which cannot route a name that a URL escapes; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+        ],
+        [
+          "[asphodelos] path '/beans:type=Cache/op/{action}' has the parameter 'type=Cache' to Elysia, which cannot route a name that a URL escapes; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+        ],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   // The app routes a parameter after static text, `/v:version`, as the document means it.
   it('accepts static text before a path parameter in its segment', () => {
     expect(isElysiaRoutePath('/v{version}/items')).toBe(true)
     expect(isElysiaRoutePath('/Accounts/{AccountSid}/Calls.json')).toBe(true)
+  })
+})
+
+// Elysia reads `/documents:search` as `/documents` with the parameter `search` after it, and takes one
+// name for a place in the routes of a method.
+describe('clashingPaths', () => {
+  const clashing = (routes: { readonly [path: string]: readonly string[] }) => [
+    ...clashingPaths(Object.entries(routes).map(([path, methods]) => ({ path, methods }))),
+  ]
+
+  it('names every path that differs from another after a colon, with that one', () => {
+    expect(
+      clashing({
+        '/documents': ['get'],
+        '/documents:batchGet': ['get'],
+        '/documents:search': ['get'],
+        '/documents:find/{id}': ['get'],
+        '/documents/{id}': ['get'],
+      }),
+    ).toStrictEqual([
+      ['/documents:batchGet', '/documents:search'],
+      ['/documents:search', '/documents:batchGet'],
+      ['/documents:find/{id}', '/documents:batchGet'],
+    ])
+  })
+
+  it('names none where the routes of a method have one name for the place', () => {
+    expect(clashing({ '/documents:search': ['get'] })).toStrictEqual([])
+    expect(
+      clashing({ '/documents:search': ['get'], '/documents:batchWrite': ['post'] }),
+    ).toStrictEqual([])
+    expect(
+      clashing({ '/documents:search': ['get'], '/documents:search/{id}': ['get'] }),
+    ).toStrictEqual([])
+    expect(clashing({ '/a/{id}:x': [], '/files:search': ['get'] })).toStrictEqual([])
+  })
+
+  // A parameter keeps its route: it is what the colon text cannot be told apart from.
+  it('names the colon text beside a parameter at its place, unless both have one name', () => {
+    expect(clashing({ '/users/:me': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([
+      ['/users/:me', '/users/{id}/posts'],
+    ])
+    expect(clashing({ '/users/:id': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([])
   })
 })
 

@@ -14,6 +14,7 @@ import type {
 import { pascalCase, resourcePrefix, toSafeIdentifier } from '../utils/index.js'
 import {
   canonicalParamNames,
+  clashingPaths,
   elysiaPath,
   isElysiaRoutePath,
   isTreatyPath,
@@ -610,5 +611,38 @@ export function inheritPathItemParameters(openAPI: OpenAPI): OpenAPI {
     ...(components && pathItems
       ? { components: { ...components, pathItems: inheritIn(pathItems, components) } }
       : {}),
+  }
+}
+
+/**
+ * `openAPI` without the paths and the webhooks that Elysia cannot route, by themselves
+ * ({@link isElysiaRoutePath}) or beside another ({@link clashingPaths}): two such as
+ * `/documents:batchGet` and `/documents:search` keep the app from starting. Each is left out with a
+ * warning, and the rest of the document is generated. One without such paths is returned as it is.
+ */
+export function withoutRefusedPaths(openAPI: OpenAPI): OpenAPI {
+  const { paths, webhooks } = openAPI
+  const routes = [
+    ...Object.entries(paths ?? {}),
+    ...Object.entries(webhooks ?? {}).map(([event, item]) => [`/webhooks/${event}`, item] as const),
+  ].map(([path, item]) => {
+    const pathItem = item ? resolvePathItem(item, openAPI) : undefined
+    return { path, methods: HTTP_METHODS.filter((method) => pathItem?.[method]) }
+  })
+  const alone = routes.filter(({ path }) => isElysiaRoutePath(path))
+  const clashing = clashingPaths(alone)
+  if (alone.length === routes.length && clashing.size === 0) return openAPI
+  for (const [path, other] of clashing) {
+    console.warn(
+      `[asphodelos] path '${path}' has text after a colon, which Elysia reads as a parameter, and cannot be routed beside '${other}'; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
+    )
+  }
+  const routed = new Set(alone.map(({ path }) => path).filter((path) => !clashing.has(path)))
+  const without = (map: NonNullable<OpenAPI['paths']>, base: string) =>
+    Object.fromEntries(Object.entries(map).filter(([key]) => routed.has(`${base}${key}`)))
+  return {
+    ...openAPI,
+    ...(paths ? { paths: without(paths, '') } : {}),
+    ...(webhooks ? { webhooks: without(webhooks, '/webhooks/') } : {}),
   }
 }

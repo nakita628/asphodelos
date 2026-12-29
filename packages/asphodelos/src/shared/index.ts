@@ -30,7 +30,11 @@ import {
 import { GenerateError } from '../error/index.js'
 import { readdir, unlink } from '../fsp/index.js'
 import { makeImportPath } from '../helper/code.js'
-import { inheritPathItemParameters, withoutExtensionKeys } from '../helper/openapi.js'
+import {
+  inheritPathItemParameters,
+  withoutExtensionKeys,
+  withoutRefusedPaths,
+} from '../helper/openapi.js'
 import type { OpenAPI } from '../openapi/index.js'
 
 /**
@@ -194,12 +198,14 @@ function viewFrom(
 }
 
 export function makeJob(document: OpenAPI, config: Config) {
-  // The extension keys among the paths, responses and callbacks are dropped, every operation is
-  // given the parameters its path item declares for them all, component keys that differ only in
-  // case are told apart, and the keywords written with a reference are applied together with it,
-  // once, here, for every generator.
+  // The extension keys among the paths, responses and callbacks are dropped, and so are the paths
+  // Elysia cannot route; every operation is given the parameters its path item declares for them
+  // all, component keys that differ only in case are told apart, and the keywords written with a
+  // reference are applied together with it, once, here, for every generator.
   const openAPI = applyTogether(
-    uniqueComponentKeys(inheritPathItemParameters(withoutExtensionKeys(document))),
+    uniqueComponentKeys(
+      inheritPathItemParameters(withoutRefusedPaths(withoutExtensionKeys(document))),
+    ),
   )
   const { client: clientConfig, eden: edenConfig } = config
   const appOutput = config.output ?? 'src/index.ts'
