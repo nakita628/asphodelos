@@ -1470,7 +1470,7 @@ describe('typebox: x-minProperties-message', () => {
           'x-minProperties-message': 'must have at least 1 property',
         }),
       ).toBe(
-        `t.Object({},{minProperties:1,error:(error)=>{const type=error?.errors?.[0]?.type;if(type===44)return "must have at least 1 property";return undefined},"x-minProperties-message":"must have at least 1 property"})`,
+        `t.Object({},{minProperties:1,additionalProperties:t.Unknown(),error:(error)=>{const type=error?.errors?.[0]?.type;if(type===44)return "must have at least 1 property";return undefined},"x-minProperties-message":"must have at least 1 property"})`,
       )
     })
 
@@ -1500,7 +1500,7 @@ describe('typebox: x-minProperties-message', () => {
           'x-minProperties-message': 'プロパティが少なくとも 1 つ必要です',
         }),
       ).toBe(
-        `t.Object({},{minProperties:1,error:(error)=>{const type=error?.errors?.[0]?.type;if(type===44)return "プロパティが少なくとも 1 つ必要です";return undefined},"x-minProperties-message":"プロパティが少なくとも 1 つ必要です"})`,
+        `t.Object({},{minProperties:1,additionalProperties:t.Unknown(),error:(error)=>{const type=error?.errors?.[0]?.type;if(type===44)return "プロパティが少なくとも 1 つ必要です";return undefined},"x-minProperties-message":"プロパティが少なくとも 1 つ必要です"})`,
       )
     })
 
@@ -1532,7 +1532,7 @@ describe('typebox: x-maxProperties-message', () => {
           'x-maxProperties-message': 'too many properties',
         }),
       ).toBe(
-        `t.Object({},{maxProperties:3,error:(error)=>{const type=error?.errors?.[0]?.type;if(type===43)return "too many properties";return undefined},"x-maxProperties-message":"too many properties"})`,
+        `t.Object({},{maxProperties:3,additionalProperties:t.Unknown(),error:(error)=>{const type=error?.errors?.[0]?.type;if(type===43)return "too many properties";return undefined},"x-maxProperties-message":"too many properties"})`,
       )
     })
 
@@ -1567,7 +1567,7 @@ describe('typebox: x-maxProperties-message', () => {
           'x-maxProperties-message': 'プロパティが多すぎます',
         }),
       ).toBe(
-        `t.Object({},{maxProperties:3,error:(error)=>{const type=error?.errors?.[0]?.type;if(type===43)return "プロパティが多すぎます";return undefined},"x-maxProperties-message":"プロパティが多すぎます"})`,
+        `t.Object({},{maxProperties:3,additionalProperties:t.Unknown(),error:(error)=>{const type=error?.errors?.[0]?.type;if(type===43)return "プロパティが多すぎます";return undefined},"x-maxProperties-message":"プロパティが多すぎます"})`,
       )
     })
 
@@ -2991,7 +2991,7 @@ describe('typebox: x-implication-message', () => {
         'x-implication-message': 'A implies B',
       }),
     ).toBe(
-      `t.Union([t.Not(t.String(),{someOf:[],elysiaMeta:"Not"}),t.Object({})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===62)return "A implies B";return undefined},"x-anyOf-message":"anyOf fallback","x-implication-message":"A implies B"})`,
+      `t.Union([t.Not(t.String(),{someOf:[],elysiaMeta:"Not"}),t.Object({},{additionalProperties:t.Unknown()})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===62)return "A implies B";return undefined},"x-anyOf-message":"anyOf fallback","x-implication-message":"A implies B"})`,
     )
   })
 
