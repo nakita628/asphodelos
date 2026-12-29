@@ -435,6 +435,16 @@ describe('schemaToFaker — maps, arrays and examples', () => {
     expect(collectSchemaRefs(inside)).toStrictEqual([])
   })
 
+  it('mocks nothing for a not', () => {
+    const properties: Schema['properties'] = { a: { type: 'null' } }
+    const object: Schema = { type: 'object', properties, required: ['a'] }
+    const not: Schema = { not: { required: ['b'] }, 'x-not-message': 'no b' }
+    expect(schemaToFaker({ allOf: [object, not] })).toBe('{ a: null }')
+    expect(schemaToFaker({ allOf: [object, { properties: { c: { type: 'null' } } }, not] })).toBe(
+      schemaToFaker({ allOf: [object, { properties: { c: { type: 'null' } } }] }),
+    )
+  })
+
   it('mocks the only member of an allOf as it is', () => {
     const described = {
       allOf: [{ $ref: '#/components/schemas/Status' }],

@@ -3,7 +3,7 @@ import { schemaType } from '../../../helper/schema.js'
 import { commonOpts, errorCallback, options } from '../../../helper/typebox.js'
 import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
-import { isTextInput, typebox } from '../index.js'
+import { isFormMedia, isTextInput, typebox } from '../index.js'
 import type { TypeboxCtx } from '../index.js'
 
 const BOUNDS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'] as const
@@ -92,12 +92,23 @@ export function orLater(
   return `((own,later)=>t.Transform(t.Union([${text},own],{type:"${type}"})).Decode((v)=>{${read}}).Encode((v)=>v as never))(${number(inner)},[${later.map((branch) => typebox(branch, inner)).join(',')}])`
 }
 
+/** The context of an object that a form body may be, whose fields arrive as text too. */
+function formContext(schema: Schema, context: TypeboxCtx): TypeboxCtx {
+  const isForm = isFormMedia(context) && !isTextInput(context) && !context.isJsonPart
+  // A `t.Form` is a union itself, so an object is what reads the fields in one.
+  const isRead = isForm && schema.$ref === undefined && schemaType(schema) === 'object'
+  return isRead ? { mediaType: 'application/x-www-form-urlencoded' } : {}
+}
+
 export function union(schemas: readonly Schema[], parent?: Schema, context: TypeboxCtx = {}) {
   if (schemas.length === 0) return 't.Never()'
   // Elysia reads a list or an object from text by itself, and a union with one by its spelling.
   const isRead = isSpelled(context) && schemas.flatMap(choicesOf).every(isScalar)
   const branches = schemas.map((schema, index) =>
-    typebox(schema, isRead ? branchContext(context, schemas.slice(index + 1)) : {}),
+    typebox(
+      schema,
+      isRead ? branchContext(context, schemas.slice(index + 1)) : formContext(schema, context),
+    ),
   )
   if (branches.length === 1) return branches.join('')
   const opts = parent

@@ -847,6 +847,28 @@ with `aot: false`, TypeBox cleans the value instead, and keeps of the union only
 branch to accept the value declares. Elysia reads no such value from the text of a query or a header
 parameter, so a request that sends one gets a 422.
 
+What is written beside a `oneOf` or an `anyOf` holds in each branch, so it is generated there:
+
+```yaml
+type: object
+properties: { name: { type: string }, path: { type: string }, url: { type: string } }
+required: [name]
+anyOf: [{ required: [path] }, { required: [url] }]
+```
+
+```ts
+t.Union([
+  t.Object({ name: t.String(), path: t.String(), url: t.Optional(t.String()) }),
+  t.Object({ name: t.String(), path: t.Optional(t.String()), url: t.String() }),
+])
+```
+
+A branch that is a component becomes a copy of it with those keywords, unless it says them itself. An
+`additionalProperties: false` beside the union refuses the properties that neither the object nor the
+branch declares. A warning names what cannot be in a branch, such as `type: array` beside one that is an
+object, and the branch is generated as it is then. A second union, and a `not` beside a union, are left
+out with a warning too. An object beside a `not` alone is intersected with it.
+
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords
 declare.

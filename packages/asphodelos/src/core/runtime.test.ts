@@ -1261,6 +1261,129 @@ describe('request body media type', () => {
   })
 })
 
+describe('keywords beside a union', () => {
+  const text: Schema = { type: 'string' }
+  const day: Schema = { type: 'string', format: 'date' }
+  const file: Schema = {
+    type: 'object',
+    properties: { name: text, path: text, day },
+    required: ['name'],
+  }
+  const cases = [
+    { key: 'require', schema: { ...file, anyOf: [{ required: ['path'] }, { required: ['url'] }] } },
+    {
+      key: 'extend',
+      schema: {
+        ...file,
+        oneOf: [{ properties: { url: text }, required: ['url'] }, { required: ['path'] }],
+      },
+    },
+    { key: 'component', schema: { ...file, oneOf: [{ $ref: '#/components/schemas/entryInput' }] } },
+    {
+      key: 'entry',
+      schema: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, at: day },
+        required: ['id'],
+      },
+    },
+    { key: 'exclude', schema: { ...file, not: { required: ['path', 'day'] } } },
+    { key: 'number', schema: { type: 'integer', minimum: 1, anyOf: [{ maximum: 3 }] } },
+  ] as const
+  const built = generateOnce(withRequiredNames(applyTogether(checkDocument(cases))))
+
+  it.each<[string, readonly unknown[], readonly unknown[]]>([
+    [
+      'require',
+      [
+        { name: 'a', path: 'b', day: '2020-01-01' },
+        { name: 'a', url: 1 },
+      ],
+      [{ path: 5 }, 'anything', { name: 'a' }, { path: 'b' }, { name: 'a', path: 'b', day: 'x' }],
+    ],
+    [
+      'extend',
+      [
+        { name: 'a', url: 'b' },
+        { name: 'a', path: 'b' },
+      ],
+      [{ url: 'b' }, { name: 'a', url: 5 }],
+    ],
+    ['component', [{ name: 'a', id: 1 }], [{ name: 'a' }, { id: 1 }, { name: 'a', id: 'x' }]],
+    [
+      'exclude',
+      [{ name: 'a', path: 'b' }],
+      [{ path: 'b' }, { name: 'a', path: 'b', day: '2020-01-01' }],
+    ],
+    ['number', [1, 3], [0, 4, 'a', {}]],
+  ])('hold with the branches: %s takes %j, not %j', async (key, taken, refused) => {
+    const app = await (await built()).mount('check')
+    const statusOf = async (value: unknown) =>
+      (await app.handle(jsonRequest(`/check/${key}`, value))).status
+    expect(await Promise.all(taken.map(statusOf))).not.toContain(422)
+    expect(new Set(await Promise.all(refused.map(statusOf)))).toStrictEqual(new Set([422]))
+  })
+
+  // In an intersection Elysia does neither.
+  it('removes undeclared keys and reads the dates of a branch that is a component', async () => {
+    const { dir } = await built()
+    const found: { readonly ComponentInputSchema: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = found.ComponentInputSchema
+    const seen: unknown[] = []
+    const app = new Elysia().post(
+      '/',
+      ({ body }) => {
+        seen.push(body)
+        return { ...(body as object), secret: 1 } as never
+      },
+      { body: schema, response: schema },
+    )
+    const sent = { name: 'a', id: 1, at: '2020-01-01', secret: 1 }
+    const response = await app.handle(jsonRequest('/', sent))
+    const declared = { name: 'a', id: 1, at: new Date('2020-01-01') }
+    expect(seen).toStrictEqual([declared])
+    expect(await response.json()).toStrictEqual({ ...declared, at: declared.at.toISOString() })
+  })
+
+  it('reads the fields of a form in each branch', async () => {
+    const properties = {
+      url: text,
+      file: { type: 'string', format: 'binary' },
+      isPublic: { type: 'boolean' },
+      tags: { type: 'array', items: text },
+    } as const
+    const schema = {
+      type: 'object',
+      properties,
+      anyOf: [{ required: ['file'] }, { required: ['url'] }],
+    }
+    const post = {
+      operationId: 'send',
+      requestBody: { required: true, content: { 'multipart/form-data': { schema } } },
+      responses: { '204': { description: 'OK' } },
+    }
+    const form = await generate(
+      applyTogether({
+        openapi: '3.1.0',
+        info: { title: 'forms', version: '1.0.0' },
+        paths: { '/forms': { post } },
+      } as OpenAPI),
+    )
+    const app = await form.mount('forms')
+    const statusOf = async (fields: { readonly [name: string]: string }) => {
+      const body = new FormData()
+      for (const [name, value] of Object.entries(fields)) body.append(name, value)
+      return (await app.handle(new Request('http://localhost/forms', { method: 'POST', body })))
+        .status
+    }
+    expect(await statusOf({ url: 'u', isPublic: 'true', tags: 'one' })).toBe(200)
+    expect(await statusOf({ url: 'u', isPublic: 'maybe' })).toBe(422)
+    expect(await statusOf({ isPublic: 'true' })).toBe(422)
+  })
+})
+
 // Elysia reads the `not` of a plain `t.Never()` as a list, and throws.
 describe('a schema that is false', () => {
   const bodyOf = (operationId: string, schema: unknown) => ({

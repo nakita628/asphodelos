@@ -254,17 +254,24 @@ function withoutNull({ nullable: _nullable, ...schema }: Schema): Schema {
   return { ...schema, type: [type, ...others] }
 }
 
+/** Whether a schema says no more than what a value must not be, which is nothing to mock. */
+function isRefusal(schema: Schema) {
+  const said = Object.keys(schema).filter((key) => !key.startsWith('x-'))
+  return said.length === 1 && schema.not !== undefined
+}
+
 /**
  * The members of an `allOf` that are mocked. Only objects are mocked together: of anything else one
  * member is, the narrowest there is.
  */
 function mockedMembers({ allOf = [], properties }: Schema): readonly Schema[] {
-  const plain = allOf.filter(isPlain)
+  const members = allOf.filter((member) => !isRefusal(member))
+  const plain = members.filter(isPlain)
   const narrowest =
     plain.find(isListed) ?? plain.find((member) => unionOf(member) === undefined) ?? plain[0]
   if (narrowest) return [narrowest]
   // A single member is the usual way to describe a reference, to a scalar as much as to an object.
-  return allOf.length === 1 && !properties ? allOf : allOf.map(withoutNull)
+  return members.length === 1 && !properties ? members : members.map(withoutNull)
 }
 
 /** The type a schema is mocked by: the keywords beside a combination do not type it. */

@@ -1,5 +1,5 @@
 import { isRecord, isSchemaArray } from '../../guard/index.js'
-import { refSchemaName } from '../../helper/schema.js'
+import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 import {
@@ -284,7 +284,11 @@ function refName(schema: Schema) {
 }
 
 /** Says that `left` is left out of the schema that `members` are written in. */
-function leaveOut(members: readonly Member[], left: readonly string[], warnings: Set<string>) {
+function leaveOut(
+  members: readonly Pick<Member, 'schema'>[],
+  left: readonly string[],
+  warnings: Set<string>,
+) {
   if (left.length === 0) return
   const names = members.flatMap(({ schema }) => refName(schema) ?? [])
   warnings.add(
@@ -292,13 +296,18 @@ function leaveOut(members: readonly Member[], left: readonly string[], warnings:
   )
 }
 
+/** The keywords of a schema that say something of the value. */
+function saidIn(schema: Schema): readonly string[] {
+  return Object.entries(schema)
+    .filter(isAssertion)
+    .map(([key]) => key)
+}
+
 /** What a member says of the value, by name: the component it refers to, or its keywords. */
 function saidBy({ schema }: Member): readonly string[] {
   const name = refName(schema)
   if (name !== undefined) return [name]
-  const keywords = Object.entries(schema)
-    .filter(isAssertion)
-    .map(([key]) => key)
+  const keywords = saidIn(schema)
   return keywords.length > 0 ? keywords : ['type']
 }
 
@@ -586,6 +595,78 @@ function gather(schema: Schema, schemas: Context['schemas'], unnamed: unknown): 
 }
 
 /**
+ * A branch of a union that says what is written beside that too, a copy of it where it is a component,
+ * `undefined` where they cannot be one schema. What either says of any other property holds for those
+ * that neither of them declares.
+ */
+function branchWith(keywords: Schema, branch: Schema, context: Context): Schema | undefined {
+  const target = context.schemas[refSchemaName(branch) ?? '']
+  // `null` is a type of its own, which no other keyword speaks of, and a component has its type.
+  if (typesOf(branch)?.length === 0 || (target && !isAsserting(keywords))) return branch
+  const { additionalProperties: own, ...said } = keywords
+  const { additionalProperties: other, ...more } = branch
+  const warnings = new Set<string>()
+  const { additionalProperties: found = other, ...joined } = together(
+    { allOf: [said, more] },
+    { ...context, warnings },
+  )
+  if (warnings.size > 0 || joined.allOf !== undefined || joined.$ref !== undefined) return undefined
+  const rests = [own, found].filter((rest) => rest !== undefined && rest !== true)
+  const isClosed = rests.includes(false)
+  if (!isClosed && rests.length === 2 && !isSame(own, found)) return undefined
+  const rest = isClosed ? false : (rests[0] ?? own ?? found)
+  const whole = rest === undefined ? joined : { ...joined, additionalProperties: rest }
+  return target && isSame(whole, target) ? branch : whole
+}
+
+/**
+ * `schema` with what it says beside a `oneOf` or an `anyOf` in each branch, as the generators read
+ * nothing beside one. An intersection with the union would not do: Elysia keeps undeclared keys in one
+ * and reads no date there. It is what an object beside a `not` becomes, as nothing else holds a value
+ * to both.
+ */
+function withBranches(schema: Schema, context: Context): Schema {
+  const { oneOf, anyOf, not, ...beside } = schema
+  const branches = oneOf ?? anyOf ?? []
+  const isAlone = branches.length === 0 && not === undefined
+  if (isAlone || ['$ref', 'allOf', 'x-transform'].some((key) => key in schema)) return schema
+  const [said, { type: alone, nullable: _nullable, ...notes }] = split(beside)
+  const [type, ...types] = typesOf({ type: said.type ?? alone }) ?? []
+  const typed: Pick<Schema, 'type'> =
+    type === undefined ? {} : { type: types.length === 0 ? type : [type, ...types] }
+  const keywords: Schema = { ...said, ...typed }
+  const described = { ...notes, ...(isNullable(schema) ? NULLABLE : {}) }
+  if (branches.length === 0) {
+    const isObjectAlone = types.length === 0 && schemaType(keywords) === 'object'
+    if (!isAsserting(keywords) || !isObjectAlone) return schema
+    const { 'x-not-message': message, ...rest } = described
+    const refused = { not, ...(message === undefined ? {} : { 'x-not-message': message }) }
+    return { ...rest, allOf: [{ ...keywords, type: 'object' }, refused] }
+  }
+  const unread = [...(oneOf && anyOf ? ['anyOf'] : []), ...(not ? ['not'] : [])]
+  leaveOut([], unread, context.warnings)
+  if (Object.keys(keywords).length === 0) return schema
+  const joined = branches.map((branch) => branchWith(keywords, branch, context))
+  const apart = branches.filter((_, index) => joined[index] === undefined)
+  if (apart.length > 0) {
+    leaveOut(
+      apart.map((branch) => ({ schema: branch })),
+      saidIn(keywords),
+      context.warnings,
+    )
+  }
+  const written = joined.map((branch, index) => branch ?? branches[index] ?? {})
+  if (written.every((branch, index) => isSame(branch, branches[index]))) return schema
+  return {
+    ...described,
+    ...typed,
+    ...(oneOf ? { oneOf: written } : { anyOf: written }),
+    ...(oneOf && anyOf ? { anyOf } : {}),
+    ...(not ? { not } : {}),
+  }
+}
+
+/**
  * `schema` with everything that holds for its value written where the generators read it; what is
  * nested in it already is.
  *
@@ -717,7 +798,9 @@ function visit(value: unknown, context: Context, named = false): unknown {
   if (!isRecord(value)) return value
   const node = visitNested(value, context, named)
   // The keys of a map of names (`properties`, `responses`) are no keywords.
-  return named ? node : together(node, { ...context, foreign: new WeakSet() })
+  if (named) return node
+  const own = { ...context, foreign: new WeakSet() }
+  return together(withBranches(node, own), own)
 }
 
 /** `node` with everything nested in it visited; `node` itself when nothing changes. */
