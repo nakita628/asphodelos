@@ -919,7 +919,14 @@ nor typed, and generation warns about it. Read such a header from the request
 (`request.headers.get('authorization')`): once an operation declares another header, Elysia keeps
 only the declared ones in `headers`.
 
-A response range such as `2XX` with a JSON schema is declared for every status Elysia names in it
+A response is checked by the schema of its JSON. A `*/*` or `application/*` names no other type, so
+its schema counts as that of JSON. A response of texts alone (`text/plain`, `text/csv`) with
+`type: string` is checked as a string. For a file, XML, JSON without a schema and what else the
+document does not tell, any value passes (`t.Unknown()`). One without `content` is `t.Void()`. Where
+a response has JSON beside another type, return the other as a `Response`, which Elysia does not
+check.
+
+A response range such as `2XX` with content is declared for every status Elysia names in it
 that carries a body (`200`–`208` without `204` and `205` for `2XX`), since Elysia validates a
 response by its exact status. A status the operation declares itself keeps its own schema, and
 `422` stays Elysia's validation error.

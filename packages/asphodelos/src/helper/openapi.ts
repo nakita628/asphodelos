@@ -23,7 +23,13 @@ import {
   renameOperationParams,
   warnLeftOut,
 } from './path-params.js'
-import { bodyInfo, isIgnoredParameter, makeParamsSchema, responseInfo } from './schema.js'
+import {
+  bodyInfo,
+  isBodiless,
+  isIgnoredParameter,
+  makeParamsSchema,
+  responseInfo,
+} from './schema.js'
 
 // The fields of a path item that hold one operation each.
 const OPERATION_FIELDS = [
@@ -369,7 +375,7 @@ export function makeRoute(
   const synth = (kind: string) => `${toSafeIdentifier(operationId)}${kind}`
 
   const responsesAndInline = Object.entries(operation.responses ?? {}).map(([status, response]) => {
-    const info = responseInfo(response)
+    const info = responseInfo(response, { components, isBodiless: isBodiless(method, status) })
     if (info.ref) return { entry: { status, schema: { kind: 'ref' as const, name: info.ref } } }
     if (info.inline) {
       const name = synth(`Response${status}`)
@@ -406,8 +412,8 @@ export function makeRoute(
     headersRef: headers ? synth('Headers') : undefined,
     cookieRef: cookie ? synth('Cookie') : undefined,
     bodyRef: body.ref ?? (body.inline ? synth('Body') : undefined),
-    // A range with no JSON schema is left as Elysia ignores it, rather than refusing every body
-    // in it as void.
+    // A range with no content is left as Elysia ignores it, rather than refusing every body in it as
+    // void.
     responses: expandStatusRanges(
       responsesAndInline.map((item) => item.entry),
       (entry) => entry.schema.kind === 'ref',
