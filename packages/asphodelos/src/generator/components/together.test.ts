@@ -410,6 +410,27 @@ describe('applyTogether', () => {
     )
   })
 
+  it('refers to a component where another declaration of the property only repeats it', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const id: Schema = { type: 'integer' }
+    const Comment = object({ id, text: { type: 'string' }, parent: object({ id }) })
+    const reply = (parent: Schema) =>
+      apply({ allOf: [to('Comment'), object({ parent })] }, { Comment }).schema?.properties?.parent
+    expect(reply(to('Comment'))).toStrictEqual(to('Comment'))
+    // The component is copied to hold what it does not say itself.
+    const at = object({ id: { type: 'integer', minimum: 1 } })
+    expect(reply({ allOf: [to('Comment'), at] })?.properties?.id).toHaveProperty('minimum', 1)
+  })
+
+  it('stays an intersection where a property would be a copy of the object it is in', () => {
+    const boss = (own: Schema): Schema => ({ type: 'object', properties: { boss: own } })
+    const phone: Schema = { type: 'object', properties: { phone: { type: 'string' } } }
+    const allOf = [to('Person'), boss(to('It'))]
+    const { schema } = apply({ allOf }, { Person: boss(phone) })
+    expect(schema).toStrictEqual({ allOf })
+    expect(apply({ allOf }, { Person: boss(boss(phone)) }).schema).toStrictEqual({ allOf })
+  })
+
   it('keeps the checks beside a transform that only one of two declarations has', () => {
     const own: Schema = { type: 'string', 'x-transform': 't.Transform(t.String())' }
     const allOf = [own, { type: 'string', minLength: 2 } as const].map((n): Schema => ({

@@ -338,9 +338,10 @@ function copy(
     if (isOpen(a)) return b
     if (isSame(a, b)) return a
     if (!isRecord(a) || !isRecord(b)) return undefined
+    // Each step goes further into what is written in place, or counts as another copy.
     const isDeeper = a.$ref !== undefined && b.$ref !== undefined
-    const inner = { ...context, within: new Set([...within, ...copied]), warnings: conflicts }
-    return together({ allOf: [a, b] }, { ...inner, depth: isDeeper ? depth + 1 : depth }, true)
+    const inner = { ...context, warnings: conflicts, depth: isDeeper ? depth + 1 : depth }
+    return together({ allOf: [a, b] }, inner, true)
   }
   const all = new Set([...names, ...Object.keys(own.keywords.properties ?? {})])
   const written = parts.filter(({ from }) => from.length === 0).map(({ schema }) => schema)
@@ -379,6 +380,23 @@ function isContrary(members: readonly Member[], context: Context) {
     conflicts,
   )
   return conflicts.size > 0
+}
+
+/** Whether an object says nothing of the value but what the component `reference` names says too. */
+function isImplied(member: Member, reference: Member) {
+  const said = (reference.parts ?? []).map(({ schema }) => schema)
+  const isSaid = ([name, property]: readonly [string, unknown]) =>
+    said.some(({ properties }) => isSame(properties?.[name], property))
+  const required = new Set(said.flatMap(requiredOf))
+  return isEvery(member, (part) => {
+    const { properties, required: _required, ...others } = part
+    return (
+      isObject(part) &&
+      !isAsserting(others) &&
+      Object.entries(properties ?? {}).every(isSaid) &&
+      requiredOf(part).every((name) => required.has(name))
+    )
+  })
 }
 
 /** What `notes` say of a schema as a whole, the last one where two of them say it. */
@@ -482,6 +500,14 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
   const isNoted = notes.length > 0 && !isReference
   if (members.length === 1 && isCarried && !isNoted) return alone(first.schema)
   const others = members.filter((member) => member.schema !== keywords)
+  const reference = isNested ? others.find(({ schema: { $ref } }) => $ref !== undefined) : undefined
+  if (reference) {
+    // Of two declarations of a property, one may only repeat what the component of the other says.
+    const added = others.filter((member) => member !== reference && !isImplied(member, reference))
+    const isWithin = context.within.has(refSchemaName(reference.schema) ?? '')
+    if (isWithin) leaveOut(others, added.flatMap(saidBy), context.warnings)
+    if (isCarried && (isWithin || added.length === 0)) return alone(reference.schema)
+  }
   const listing = (kept: readonly Schema[]) =>
     kept.length === schema.allOf?.length && !keywords ? schema : { ...described, allOf: kept }
   // Beside a `$ref` the generators read no `allOf`, so its members were never intersected.
