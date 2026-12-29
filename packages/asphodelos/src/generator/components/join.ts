@@ -57,8 +57,18 @@ export function isAsserting(schema: Schema) {
   return Object.entries(schema).some(isAssertion)
 }
 
+/** A value as JSON, with the keys of every object in one order, as their order says nothing. */
+function sortedJson(value: unknown) {
+  return JSON.stringify(value, (_, part: unknown) =>
+    isRecord(part)
+      ? Object.fromEntries(Object.entries(part).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : part,
+  )
+}
+
 export function isSame(a: unknown, b: unknown) {
-  return a === b || JSON.stringify(a) === JSON.stringify(b)
+  const isMade = [a, b].every((value) => typeof value === 'object' && value !== null)
+  return a === b || (isMade && sortedJson(a) === sortedJson(b))
 }
 
 export const NULLABLE = { nullable: true } as const
@@ -245,7 +255,9 @@ function jsonType(value: unknown): Type {
 
 /** Whether a number is whole, but for what a division of fractions leaves (`0.3 / 0.1`). */
 function isWhole(value: number) {
-  return Math.abs(value - Math.round(value)) < 1e-9
+  // That grows with the number: `155000.55 / 0.01` is off by 2e-9.
+  const error = Math.max(1e-9, Math.abs(value) * Number.EPSILON * 4)
+  return Math.abs(value - Math.round(value)) <= error
 }
 
 export function requiredOf(schema: Schema) {

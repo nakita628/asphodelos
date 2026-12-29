@@ -102,6 +102,24 @@ describe('withPlainSchemas', () => {
     })
   })
 
+  it('keeps a default that is left, null of a nullable schema too', () => {
+    const schema: Schema = { type: 'string', nullable: true, minLength: 2, default: null }
+    expect(heard({ schema: { ...schema, enum: ['a', 'bc'] } })).toStrictEqual({
+      document: { schema: { ...schema, enum: ['bc'] } },
+      warnings: ['[asphodelos] "a" of an enum is refused by a keyword beside it'],
+    })
+  })
+
+  it('says of a not that it is left out where it cannot be told what it refuses', () => {
+    const not: Schema = { type: 'array', contains: { const: 'x' } }
+    expect(heard({ schema: { enum: [['x'], 'y'], not } })).toStrictEqual({
+      document: { schema: { enum: [['x'], 'y'] } },
+      warnings: [
+        `[asphodelos] a 'not' beside ["x"] is left out: it cannot be told what it refuses`,
+      ],
+    })
+  })
+
   it.each<[Schema, string, readonly null[]]>([
     [{ type: 'string', const: 'x', minLength: 2 }, 'no value fits "x"', []],
     [{ enum: ['a', 'b'], const: 'c' }, 'no value fits ["a","b"]', []],

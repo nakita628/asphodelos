@@ -8,6 +8,10 @@ import { eachSchema } from './walk.js'
 // What a literal beside it is joined with later on.
 const COMBINING = ['$ref', 'allOf', 'oneOf', 'anyOf'] as const
 
+function listOf(values: readonly unknown[]) {
+  return values.map((value) => JSON.stringify(value)).join(', ')
+}
+
 /**
  * A schema without the literals that its other keywords refuse, as the generators read a literal
  * alone, and none beside a `not`. The `type` and the `format` refuse none: a document that has a
@@ -21,26 +25,38 @@ function withLiterals(schema: Schema, { takes, warnings }: Context): Schema {
   const { type: _type, format: _format, nullable: _nullable, ...checks } = others
   const isBoth = constant !== undefined && listed !== undefined
   if (!isBoth && !isAsserting(checks)) return schema
+  const { not, default: fallback, ...rest } = others
   const isTaken = (value: unknown) =>
     (constant === undefined || isSame(value, constant)) && takes(checks, value) !== false
-  const taken = listed ? listed.filter(isTaken) : isTaken(constant) ? undefined : []
-  if (!isBoth && !checks.not && taken?.length === listed?.length) return schema
-  const isNull = taken?.length === 0 && isNullable(schema)
-  if (taken?.length === 0) {
+  const all: readonly unknown[] = listed ?? [constant]
+  const taken = all.filter(isTaken)
+  if (!isBoth && !not && taken.length === all.length) return schema
+
+  // A nullable schema takes `null` whatever its literals are.
+  const isNull = isNullable(schema)
+  const refused = all.filter((value) => !taken.includes(value) && !(isNull && value === null))
+  const unsure = not ? taken.filter((value) => takes({ not }, value) === undefined) : []
+  if (taken.length === 0) {
     const written = JSON.stringify(listed ?? constant)
-    const none = `no value${isNull ? ' but null' : ''}`
-    warnings.add(`[asphodelos] ${none} fits ${written} and the keywords beside it`)
-  } else if (listed && taken && taken.length < listed.length) {
-    const written = listed.filter((value) => !isTaken(value)).map((value) => JSON.stringify(value))
-    warnings.add(`[asphodelos] ${written.join(', ')} of an enum is refused by a keyword beside it`)
+    const but = isNull ? ' but null' : ''
+    warnings.add(`[asphodelos] no value${but} fits ${written} and the keywords beside it`)
+  } else if (refused.length > 0) {
+    warnings.add(`[asphodelos] ${listOf(refused)} of an enum is refused by a keyword beside it`)
+  }
+  if (unsure.length > 0) {
+    warnings.add(
+      `[asphodelos] a 'not' beside ${listOf(unsure)} is left out: it cannot be told what it refuses`,
+    )
   }
   // Elysia fills in a default, so one that is not left goes too.
-  const { not: _not, default: fallback, ...rest } = others
-  const isLeft = (taken ?? [constant]).some((value) => isSame(value, fallback))
+  const nulls = isNull ? [null] : []
+  const isLeft = [...taken, ...nulls].some((value) => isSame(value, fallback))
   return {
     ...rest,
     ...(isLeft ? { default: fallback } : {}),
-    ...(taken ? { enum: isNull ? [null] : taken } : { const: constant }),
+    ...(taken.length > 0 && !listed
+      ? { const: constant }
+      : { enum: taken.length === 0 ? nulls : listed?.filter(isTaken) }),
   }
 }
 

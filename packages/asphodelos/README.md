@@ -894,7 +894,8 @@ beside `enum: [1, 2]`, or a `null` type beside an `enum` without `null`, and mea
 
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.
-What is written beside a `not` is not checked, but for an `enum` or a `const`. As members of one
+What is written beside a `not` is not checked, but for an `enum` or a `const`, which is generated
+alone, without the members that the `not` refuses and without an `x-not-message`. As members of one
 `allOf` both are, and an object there keeps its undeclared keys. Beside an integer, a date or a list
 the `not` is left out with a warning, and in a parameter or a form field beside anything but a string.
 

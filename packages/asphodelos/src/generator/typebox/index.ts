@@ -1,9 +1,8 @@
 import { isTypeArray } from '../../guard/index.js'
 import { isUnread } from '../../helper/pattern.js'
 import { schemaType } from '../../helper/schema.js'
-import { brand, commonOpts, errorCallback, options, readonly, wrap } from '../../helper/typebox.js'
+import { brand, commonOpts, errorCallback, readonly, wrap } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
-import { filterDefined } from '../../utils/index.js'
 import {
   _enum,
   array,
@@ -138,19 +137,8 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
     return readonly(wrap(brand(literal, schema), schema, context), enabled)
   }
   if (schema.const !== undefined) {
-    const opts = options([
-      ...filterDefined([errorCallback(schema, 'composition')]),
-      ...commonOpts(schema),
-    ])
-    // t.Literal only accepts string | number | boolean; `const: null` is t.Null()
-    // and a composite const (array/object) is the structural literal.
-    const optsPart = opts ? `,${opts}` : ''
-    const literal =
-      schema.const === null
-        ? `t.Null(${opts})`
-        : typeof schema.const === 'object'
-          ? literalSchema(schema.const)
-          : `t.Literal(${JSON.stringify(schema.const)}${optsPart})`
+    const error = errorCallback(schema, 'composition')
+    const literal = literalSchema(schema.const, [...(error ? [error] : []), ...commonOpts(schema)])
     const read = readLiteralsFromText(literal, [schema.const], context)
     return readonly(wrap(brand(read, schema), schema, context), enabled)
   }

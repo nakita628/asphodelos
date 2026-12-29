@@ -21,6 +21,12 @@ describe('takesAmong', () => {
     [{ type: 'integer' }, [1], [1.5, '1', null]],
     [{ type: ['integer', 'null'] }, [1, null], ['1']],
     [{ type: 'number', nullable: true }, [1, null], ['1']],
+    // A nullable schema takes `null` whatever else it says.
+    [{ type: ['string', 'null'], enum: ['a'], allOf: [refTo('Even')] }, [null], ['a', 'b']],
+    // Beside literals of its own a type refuses none of them.
+    [{ properties: { a: { type: 'string', enum: [1, 2] } } }, [{ a: 1 }], [{ a: '1' }]],
+    [{ const: { a: 1, b: [{ c: 2, d: 3 }] } }, [{ b: [{ d: 3, c: 2 }], a: 1 }], [{ a: 1 }]],
+    [{ multipleOf: 0.01 }, [155_000.55, 0.3], [155_000.555]],
     [{ const: 'a', enum: ['a', 'b'] }, ['a'], ['b', 'c']],
     [{ minimum: 1, exclusiveMaximum: true, maximum: 3 }, [1, 'a'], [0, 3]],
     [{ maxLength: 1, 'x-startsWith': 'a' }, ['a', 1], ['b', 'aa']],
@@ -31,7 +37,7 @@ describe('takesAmong', () => {
     [{ additionalProperties: { type: 'string' } }, [{ b: 's' }], [{ b: 1 }]],
     [{ patternProperties: { '^a': { minimum: 2 } } }, [{ ab: 2, b: 1 }], [{ ab: 1 }]],
     [{ propertyNames: { maxLength: 1 } }, [{ a: 1 }], [{ ab: 1 }]],
-    [{ dependentRequired: { a: ['b'] } }, [{ a: 1, b: 1 }, { b: 1 }], [{ a: 1 }]],
+    [{ dependentRequired: { a: ['b'] } }, [{ a: 1, b: 1 }, { constructor: 1 }], [{ a: 1 }]],
     [{ dependentSchemas: { a: { required: ['b'] } } }, [{ a: 1, b: 1 }, {}], [{ a: 1 }]],
     [{ items: { minimum: 2 }, minItems: 1 }, [[2, 3]], [[], [1]]],
     [{ prefixItems: [{ type: 'string' }], items: false as never }, [['a'], []], [[1], ['a', 'b']]],
@@ -50,6 +56,11 @@ describe('takesAmong', () => {
     [refTo('Lost'), 1],
     [{ if: { minimum: 1 }, else: { maximum: 2 } }, 1],
     [{ contains: { type: 'string' } }, []],
+    [{ prefixItems: [{}], unevaluatedItems: false }, [1, 2]],
+    [{ not: { type: 'string', format: 'uuid' } }, 'a'],
+    [{ not: { type: 'string', pattern: '(?i)^b' } }, 'a'],
+    // The generators take what fits two of them.
+    [{ not: { oneOf: [{ type: 'string' }, { const: 'a' }] } }, 'a'],
     [{ properties: { a: {} }, unevaluatedProperties: false }, { a: 1 }],
     [{ patternProperties: { '(?i)a': {} }, additionalProperties: false }, { a: 1 }],
     [{ not: refTo('Lost') }, 1],

@@ -1,8 +1,8 @@
 import { isRecord, isSchemaArray, isTypeArray } from '../../guard/index.js'
-import { flagsOf } from '../../helper/pattern.js'
+import { flagsOf, isUnread } from '../../helper/pattern.js'
 import { refSchemaName } from '../../helper/schema.js'
 import type { Schema } from '../../openapi/index.js'
-import { isFitting, isOfFormat, isSame, patternsFor, plain } from './join.js'
+import { isDate, isFitting, isNullable, isOfFormat, isSame, patternsFor, plain } from './join.js'
 
 /** Whether a schema takes a value, `undefined` where that is not told here. */
 type Verdict = boolean | undefined
@@ -29,16 +29,18 @@ function ofValue(key: string, value: unknown, schema: Schema, takes: Takes) {
   const own = Object.hasOwn(properties, key) ? (properties[key] ?? []) : []
   const said = [own, patternsFor(key, schema).map(([, one]) => one)].flat()
   // One that JavaScript cannot read may match.
-  const isUnread = Object.keys(patternProperties).some((pattern) => flagsOf(pattern) === undefined)
+  const isHidden = Object.keys(patternProperties).some((pattern) => flagsOf(pattern) === undefined)
   const rest = said.length > 0 ? true : takes(other, value)
-  return ofAll([...said.map((one) => takes(one, value)), isUnread ? undefined : rest])
+  return ofAll([...said.map((one) => takes(one, value)), isHidden ? undefined : rest])
 }
 
 function ofObject(value: { readonly [key: string]: unknown }, schema: Schema, takes: Takes) {
   const { propertyNames = true, dependentRequired = {} } = schema
   const { minProperties = 0, maxProperties = Infinity } = schema
   const keys = Object.keys(value)
-  const beside = keys.flatMap((key) => dependentRequired[key] ?? [])
+  const beside = Object.entries(dependentRequired).flatMap(([key, names]) =>
+    Object.hasOwn(value, key) ? names : [],
+  )
   return ofAll([
     keys.length >= minProperties && keys.length <= maxProperties,
     schema.unevaluatedProperties === undefined ? true : undefined,
@@ -50,12 +52,27 @@ function ofObject(value: { readonly [key: string]: unknown }, schema: Schema, ta
 function ofList(value: readonly unknown[], schema: Schema, takes: Takes) {
   const { prefixItems = [], items = {}, uniqueItems = false } = schema
   // A list of them is a tuple of an older version.
-  if (isSchemaArray(items) || schema.contains !== undefined) return undefined
+  const isTuple = isSchemaArray(items)
+  if (isTuple || schema.contains !== undefined || schema.unevaluatedItems !== undefined) {
+    return undefined
+  }
   const isRepeated = value.some((one, at) => value.slice(0, at).some((other) => isSame(one, other)))
   return ofAll([
     !(uniqueItems && isRepeated),
     ...value.map((one, at) => takes(prefixItems[at] ?? items, one)),
   ])
+}
+
+/** A text is told to be of a format for a date only, and nothing of a pattern that is not read. */
+function ofText(value: string, { format, pattern }: Schema): Verdict {
+  if (!isOfFormat(value, format)) return false
+  const isTold = (format === undefined || isDate(format)) && !isUnread({ pattern })
+  return isTold ? true : undefined
+}
+
+/** The generators take what fits several of a `oneOf`, where OpenAPI has it refused. */
+function ofOne(verdicts: readonly Verdict[]): Verdict {
+  return verdicts.filter((verdict) => verdict === true).length > 1 ? undefined : ofAny(verdicts)
 }
 
 type Schemas = { readonly [name: string]: Schema }
@@ -68,6 +85,8 @@ function verdictOf(
   known = new Map<Schema, Verdict>(),
 ): Verdict {
   if (typeof written === 'boolean') return written
+  // A nullable schema takes `null` whatever else it says.
+  if (value === null && isNullable(written)) return true
   if (known.has(written)) return known.get(written)
   // One that leads back to itself says no more by that.
   known.set(written, true)
@@ -75,23 +94,25 @@ function verdictOf(
   const schema = plain(others)
   const name = refSchemaName(schema)
   const isNamed = name !== null && Object.hasOwn(schemas, name)
-  const isUnread = schema.if !== undefined || (schema.$ref !== undefined && !isNamed)
+  const isHidden = schema.if !== undefined || (schema.$ref !== undefined && !isNamed)
   const dependent = Object.entries(schema.dependentSchemas ?? {}).flatMap(([key, one]) =>
     isRecord(value) && Object.hasOwn(value, key) ? [one] : [],
   )
   const parts = [isNamed ? (schemas[name] ?? []) : [], schema.allOf ?? [], dependent].flat()
-  const branches = schema.oneOf ?? schema.anyOf
   const types = isTypeArray(schema.type) ? schema.type : schema.type && [schema.type]
+  // Beside literals of its own a type or a format refuses none of them, wherever it is.
+  const isListed = constant !== undefined || schema.enum !== undefined
   const read = (one: Schema) => verdictOf(one, value, schemas, known)
   const takes: Takes = (one, part) => verdictOf(one, part, schemas)
   const verdict = ofAll([
-    isUnread ? undefined : true,
-    isFitting(value, schema, types && schema.nullable === true ? [...types, 'null'] : types),
-    isOfFormat(value, schema.format),
+    isHidden ? undefined : true,
+    isFitting(value, schema, isListed ? undefined : types),
+    typeof value !== 'string' || ofText(value, isListed ? { pattern: schema.pattern } : schema),
     constant === undefined || isSame(constant, value),
     schema.enum?.some((one) => isSame(one, value)) ?? true,
     ...parts.map(read),
-    branches ? ofAny(branches.map(read)) : true,
+    schema.oneOf ? ofOne(schema.oneOf.map(read)) : true,
+    schema.anyOf ? ofAny(schema.anyOf.map(read)) : true,
     schema.not === undefined ? true : opposite(read(schema.not)),
     isRecord(value) ? ofObject(value, schema, takes) : true,
     Array.isArray(value) ? ofList(value, schema, takes) : true,
