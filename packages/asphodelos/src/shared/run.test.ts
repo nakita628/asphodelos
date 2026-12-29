@@ -516,7 +516,7 @@ describe('makeJob — every job actually runs', () => {
 
 // Elysia reads a parameter from a colon to the end of its segment, so two paths that differ after
 // one put two names at one place, and an app with both routes does not start. Nor does one with a
-// single name that a URL escapes.
+// single such path whose text a URL escapes.
 describe('makeJob — the paths Elysia cannot route', () => {
   const responses = { '204': { description: 'OK' } }
   const METHODS = {
@@ -575,22 +575,43 @@ describe('makeJob — the paths Elysia cannot route', () => {
       expect(run.read('src/modules/webhooks/index.ts')).not.toContain('document:')
       expect(run.read('src/modules/webhooks/index.ts')).not.toContain('beans')
       const escaped =
-        "has the parameter 'type=Cache' to Elysia, which cannot route a name that a URL escapes"
+        "has 'type=Cache' after a colon, which Elysia reads as a parameter, and cannot route as a URL escapes it"
       const beside = (other: string) =>
         `has text after a colon, which Elysia reads as a parameter, and cannot be routed beside '${other}'`
-      expect(warn.mock.calls.map(([message]) => message)).toStrictEqual(
-        [
-          ['/beans:type=Cache', escaped],
-          ['/webhooks/beans:type=Cache', escaped],
-          ['/documents:batchGet', beside('/documents:search')],
-          ['/documents:search', beside('/documents:batchGet')],
-          ['/webhooks/document:created', beside('/webhooks/document:deleted')],
-          ['/webhooks/document:deleted', beside('/webhooks/document:created')],
-        ].map(
-          ([left, reason]) =>
-            `[asphodelos] path '${left}' ${reason}; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
-        ),
+      const warned = [
+        ['/beans:type=Cache', escaped],
+        ['/webhooks/beans:type=Cache', escaped],
+        ['/documents:batchGet', beside('/documents:search')],
+        ['/documents:search', beside('/documents:batchGet')],
+        ['/webhooks/document:created', beside('/webhooks/document:deleted')],
+        ['/webhooks/document:deleted', beside('/webhooks/document:created')],
+      ].map(
+        ([left, reason]) =>
+          `[asphodelos] path '${left}' ${reason}; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
       )
+      // Once each, by whichever of the generators asks first.
+      expect(warn.mock.calls).toHaveLength(warned.length)
+      expect(new Set(warn.mock.calls.map(([message]) => message))).toStrictEqual(new Set(warned))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('still writes the app of a document whose every path is left out', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const run = await runJobs({ output: 'src/index.ts' }, undefined, '.', {
+        openapi: '3.1.0',
+        info: { title: 'Custom methods only', version: '1' },
+        paths: {
+          '/reports:batchGet': { get: { responses } },
+          '/reports:search': { get: { responses } },
+        },
+      })
+      expect(run.logs).toContain(
+        'Generated the app with no module, every operation being left out → src/',
+      )
+      expect(warn.mock.calls).toHaveLength(2)
     } finally {
       warn.mockRestore()
     }

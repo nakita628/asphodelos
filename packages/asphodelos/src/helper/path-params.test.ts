@@ -119,11 +119,8 @@ describe('routedPaths', () => {
   it('spells every path as the app routes it, and leaves out what it does not', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const routed = routedPaths({
-        '/users/{id}': 1,
-        '/users/{userId}/posts/': 2,
-        '/users/{id}.json': 3,
-      })
+      const paths = { '/users/{id}': 1, '/users/{userId}/posts/': 2, '/users/{id}.json': 3 }
+      const routed = routedPaths(paths, isElysiaRoutePath)
       expect(routed).toStrictEqual([
         { path: '/users/{userId}', renames: new Map([['id', 'userId']]), item: 1 },
         { path: '/users/{userId}/posts', renames: new Map(), item: 2 },
@@ -134,7 +131,7 @@ describe('routedPaths', () => {
   })
 
   it('has no path for a document without any', () => {
-    expect(routedPaths(undefined)).toStrictEqual([])
+    expect(routedPaths(undefined, isElysiaRoutePath)).toStrictEqual([])
   })
 })
 
@@ -232,18 +229,14 @@ describe('isElysiaRoutePath', () => {
 
   // Elysia adds a route with a parameter twice, as written and as a URL escapes it, and takes one
   // name for a place, so such a name clashes with itself.
-  it('refuses a parameter that a URL escapes, in braces or after a colon', () => {
+  it('refuses text after a colon that a URL escapes', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      expect(isElysiaRoutePath('/members/{user id}')).toBe(false)
       expect(isElysiaRoutePath('/beans:type=Cache/op/{action}')).toBe(false)
-      expect(isElysiaRoutePath('/beans:type:cache/{member-id}/{it~s}')).toBe(true)
+      expect(isElysiaRoutePath('/beans:type:cache/{member-id}')).toBe(true)
       expect(warn.mock.calls).toStrictEqual([
         [
-          "[asphodelos] path '/members/{user id}' has the parameter 'user id' to Elysia, which cannot route a name that a URL escapes; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
-        ],
-        [
-          "[asphodelos] path '/beans:type=Cache/op/{action}' has the parameter 'type=Cache' to Elysia, which cannot route a name that a URL escapes; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
+          "[asphodelos] path '/beans:type=Cache/op/{action}' has 'type=Cache' after a colon, which Elysia reads as a parameter, and cannot route as a URL escapes it; it is left out of the app, its types, the mock, the Eden wrappers and the hooks",
         ],
       ])
     } finally {
@@ -298,6 +291,24 @@ describe('clashingPaths', () => {
       ['/users/:me', '/users/{id}/posts'],
     ])
     expect(clashing({ '/users/:id': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([])
+    // An optional parameter has the name without its `?`.
+    expect(clashing({ '/users/:id?': ['get'], '/users/{id}/posts': ['get'] })).toStrictEqual([])
+  })
+
+  // `{user_id}` is the name of the place only for as long as the two paths with it are there.
+  it('asks again without the paths it names, as their parameters have other names then', () => {
+    expect(
+      clashing({
+        '/users/:user_id': ['get'],
+        '/users/{user_id}/files:list': ['get'],
+        '/users/{user_id}/files:find': ['get'],
+        '/users/{id}/posts': ['get'],
+      }),
+    ).toStrictEqual([
+      ['/users/{user_id}/files:list', '/users/{user_id}/files:find'],
+      ['/users/{user_id}/files:find', '/users/{user_id}/files:list'],
+      ['/users/:user_id', '/users/{id}/posts'],
+    ])
   })
 })
 

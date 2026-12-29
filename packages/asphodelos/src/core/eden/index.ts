@@ -3,8 +3,14 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { emit } from '../../emit/index.js'
-import { edenChain, HTTP_METHODS, resolveOperationId, treatyReachable } from '../../helper/index.js'
-import { isElysiaRoutePath, isTreatyPath } from '../../helper/path-params.js'
+import {
+  edenChain,
+  elysiaRouted,
+  HTTP_METHODS,
+  resolveOperationId,
+  treatyReachable,
+} from '../../helper/index.js'
+import { isTreatyPath } from '../../helper/path-params.js'
 import type { OpenAPI, Operation } from '../../openapi/index.js'
 import { toSafeIdentifier } from '../../utils/index.js'
 
@@ -33,9 +39,10 @@ export function eden(
   return Effect.gen(function* () {
     const prefix = basePath && basePath !== '/' ? basePath : ''
     const operations: string[] = []
+    const isRouted = elysiaRouted(openAPI)
     const reachable = treatyReachable(openAPI, prefix)
     for (const [pathStr, pathItem] of Object.entries(openAPI.paths ?? {})) {
-      if (!pathItem || !isElysiaRoutePath(pathStr) || !isTreatyPath(pathStr)) continue
+      if (!pathItem || !isRouted(pathStr) || !isTreatyPath(pathStr)) continue
       if (!reachable(pathStr)) continue
       for (const method of HTTP_METHODS) {
         const operation = pathItem[method]

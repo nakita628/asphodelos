@@ -132,9 +132,10 @@ export function makePrefixKeyCodes(
   basePath: string,
 ): readonly ((suffix: string) => string)[] {
   const prefixes = new Set<string>()
+  const isRouted = elysiaRouted(openAPI)
   const reachable = treatyReachable(openAPI, basePath)
   const hookPaths = Object.keys(openAPI.paths ?? {}).filter(
-    (pathStr) => isElysiaRoutePath(pathStr) && isTreatyPath(pathStr) && reachable(pathStr),
+    (pathStr) => isRouted(pathStr) && isTreatyPath(pathStr) && reachable(pathStr),
   )
   for (const pathStr of hookPaths) {
     const seg = resourcePrefix(`${basePath}${pathStr}`)
@@ -395,6 +396,41 @@ function resolvePathItem(pathItem: PathItem, api: OpenAPI) {
   return target ?? pathItem
 }
 
+const warnedClashes = new Set<string>()
+
+/**
+ * A test of whether the app routes a path key, or a webhook by its `/webhooks/<event>`.
+ *
+ * Some keys cannot become a route at all ({@link isElysiaRoutePath}), and some not beside another
+ * ({@link clashingPaths}): with both `/documents:batchGet` and `/documents:search` the app does not
+ * start. Those are left out in the same way, with a warning once per key.
+ */
+export function elysiaRouted(openAPI: OpenAPI) {
+  const routes = [
+    ...Object.entries(openAPI.paths ?? {}),
+    ...Object.entries(openAPI.webhooks ?? {}).map(
+      ([event, pathItem]) => [`/webhooks/${event}`, pathItem] as const,
+    ),
+  ].flatMap(([path, pathItem]) => {
+    if (!isElysiaRoutePath(path)) return []
+    const resolved = pathItem ? resolvePathItem(pathItem, openAPI) : undefined
+    return [{ path, methods: HTTP_METHODS.filter((method) => resolved?.[method]) }]
+  })
+  const clashing = clashingPaths(routes)
+  return (path: string) => {
+    if (!isElysiaRoutePath(path)) return false
+    const other = clashing.get(path)
+    if (other === undefined) return true
+    if (!warnedClashes.has(path)) {
+      warnedClashes.add(path)
+      console.warn(
+        `[asphodelos] path '${path}' has text after a colon, which Elysia reads as a parameter, and cannot be routed beside '${other}'; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
+      )
+    }
+    return false
+  }
+}
+
 // The keys of treaty's route tree a path key walks, one per segment, under the app's prefix; a
 // trailing slash adds none, as Elysia registers `/users/` as `/users`.
 function treatySegments(pathKey: string, basePath: string) {
@@ -408,12 +444,13 @@ function treatyNode(segments: readonly string[]) {
 
 // The methods the app answers at each node of treaty's tree: its paths and its webhooks.
 function treatyMethods(openAPI: OpenAPI, basePath: string) {
+  const isRouted = elysiaRouted(openAPI)
   const routes = [
-    ...Object.entries(openAPI.paths ?? {}).filter(([pathKey]) => isElysiaRoutePath(pathKey)),
+    ...Object.entries(openAPI.paths ?? {}),
     ...Object.entries(openAPI.webhooks ?? {}).map(
       ([event, item]) => [`/webhooks/${event}`, item] as const,
     ),
-  ]
+  ].filter(([path]) => isRouted(path))
   return routes.reduce((methods, [pathKey, pathItem]) => {
     if (!pathItem) return methods
     const resolved = resolvePathItem(pathItem, openAPI)
@@ -519,10 +556,13 @@ function walk(
 }
 
 export function operationsByResource(api: OpenAPI) {
-  const canonical = canonicalParamNames([
-    ...Object.keys(api.paths ?? {}).filter(isElysiaRoutePath),
-    ...Object.keys(api.webhooks ?? {}).map((event) => `/webhooks/${event}`),
-  ])
+  const isRouted = elysiaRouted(api)
+  const canonical = canonicalParamNames(
+    [
+      ...Object.keys(api.paths ?? {}),
+      ...Object.keys(api.webhooks ?? {}).map((event) => `/webhooks/${event}`),
+    ].filter(isRouted),
+  )
   const grouped = new Map<
     string,
     { route: Route; inlineSchemas: { name: string; schema: Schema; context?: TypeboxCtx }[] }[]
@@ -537,22 +577,16 @@ export function operationsByResource(api: OpenAPI) {
   }
   const warned = new Set<string>()
   for (const [path, pathItem] of Object.entries(api.paths ?? {})) {
-    if (!pathItem || !isElysiaRoutePath(path)) continue
+    if (!pathItem || !isRouted(path)) continue
     const resource = resourceName(path)
     for (const [key, route] of walk(path, resource, pathItem, api, canonical, warned)) {
       collect(key, route)
     }
   }
   for (const [event, pathItem] of Object.entries(api.webhooks ?? {})) {
-    if (!pathItem) continue
-    for (const [resource, route] of walk(
-      `/webhooks/${event}`,
-      'webhooks',
-      pathItem,
-      api,
-      canonical,
-      warned,
-    )) {
+    const path = `/webhooks/${event}`
+    if (!pathItem || !isRouted(path)) continue
+    for (const [resource, route] of walk(path, 'webhooks', pathItem, api, canonical, warned)) {
       collect(resource, route)
     }
   }
@@ -611,38 +645,5 @@ export function inheritPathItemParameters(openAPI: OpenAPI): OpenAPI {
     ...(components && pathItems
       ? { components: { ...components, pathItems: inheritIn(pathItems, components) } }
       : {}),
-  }
-}
-
-/**
- * `openAPI` without the paths and the webhooks that Elysia cannot route, by themselves
- * ({@link isElysiaRoutePath}) or beside another ({@link clashingPaths}): two such as
- * `/documents:batchGet` and `/documents:search` keep the app from starting. Each is left out with a
- * warning, and the rest of the document is generated. One without such paths is returned as it is.
- */
-export function withoutRefusedPaths(openAPI: OpenAPI): OpenAPI {
-  const { paths, webhooks } = openAPI
-  const routes = [
-    ...Object.entries(paths ?? {}),
-    ...Object.entries(webhooks ?? {}).map(([event, item]) => [`/webhooks/${event}`, item] as const),
-  ].map(([path, item]) => {
-    const pathItem = item ? resolvePathItem(item, openAPI) : undefined
-    return { path, methods: HTTP_METHODS.filter((method) => pathItem?.[method]) }
-  })
-  const alone = routes.filter(({ path }) => isElysiaRoutePath(path))
-  const clashing = clashingPaths(alone)
-  if (alone.length === routes.length && clashing.size === 0) return openAPI
-  for (const [path, other] of clashing) {
-    console.warn(
-      `[asphodelos] path '${path}' has text after a colon, which Elysia reads as a parameter, and cannot be routed beside '${other}'; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
-    )
-  }
-  const routed = new Set(alone.map(({ path }) => path).filter((path) => !clashing.has(path)))
-  const without = (map: NonNullable<OpenAPI['paths']>, base: string) =>
-    Object.fromEntries(Object.entries(map).filter(([key]) => routed.has(`${base}${key}`)))
-  return {
-    ...openAPI,
-    ...(paths ? { paths: without(paths, '') } : {}),
-    ...(webhooks ? { webhooks: without(webhooks, '/webhooks/') } : {}),
   }
 }
