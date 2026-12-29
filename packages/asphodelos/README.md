@@ -178,9 +178,33 @@ bun run src/index.ts
 ## Regeneration
 
 The app entry and the `index.ts` and `service.ts` of each module are yours once they exist. Running
-asphodelos again leaves them as you wrote them, comments and order included, and adds the imports and
-the declarations that they lack. `model.ts` and the outputs of the other options are written again on
-every run.
+asphodelos again leaves them as you wrote them, comments and order included, and adds what they lack:
+
+- a stub for each route that is new in the document, in front of the route that follows it there, so
+  that a hook which you wrote in between holds for it too. Where one of its neighbors is in a
+  `.guard()` or a `.group()` it goes there
+- `.use()` of a module that is new in the document, beside its neighbors in the app entry
+- the components that a new route names, the imports and the declarations of the generated file
+
+What is added does not take the place of a handler of yours, nor open a module that you have behind a
+guard. asphodelos follows the app entry through your files, by relative paths and by `@/`, the
+directory of the app entry, and leaves a route or a module alone that is there already. It also leaves
+these out, with a warning that says why:
+
+- what may be there, as the code does not tell: a path or a prefix is no plain text, a handler is
+  mounted, a file cannot be read
+- a module whose neighbors you mount in another file, as a guard there may be meant for it
+- a module that was there before and that you do not mount
+
+A route that you take out comes back as a stub while the document has it. A new one is added to its
+controller even where its neighbors are in another file, or where a route for any path in the app
+entry, `.get('/*', …)`, has answered it so far. A warning says so then. A package that you mount is
+not looked into.
+
+The validators of a route that is there stay as they are, and so does a route that the document no
+longer has: change or remove them by hand.
+
+`model.ts` and the outputs of the other options are written again on every run.
 
 ## Vite Plugin
 

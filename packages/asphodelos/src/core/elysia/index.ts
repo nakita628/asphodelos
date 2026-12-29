@@ -16,14 +16,27 @@ import {
   moduleInlineSchemas,
   operationsByResource,
 } from '../../helper/index.js'
-import { mergeSource } from '../../merge/index.js'
+import { isLacking, mergeSource, moduleOf } from '../../merge/index.js'
+import type { Roots, Surroundings } from '../../merge/index.js'
 import type { OpenAPI } from '../../openapi/index.js'
+import { readSurroundings } from './surroundings.js'
 
-/** Keeps whatever the user already wrote in `output` when regenerating over it. */
-function merged(code: string, output: string) {
+/**
+ * Keeps whatever the user already wrote in `output` when regenerating over it. The other files of the
+ * user are read only where there is a route or a module to add.
+ */
+function merged<E, R>(
+  code: string,
+  output: string,
+  roots: Roots,
+  surroundings: Effect.Effect<Surroundings, E, R>,
+) {
   return Effect.gen(function* () {
     const existing = yield* readFile(output)
-    return existing === null ? code : mergeSource(existing, code)
+    if (existing === null) return code
+    const file = path.relative(process.cwd(), output)
+    const around = isLacking(existing, code, file, roots) ? yield* surroundings : undefined
+    return mergeSource(existing, code, file, around)
   })
 }
 
@@ -95,34 +108,59 @@ export function elysia(
         : '../../components/schemas'
     })()
 
-    function writeResource(resource: string) {
+    const modules = resources.map((resource) => {
+      const items = byResource.get(resource) ?? []
+      const routes = items.map((i) => i.route)
+      const inline = items.flatMap((i) => i.inlineSchemas)
+      const refs = [
+        ...moduleComponentRefs(routes, inline, componentNames, componentSchemas),
+      ].toSorted()
+      const dir = path.join(modulesDir, resource)
+      return {
+        dir,
+        model: modelFile(
+          resource,
+          moduleInlineSchemas(inline),
+          componentNames,
+          schemasImportFromModule,
+          options.readonly,
+        ),
+        service: serviceFile(resource),
+        controller: controllerFile(resource, routes, refs, componentNames, schemasImportFromModule),
+      }
+    })
+
+    // `@/` and the like stand for the directory of the app entry, and so does its path.
+    const fronts = [options.pathAlias, '@', '~', '#', path.relative(process.cwd(), baseDir)]
+    const controllers = modules.map(({ dir }) => path.join(dir, 'index.ts'))
+    const roots = {
+      aliases: new Map(fronts.flatMap((front) => (front ? [[`${front}/`, baseDir] as const] : []))),
+      modules: new Map(
+        modules.map(({ dir, controller }) => [moduleOf(path.join(dir, 'index.ts')), controller]),
+      ),
+    }
+    const surroundings = yield* Effect.cached(readSurroundings(appAbs, controllers, roots))
+    const appCode = yield* merged(
+      appFile(resources, {
+        prefix: options.prefix,
+        integration: options.integration,
+        port: options.port,
+      }),
+      appAbs,
+      roots,
+      surroundings,
+    )
+
+    function writeModule({ dir, model, service, controller }: (typeof modules)[number]) {
       return Effect.gen(function* () {
-        const items = byResource.get(resource) ?? []
-        const routes = items.map((i) => i.route)
-        const inline = items.flatMap((i) => i.inlineSchemas)
-        const inlineSchemas = moduleInlineSchemas(inline)
-        const refs = [
-          ...moduleComponentRefs(routes, inline, componentNames, componentSchemas),
-        ].toSorted()
-        const dir = path.join(modulesDir, resource)
         const servicePath = path.join(dir, 'service.ts')
         const controllerPath = path.join(dir, 'index.ts')
         const [serviceCode, controllerCode] = yield* Effect.all(
           [
-            merged(serviceFile(resource), servicePath),
-            merged(
-              controllerFile(resource, routes, refs, componentNames, schemasImportFromModule),
-              controllerPath,
-            ),
+            merged(service, servicePath, roots, surroundings),
+            merged(controller, controllerPath, roots, surroundings),
           ],
           { concurrency: 'unbounded' },
-        )
-        const model = modelFile(
-          resource,
-          inlineSchemas,
-          componentNames,
-          schemasImportFromModule,
-          options.readonly,
         )
         return [
           emit(model, dir, path.join(dir, 'model.ts')),
@@ -132,17 +170,7 @@ export function elysia(
       })
     }
 
-    const appCode = yield* merged(
-      appFile(resources, {
-        prefix: options.prefix,
-        integration: options.integration,
-        port: options.port,
-      }),
-      appAbs,
-    )
-    const moduleWrites = yield* Effect.all(resources.map(writeResource), {
-      concurrency: 'unbounded',
-    })
+    const moduleWrites = yield* Effect.all(modules.map(writeModule), { concurrency: 'unbounded' })
     yield* Effect.all([emit(appCode, baseDir, appAbs), ...moduleWrites.flat()], {
       concurrency: 'unbounded',
     })
