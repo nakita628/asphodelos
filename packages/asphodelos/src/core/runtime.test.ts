@@ -1323,6 +1323,65 @@ describe('a pattern that matches a declared property', () => {
   })
 })
 
+describe('an enum or a constant beside other keywords', () => {
+  const active: Schema = { type: 'boolean', default: true }
+  const cases: readonly {
+    readonly key: string
+    readonly schema: Schema
+    readonly taken: readonly unknown[]
+    readonly refused: readonly unknown[]
+  }[] = [
+    {
+      key: 'step',
+      schema: { type: 'integer', enum: [1, 2, 3], multipleOf: 2 },
+      taken: [2],
+      refused: [1, 3, 4],
+    },
+    {
+      key: 'length',
+      schema: { type: 'string', enum: ['a', 'bc'], minLength: 2 },
+      taken: ['bc'],
+      refused: ['a', 'b'],
+    },
+    {
+      key: 'constant',
+      schema: { type: 'string', enum: ['a', 'b'], const: 'a' },
+      taken: ['a'],
+      refused: ['b', 'c'],
+    },
+    {
+      key: 'none',
+      schema: { type: 'string', nullable: true, enum: ['ab'], maxLength: 1 },
+      taken: [null],
+      refused: ['ab', 'a'],
+    },
+    {
+      key: 'not',
+      schema: { type: 'string', enum: ['a', 'b'], not: { const: 'a' } },
+      taken: ['b'],
+      refused: ['a', 'c'],
+    },
+    // Elysia fills in a default before it validates.
+    {
+      key: 'default',
+      schema: {
+        allOf: [{ type: 'object', properties: { id: {}, active } }, { const: { id: 1 } }],
+      },
+      taken: [{ id: 1 }],
+      refused: [{ id: 2 }, {}],
+    },
+  ]
+  const built = generateOnce(applyTogether(withPlainSchemas(checkDocument(cases))))
+
+  it.each(cases)('of $key takes $taken and refuses $refused', async ({ key, taken, refused }) => {
+    const app = await (await built()).mount('check')
+    const statusOf = async (body: unknown) =>
+      (await app.handle(jsonRequest(`/check/${key}`, body))).status
+    expect(await Promise.all(taken.map(statusOf))).toStrictEqual(taken.map(() => 200))
+    expect(await Promise.all(refused.map(statusOf))).toStrictEqual(refused.map(() => 422))
+  })
+})
+
 // Elysia removes the keys that a schema says nothing of, from a body and from a response.
 describe('keys an object does not declare', () => {
   const sent = { id: 'a', other: { deep: [1, 'b'] } }

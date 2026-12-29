@@ -1,7 +1,8 @@
 import { isRecord, isTypeArray } from '../../guard/index.js'
-import { isMatching, joinPatterns } from '../../helper/pattern.js'
+import { flagsOf, isMatching, joinPatterns } from '../../helper/pattern.js'
 import { normalizeBounds, stringPatternFrom } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
+import type { Takes } from './literal.js'
 
 function isNumber(value: unknown) {
   return typeof value === 'number'
@@ -56,8 +57,18 @@ export function isAsserting(schema: Schema) {
   return Object.entries(schema).some(isAssertion)
 }
 
+/** A value as JSON, with the keys of every object in one order, as their order says nothing. */
+function sortedJson(value: unknown) {
+  return JSON.stringify(value, (_, part: unknown) =>
+    isRecord(part)
+      ? Object.fromEntries(Object.entries(part).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : part,
+  )
+}
+
 export function isSame(a: unknown, b: unknown) {
-  return a === b || JSON.stringify(a) === JSON.stringify(b)
+  const isMade = [a, b].every((value) => typeof value === 'object' && value !== null)
+  return a === b || (isMade && sortedJson(a) === sortedJson(b))
 }
 
 export const NULLABLE = { nullable: true } as const
@@ -141,6 +152,15 @@ function bothMaps(a: unknown, b: unknown, pick: Nest) {
     return [key, Object.hasOwn(b, key) ? pick(a[key], b[key]) : a[key]] as const
   })
   return entries.some(([, value]) => value === undefined) ? undefined : Object.fromEntries(entries)
+}
+
+export type Pattern = readonly [pattern: string, said: Schema]
+
+/** The patterns of an object that match a name, those that JavaScript can read. */
+export function patternsFor(name: string, { patternProperties = {} }: Schema): readonly Pattern[] {
+  return Object.entries(patternProperties).filter(
+    ([pattern]) => flagsOf(pattern) !== undefined && isMatching(name, pattern),
+  )
 }
 
 /** What an object says of a property: its declaration, or else what any other property may be. */
@@ -235,7 +255,9 @@ function jsonType(value: unknown): Type {
 
 /** Whether a number is whole, but for what a division of fractions leaves (`0.3 / 0.1`). */
 function isWhole(value: number) {
-  return Math.abs(value - Math.round(value)) < 1e-9
+  // That grows with the number: `155000.55 / 0.01` is off by 2e-9.
+  const error = Math.max(1e-9, Math.abs(value) * Number.EPSILON * 4)
+  return Math.abs(value - Math.round(value)) <= error
 }
 
 export function requiredOf(schema: Schema) {
@@ -273,7 +295,7 @@ function isInBounds(value: unknown, schema: Schema) {
  * Whether a literal one schema gives — a member of its `enum`, its `default`, its `example` —
  * still fits the schema it is joined into, which `types` are the types of.
  */
-function isFitting(value: unknown, schema: Schema, types: readonly Type[] | undefined) {
+export function isFitting(value: unknown, schema: Schema, types: readonly Type[] | undefined) {
   const type = jsonType(value)
   const isTyped =
     types === undefined || types.includes(type) || (type === 'integer' && types.includes('number'))
@@ -286,7 +308,7 @@ const DATES: ReadonlyMap<unknown, RegExp> = new Map([
   ['date-time', /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/iu],
 ])
 
-function isOfFormat(value: unknown, format: Schema['format']) {
+export function isOfFormat(value: unknown, format: Schema['format']) {
   return typeof value !== 'string' || DATES.get(format)?.test(value) !== false
 }
 
@@ -352,39 +374,19 @@ function isHidden(parts: readonly Schema[], joined: Schema) {
   )
 }
 
-// The checks of an object or a list that no literal is held to here.
-const NESTED = [
-  'properties',
-  'patternProperties',
-  'additionalProperties',
-  'propertyNames',
-  'dependentRequired',
-  'dependentSchemas',
-  'minProperties',
-  'maxProperties',
-  'items',
-  'prefixItems',
-  'contains',
-  'uniqueItems',
-]
-
-/** Whether one part lists objects or lists, and another says what is in them. */
-function isDeepLiteral(parts: readonly Schema[], joined: Schema) {
-  return (
-    joined.enum?.some((literal) => isRecord(literal) || Array.isArray(literal)) === true &&
-    parts.some((part) => part.enum === undefined && NESTED.some((keyword) => keyword in part))
-  )
-}
-
 /** One schema for `parts`, which all hold for a value, `undefined` when it cannot be written. */
-export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Schema | undefined {
+export function join(
+  parts: readonly Schema[],
+  isNull: boolean,
+  { nest, takes }: { readonly nest: Nest; readonly takes: Takes },
+): Schema | undefined {
   // What no value fits stays that, whatever else holds.
   if (parts.some((part) => part.enum?.length === 0 && !isNullable(part))) return { enum: [] }
   const types = parts.map(typesOf).reduce(commonTypes)
   const joined = parts
     .map(({ type: _type, nullable: _nullable, ...part }): Schema => part)
     .reduce<Schema | undefined>((acc, part) => acc && both(acc, part, nest), {})
-  if (!joined || types?.length === 0 || isDeepLiteral(parts, joined)) return undefined
+  if (!joined || types?.length === 0) return undefined
   if (joined.enum === undefined && isHidden(parts, joined)) return undefined
   // A literal is checked without the format beside it, so the format of another part would be lost.
   const isFormatLost =
@@ -407,7 +409,12 @@ export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Sch
   const allowed = isNullKept && types ? [...types, 'null' as const] : types
   const isValid = (value: unknown, schema: Schema = rest) =>
     isFitting(value, schema, allowed) && isOfFormat(value, rest.format)
-  const literals = listed?.filter((value) => isValid(value))
+  const verdicts = listed?.map((value) => isValid(value) && takes(rest, value))
+  // An object or a list may be held to what is not read here.
+  const isUnsure = (value: unknown, at: number) =>
+    verdicts?.[at] === undefined && typeof value === 'object' && value !== null
+  if (listed?.some(isUnsure)) return undefined
+  const literals = listed?.filter((_, at) => verdicts?.[at] !== false)
   if (literals?.length === 0) return undefined
   // A value one part gives stays while it fits the others, and the last such value where several
   // do.

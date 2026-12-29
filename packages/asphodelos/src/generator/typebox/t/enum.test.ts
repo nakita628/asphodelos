@@ -7,6 +7,17 @@ describe('_enum', () => {
     expect(_enum({ enum: ['available'] })).toBe('t.Literal("available")')
   })
 
+  // Elysia fills in the default of an optional property.
+  it('emits the default and the description of a single object or list', () => {
+    const more = { description: 'one', default: { a: 1 } } as const
+    expect(_enum({ enum: [{ a: 1 }] as never, ...more })).toBe(
+      't.Object({"a":t.Literal(1)},{additionalProperties:false,description:"one",default:{"a":1}})',
+    )
+    expect(_enum({ enum: [[1]], 'x-enum-message': 'not one' })).toBe(
+      't.Tuple([t.Literal(1)],{error:"not one","x-enum-message":"not one"})',
+    )
+  })
+
   it('emits t.UnionEnum for all-string multi-value enum (preserves literal union type)', () => {
     expect(_enum({ enum: ['available', 'pending', 'sold'] })).toBe(
       't.UnionEnum(["available","pending","sold"],{default:undefined})',
