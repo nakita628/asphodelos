@@ -65,7 +65,7 @@ const SAMPLED: ReadonlyMap<string, string> = new Map(
     { names: ['P', 'Punctuation', 'Po', 'Other_Punctuation'], characters: '.,!' },
     { names: ['S', 'Symbol', 'Sm', 'Math_Symbol'], characters: '+=' },
     { names: ['C', 'Other', 'Cc', 'Control'], characters: '\\u0000' },
-    { names: ['M', 'Mark', 'Mn', 'Nonspacing_Mark'], characters: '' },
+    { names: ['M', 'Mark', 'Mn'], characters: '' },
   ].flatMap(({ names, characters }) => names.map((name) => [name, characters] as const)),
 )
 

@@ -769,7 +769,7 @@ against it.
 
 A `pattern` with `\p{…}`, `\P{…}` or `\u{…}` is generated as a `t.RegExp` with the `u` flag, which
 those need; TypeBox compiles the `pattern` of a `t.String` without it. A pattern that JavaScript does
-not compile, such as one with Java's `\p{Alnum}`, is left off with a warning.
+not compile, such as one with Java's `\p{Print}`, is left off with a warning.
 
 Elysia removes undeclared keys before validating (`normalize`, on by default), so an
 `additionalProperties: false` object never sees an extra key and drops it instead of rejecting it.

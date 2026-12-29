@@ -97,7 +97,7 @@ describe('formats: rejected values', () => {
     ['bytes', '"**"'],
     // Without the `u` flag, the text of the property escape would match.
     ['word', '"p{L}"'],
-    ['word', '"Mochiya"'],
+    ['word', '"Rabbits"'],
   ])('%s rejects %s', async (name, json) => {
     await rejects('/types', `{"${name}":${json}}`, [name])
   })

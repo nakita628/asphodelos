@@ -204,7 +204,7 @@ describe('a pattern that needs the u flag', () => {
   })
 
   it.each([
-    ['that names no property JavaScript knows', String.raw`^\p{Alnum}+$`],
+    ['that names no property JavaScript knows', String.raw`^\p{Print}+$`],
     ['that is none in JavaScript', '(?i)abc'],
   ])('is left off with a warning when it is one %s', (_, pattern) => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
