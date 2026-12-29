@@ -18,6 +18,7 @@ import {
   isIgnoredParameter,
   jsonResponseSchema,
   parameterSchema,
+  pickBodyMedia,
   refSchemaName,
   schemaType,
 } from '../../helper/schema.js'
@@ -217,24 +218,13 @@ function requestBodyTs(
   }
   const content = 'content' in body ? body.content : undefined
   if (!content) return 'unknown'
-  const PRIORITY = [
-    'application/json',
-    'multipart/form-data',
-    'application/x-www-form-urlencoded',
-    'application/octet-stream',
-  ] as const
-  for (const mediaType of PRIORITY) {
-    const entry = content[mediaType]
-    if (!isMedia(entry)) continue
-    if (!entry.schema) continue
-    if (mediaType === 'application/octet-stream') {
-      const schema = entry.schema
-      if (!schema.$ref && (schema.format === 'binary' || schema.type === 'string')) {
-        return 'Blob | File | ArrayBuffer'
-      }
-      return schemaToTs(schema)
-    }
-    return schemaToTs(entry.schema)
+  const picked = pickBodyMedia(content)
+  if (picked) {
+    const { mediaType, schema } = picked
+    const isBytes = !schema.$ref && (schema.format === 'binary' || schema.type === 'string')
+    return mediaType === 'application/octet-stream' && isBytes
+      ? 'Blob | File | ArrayBuffer'
+      : schemaToTs(schema)
   }
   for (const [, entry] of Object.entries(content)) {
     if (!isMedia(entry) || !entry.schema) continue
