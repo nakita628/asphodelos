@@ -19,7 +19,10 @@ function pickObjectFactory(context: TypeboxCtx) {
  * of those is a single JSON document, whose own properties carry their types and are left alone.
  */
 function childCtxFor(parentCtx: TypeboxCtx, propSchema: Schema, key?: string): TypeboxCtx {
-  const media = parentCtx.mediaType ? { mediaType: parentCtx.mediaType } : {}
+  const media: TypeboxCtx = {
+    ...(parentCtx.mediaType ? { mediaType: parentCtx.mediaType } : {}),
+    ...(parentCtx.text === true || parentCtx.isJsonPart ? { isJsonPart: true } : {}),
+  }
   if (parentCtx.text === true) return media
   const location = parentCtx.parameterLocation
   if (location === undefined && !isFormMedia(parentCtx)) return media
@@ -37,6 +40,11 @@ function childCtxFor(parentCtx: TypeboxCtx, propSchema: Schema, key?: string): T
     return { ...text, elysiaKind: 'object-string' }
   }
   return text
+}
+
+/** The context of an additional property. */
+function restCtxFor(parentCtx: TypeboxCtx, additional: Schema): TypeboxCtx {
+  return { ...childCtxFor(parentCtx, additional), isRest: true }
 }
 
 export function object(schema: Schema, context: TypeboxCtx = {}) {
@@ -58,7 +66,7 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
 
   const additional = schema.additionalProperties
   if (Object.keys(properties).length === 0 && typeof additional === 'object') {
-    const additionalCtx = childCtxFor(context, additional)
+    const additionalCtx = restCtxFor(context, additional)
     const valueExpr = typebox(additional, additionalCtx)
     const opts = options([
       ['minProperties', schema.minProperties],
@@ -77,17 +85,23 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
     additional === false
       ? false
       : typeof additional === 'object'
-        ? raw(typebox(additional, childCtxFor(context, additional)))
+        ? raw(typebox(additional, restCtxFor(context, additional)))
         : undefined
+  const factory = pickObjectFactory(context)
+  // Elysia's `t.Form` has the default `{}`, which is for the body: a field that was not sent stays
+  // out, as `default: undefined` says.
+  const isField = context.text === true || context.isJsonPart === true
   const opts = options([
     ['minProperties', schema.minProperties],
     ['maxProperties', schema.maxProperties],
     ['additionalProperties', additionalOption],
     ...filterDefined([errorCallback(schema, 'object')]),
     ...commonOpts(schema),
+    ...(factory === 'Form' && isField && schema.default === undefined
+      ? [['default', raw('undefined')] as const]
+      : []),
   ])
   const body = `{${propEntries.join(',')}}`
-  const factory = pickObjectFactory(context)
   const objectExpr = opts ? `t.${factory}(${body},${opts})` : `t.${factory}(${body})`
   const subCtx: TypeboxCtx = context.mediaType ? { mediaType: context.mediaType } : {}
   return transformWrap(objectExpr, schema, (s) => typebox(s, subCtx))

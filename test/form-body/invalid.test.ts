@@ -59,6 +59,9 @@ describe('urlencoded: rejected values', () => {
     ['count', '-1', ['']],
     ['moment', 'nope', ['moment']],
     ['clock', '12:34:56', ['clock']],
+    ['percent', 'x', ['percent']],
+    ['level_or_all', '3', ['level_or_all']],
+    ['ranges', '5', ['']],
   ])('%s rejects %j', async (name, value, issues) => {
     await rejects('/urlencoded', `${name}=${value}`, issues)
   })

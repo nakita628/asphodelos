@@ -419,6 +419,16 @@ describe('combinators: the text is read once', () => {
     ['oneof', 'all', { valueType: 'string', valueText: 'all' }],
     ['anyof', '5', { valueType: 'number', valueText: '5' }],
     ['anyof', 'true', { valueType: 'boolean', valueText: 'true' }],
+    // The first branch that accepts the number gives the value, not the first that reads one.
+    ['ranges', '0', { valueType: 'number', valueText: '0' }],
+    ['ranges', '12', { valueType: 'number', valueText: '12' }],
+    ['number_or_name', '7', { valueType: 'number', valueText: '7' }],
+    ['number_or_name', '42', { valueType: 'string', valueText: '42' }],
+    ['number_or_name', 'abc', { valueType: 'string', valueText: 'abc' }],
+    ['null_or_ranges', '12.5', { valueType: 'number', valueText: '12.5' }],
+    ['null_or_ranges', 'null', { valueType: 'null', valueText: 'null' }],
+    ['ranges_or_null', '12', { valueType: 'number', valueText: '12' }],
+    ['ranges_or_null', 'null', { valueType: 'null', valueText: 'null' }],
   ])('%s accepts %j', async (name, value, echo) => {
     const { status, body } = await get(`/combinators?${name}=${value}`)
     expect(status).toBe(200)

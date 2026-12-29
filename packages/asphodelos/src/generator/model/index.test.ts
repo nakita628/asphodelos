@@ -103,6 +103,20 @@ describe('modelFile', () => {
     ).toContain(`import {Value} from '@sinclair/typebox/value'`)
   })
 
+  it('imports Value when a number of a union leaves its value to the branches after it', () => {
+    const q: Schema = {
+      oneOf: [
+        { type: 'number', maximum: 1 },
+        { type: 'number', minimum: 9 },
+      ],
+    }
+    const schema: Schema = { type: 'object', properties: { q } }
+    const valueImport = `import {Value} from '@sinclair/typebox/value'`
+    const context = { parameterLocation: 'query' } as const
+    expect(modelFile('items', [{ name: 'listQuery', schema, context }])).toContain(valueImport)
+    expect(modelFile('items', [{ name: 'itemBody', schema }])).not.toContain(valueImport)
+  })
+
   it('imports Value when a schema checks another with it', () => {
     const schema: Schema = {
       type: 'object',

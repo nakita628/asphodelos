@@ -36,7 +36,9 @@ function arrayFactory(context: TypeboxCtx) {
 }
 
 export function array(schema: Schema, context: TypeboxCtx = {}) {
-  const childCtx: TypeboxCtx = context.mediaType ? { mediaType: context.mediaType } : {}
+  const childCtx: TypeboxCtx = context.mediaType
+    ? { mediaType: context.mediaType, isJsonPart: true }
+    : {}
   if (schema.prefixItems) {
     return `t.Tuple([${schema.prefixItems.map((s) => typebox(s, childCtx)).join(',')}])`
   }
