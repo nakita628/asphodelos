@@ -31,44 +31,44 @@ describe('mergeSource — routes that are new in the document', () => {
     [
       'in front of the route that follows it, behind a guard that the user wrote before that',
       ['get /items', 'post /items', 'get /items/:id'],
-      'export const items = new Elysia().get("/items", list).onBeforeHandle(auth)\n  // one\n  .get("/items/:id", read)',
-      'export const items = new Elysia().get("/items", list).onBeforeHandle(auth).post("/items",()=>{},{detail:{}})\n  // one\n  .get("/items/:id", read)',
+      'export const items = new Elysia().get("/items", list, {detail:{}}).onBeforeHandle(auth)\n  // one\n  .get("/items/:id", read, {detail:{}})',
+      'export const items = new Elysia().get("/items", list, {detail:{}}).onBeforeHandle(auth).post("/items",()=>{},{detail:{}})\n  // one\n  .get("/items/:id", read, {detail:{}})',
     ],
     [
       'at the end where none follows it',
       ['get /items', 'post /items', 'put /items'],
-      'export const items = (new Elysia().get("/items", list).onError(log) satisfies Elysia) // mine',
-      'export const items = (new Elysia().get("/items", list).onError(log).post("/items",()=>{},{detail:{}}).put("/items",()=>{},{detail:{}}) satisfies Elysia) // mine',
+      'export const items = (new Elysia().get("/items", list, {detail:{}}).onError(log) satisfies Elysia) // mine',
+      'export const items = (new Elysia().get("/items", list, {detail:{}}).onError(log).post("/items",()=>{},{detail:{}}).put("/items",()=>{},{detail:{}}) satisfies Elysia) // mine',
     ],
     [
       'in the guard that has the others',
       ['get /items', 'post /items'],
-      'export const items = new Elysia().guard({ beforeHandle }, (app) => app.get("/items", list)).get("/own", own)',
-      'export const items = new Elysia().guard({ beforeHandle }, (app) => app.get("/items", list).post("/items",()=>{},{detail:{}})).get("/own", own)',
+      'export const items = new Elysia().guard({ beforeHandle }, (app) => app.get("/items", list, {detail:{}})).get("/own", own)',
+      'export const items = new Elysia().guard({ beforeHandle }, (app) => app.get("/items", list, {detail:{}}).post("/items",()=>{},{detail:{}})).get("/own", own)',
     ],
     [
       'below the path of a group',
       ['get /items', 'post /items', 'get /items/:id'],
-      'export const items = new Elysia().group("/items", (app) => { return app.get("/:key", read) })',
-      'export const items = new Elysia().group("/items", (app) => { return app.get("/",()=>{},{detail:{}}).post("/",()=>{},{detail:{}}).get("/:key", read) })',
+      'export const items = new Elysia().group("/items", (app) => { return app.get("/:id", read, {detail:{}}) })',
+      'export const items = new Elysia().group("/items", (app) => { return app.get("/",()=>{},{detail:{}}).post("/",()=>{},{detail:{}}).get("/:id", read, {detail:{}}) })',
     ],
     [
       'below the prefix of the app',
       ['get /items', 'get /items/:id/tags'],
-      "export const items = new Elysia({ name: 'items', prefix: '/items' }).get('/', list)",
-      "export const items = new Elysia({ name: 'items', prefix: '/items' }).get('/', list).get(\"/:id/tags\",()=>{},{detail:{}})",
+      "export const items = new Elysia({ name: 'items', prefix: '/items' }).get('/', list, {detail:{}})",
+      "export const items = new Elysia({ name: 'items', prefix: '/items' }).get('/', list, {detail:{}}).get(\"/:id/tags\",()=>{},{detail:{}})",
     ],
     [
       'to the chain that has the one before it',
       ['get /items', 'post /items'],
-      'const reads = new Elysia().get(`/items`, list)\nexport const items = new Elysia().use(reads).use(log)',
-      'const reads = new Elysia().get(`/items`, list).post("/items",()=>{},{detail:{}})\nexport const items = new Elysia().use(reads).use(log)',
+      'const reads = new Elysia().get(`/items`, list, {detail:{}})\nexport const items = new Elysia().use(reads).use(log)',
+      'const reads = new Elysia().get(`/items`, list, {detail:{}}).post("/items",()=>{},{detail:{}})\nexport const items = new Elysia().use(reads).use(log)',
     ],
     [
       'to a chain in a function',
       ['get /items', 'post /items'],
-      'const create = (db) => new Elysia().get("/items", () => db.all())\nexport const items = create(db)',
-      'const create = (db) => new Elysia().get("/items", () => db.all()).post("/items",()=>{},{detail:{}})\nexport const items = create(db)',
+      'const create = (db) => new Elysia().get("/items", () => db.all(), {detail:{}})\nexport const items = create(db)',
+      'const create = (db) => new Elysia().get("/items", () => db.all(), {detail:{}}).post("/items",()=>{},{detail:{}})\nexport const items = create(db)',
     ],
     [
       'to a chain without a call',
@@ -81,12 +81,20 @@ describe('mergeSource — routes that are new in the document', () => {
   })
 
   it.each<[string, string, string]>([
-    ['with another handler', 'get /items', '.get("/items", { list: [] })'],
-    ['whose parameter has another name', 'get /items/:id/tags', '.get("/items/:key/tags", list)'],
-    ['with a slash at the end', 'get /items', '.get("/items/", list)'],
-    ['by .route()', 'get /items', '.route("GET", "/items", list)'],
-    ['in what is mounted', 'get /items', '.use(new Elysia().get("/items", list))'],
-    ['in a function of the user', 'get /items', '.use((app) => app.get("/items", list))'],
+    ['with another handler', 'get /items', '.get("/items", { list: [] }, {detail:{}})'],
+    [
+      'whose parameter has another name',
+      'get /items/:id/tags',
+      '.get("/items/:key/tags", list, {detail:{}})',
+    ],
+    ['with a slash at the end', 'get /items', '.get("/items/", list, {detail:{}})'],
+    ['by .route()', 'get /items', '.route("GET", "/items", list, {detail:{}})'],
+    ['in what is mounted', 'get /items', '.use(new Elysia().get("/items", list, {detail:{}}))'],
+    [
+      'in a function of the user',
+      'get /items',
+      '.use((app) => app.get("/items", list, {detail:{}}))',
+    ],
   ])('adds none for a route that is there %s', (_, route, link) => {
     const chain = `export const items = new Elysia()${link}`
     expect(merge(chain, controller(route))).toStrictEqual({ chain, warnings: [] })
