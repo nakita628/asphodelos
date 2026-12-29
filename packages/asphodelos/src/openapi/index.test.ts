@@ -253,8 +253,9 @@ namespace Shop {
     const { message } = await Effect.runPromise(
       parseOpenAPI(TSP_TEST_FILE).pipe(Effect.provide(fileSystemLayer), Effect.flip),
     )
+    const file = path.relative(process.cwd(), TSP_TEST_FILE)
     expect(message).toBe(
-      'TypeSpec emit failed:\n@typespec/openapi3/path-query: OpenAPI does not allow paths containing a query string.',
+      `TypeSpec emit failed:\n${file}:6:39 - error @typespec/openapi3/path-query: OpenAPI does not allow paths containing a query string.`,
     )
   })
 
