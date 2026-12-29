@@ -713,6 +713,11 @@ one repeated; `integer` fields are read from text by `t.Integer()` as they are. 
 references a component schema takes a copy of that schema, read from text the same way; the
 component itself stays typed for the JSON bodies that share it.
 
+The media type of a request body is compared without its parameters and its case: one declared as
+`application/json; charset=utf-8` is read as `application/json`. One declared only in versions,
+`application/json;version=1` and `application/json;version=2`, can be either. A client has to send
+the type in lower case, as Elysia reads no other.
+
 Wherever a value arrives as text — a query, path, header or cookie parameter, or a form field — a
 `number` or `boolean` `enum` or `const` accepts the spelling of each member beside the member and
 reads it into the literal (`?level=2` reaches the handler as `2`, typed `1 | 2 | 3`), and a nullable

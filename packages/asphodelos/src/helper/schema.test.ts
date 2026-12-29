@@ -50,6 +50,22 @@ describe('jsonSchema', () => {
     ).toStrictEqual({ type: 'string' })
   })
 
+  it('compares a media type without its parameters and its case, the plain one first', () => {
+    const text = { schema: { type: 'string' } } as const
+    const number = { schema: { type: 'number' } } as const
+    expect(jsonSchema({ 'application/JSON; charset=utf-8': text })).toBe(text.schema)
+    expect(jsonSchema({ 'application/json; v=2': text, 'application/json': number })).toBe(
+      number.schema,
+    )
+  })
+
+  it('reads two versions of a media type as either of them', () => {
+    const [one, two] = [{ schema: { type: 'string' } }, { schema: { type: 'number' } }] as const
+    const versions = { 'application/json; v=1': one, 'application/json; v=2': two }
+    expect(jsonSchema(versions)).toStrictEqual({ anyOf: [one.schema, two.schema] })
+    expect(jsonSchema({ ...versions, 'application/json; v=2': one })).toBe(one.schema)
+  })
+
   it('returns undefined when application/json is absent', () => {
     expect(jsonSchema({ 'application/xml': { schema: { type: 'integer' } } })).toBeUndefined()
   })
