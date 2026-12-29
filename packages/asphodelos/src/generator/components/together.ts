@@ -820,9 +820,9 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
     }
     const [only, ...more] = union.branches
     if (only && more.length === 0) {
-      // Beside a reference the generators do not read what it cannot carry.
-      const isLost = only.$ref !== undefined && hasEffect(own)
-      return isLost ? { allOf: [only], ...own } : { ...only, ...own }
+      // What a reference cannot carry has to be written with a copy of the component.
+      const isCopied = only.$ref !== undefined && hasEffect(own)
+      return isCopied ? together({ allOf: [only, {}], ...own }, context) : { ...only, ...own }
     }
     const isOne = members.some((member) => isSome(member, ({ oneOf }) => oneOf !== undefined))
     return { [isOne ? 'oneOf' : 'anyOf']: union.branches, ...own }

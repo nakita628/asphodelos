@@ -757,9 +757,12 @@ describe('applyTogether', () => {
         { type: 'string' },
         { oneOf: [to('Color'), { type: 'integer' }] },
       ]
-      expect(apply({ allOf, default: 'red' }).schema).toHaveProperty('default', 'red')
+      expect(apply({ allOf, default: 'red' }).schema).toStrictEqual({
+        ...SCHEMAS.Color,
+        default: 'red',
+      })
       expect(apply({ allOf, 'x-error-message': 'bad' }).schema).toStrictEqual({
-        allOf: [to('Color')],
+        ...SCHEMAS.Color,
         'x-error-message': 'bad',
       })
     })
