@@ -89,7 +89,7 @@ export function notType(inner: Schema, parent: Schema, context: TypeboxCtx = {})
   const own = type === 'integer' && more.length === 0 ? whole(beside) : beside
   if (isConverted(own, types, context)) {
     console.warn(
-      `[asphodelos] a 'not' is left out beside a value that Elysia converts: a date, a list, or a number in a parameter`,
+      `[asphodelos] a 'not' is left out beside a value that Elysia converts: a date, a list, a multipart form, or anything but a string in a parameter or a form field`,
     )
     return typebox(beside, context)
   }

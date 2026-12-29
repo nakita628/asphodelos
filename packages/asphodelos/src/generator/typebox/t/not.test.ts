@@ -122,7 +122,7 @@ describe('notType', () => {
         expect(typebox({ ...schema, not: { const: 'x' } }, context)).toStartWith(code)
         expect(warn.mock.calls).toStrictEqual([
           [
-            "[asphodelos] a 'not' is left out beside a value that Elysia converts: a date, a list, or a number in a parameter",
+            "[asphodelos] a 'not' is left out beside a value that Elysia converts: a date, a list, a multipart form, or anything but a string in a parameter or a form field",
           ],
         ])
       })
