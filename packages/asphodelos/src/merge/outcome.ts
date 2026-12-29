@@ -5,13 +5,13 @@ import { nameOf } from './call.js'
 import type { Merge } from './call.js'
 import { loadedIn, routeOf } from './chain.js'
 import type { Link } from './chain.js'
-import { missingFor, writtenIn } from './models.js'
+import { missingFor, unnamedFor, writtenIn } from './models.js'
 import { textsIn } from './node.js'
 import { placeCall } from './place.js'
 import type { Addition } from './place.js'
 import { outdatedIn } from './refresh.js'
 import type { Checks, Refreshed } from './refresh.js'
-import { textsOf } from './route.js'
+import { isGuard, textsOf } from './route.js'
 import { parseSource } from './syntax.js'
 
 /** What becomes of a call of the generated file. */
@@ -51,6 +51,8 @@ export function outcomeOfNew(
   if (others.length > 0) {
     return { is: 'left', text: `as it has ${others.join(', ')} for something else` }
   }
+  const why = unnamedFor(merge, addition.root, texts)
+  if (why !== undefined) return { is: 'left', text: `as ${why}` }
   const said = [
     known.text ? `which ${known.text} may have answered so far` : [],
     addition.beside ? `for which a guard of ${addition.beside} does not hold` : [],
@@ -61,11 +63,11 @@ export function outcomeOfNew(
 /** What the user is to know of a route that both files have. */
 export function outcomesOf({
   link,
-  updated: { naming, isStub, why },
+  updated: { naming, hasReader, why },
 }: Refreshed): readonly Named[] {
   const text = 'whose handler or hooks may read the old name'
   return [
-    naming === 'new' && !isStub ? [{ link, outcome: { is: 'renamed', text } as const }] : [],
+    naming === 'new' && hasReader ? [{ link, outcome: { is: 'renamed', text } as const }] : [],
     why === undefined ? [] : [{ link, outcome: { is: 'kept', text: `as ${why}` } as const }],
   ].flat()
 }
@@ -90,13 +92,13 @@ export function warnOf(file: string, all: readonly Named[]) {
   }
 }
 
-/** Says of a file which routes still name a component that the document has no more. */
+/** Says of a file which routes and guards still name a component that the document has no more. */
 export function warnOfGone(file: string, code: string, gone: readonly string[]) {
   if (gone.length === 0) return
   const { calls } = loadedIn(parseSource(code).program)
-  const routes = calls.flatMap(({ link }) => (routeOf(link) ? [link] : []))
+  const checking = calls.flatMap(({ link }) => (isGuard(link) || routeOf(link) ? [link] : []))
   for (const name of new Set(gone)) {
-    const list = routes.filter((link) => textsOf(link).includes(name)).map(nameOf)
+    const list = checking.filter((link) => textsOf(link).includes(name)).map(nameOf)
     if (list.length === 0) continue
     const why = `as '${name}' in them is no component of the document any more`
     console.warn(`[asphodelos] not updated in ${file}: ${list.join(', ')}, ${why}`)

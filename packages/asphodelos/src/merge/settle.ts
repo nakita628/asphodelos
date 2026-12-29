@@ -1,10 +1,9 @@
 import { clashingFor } from './answer.js'
-import { doneAround } from './around.js'
 import type { Merge, Surroundings } from './call.js'
 import { compare, isTelling } from './compare.js'
 import type { Both } from './compare.js'
 import type { Answer } from './match.js'
-import { checksOf, refresh } from './refresh.js'
+import { refresh } from './refresh.js'
 import type { Refreshed } from './refresh.js'
 import { kept } from './route.js'
 import { lookUp, moduleOf } from './scope.js'
@@ -22,9 +21,7 @@ function settledIn(file: string, routes: readonly Refreshed[]): ReadonlySet<stri
 
 /** The routes that both files have, with all that the other files of the user tell of them. */
 export function refreshedWith(files: Both & Pick<Merge, 'places' | 'surroundings'>) {
-  const { file, existing, taken, surroundings } = files
-  const doing = doneAround({ path: file, source: existing }, surroundings.files, surroundings)
-  return refresh(files, checksOf(files), taken, doing)
+  return refresh(files, files.taken, files.surroundings)
 }
 
 /** Tells of a call whether it is one of those, in the file itself or in that of another module. */
@@ -74,10 +71,16 @@ export function settle(
   files: Omit<Merge, 'isSettled'>,
 ): { readonly merge: Merge; readonly updates: readonly Refreshed[] } {
   const merge = { ...files, isSettled: settledBy(both, routes, files.surroundings) }
+  // A call may be the one of two routes, which keep it together then.
+  const reasons = new Map(
+    routes.flatMap(({ own, link, updated }) => {
+      const why = updated.naming === 'new' ? clashingFor(link, merge) : undefined
+      return why === undefined ? [] : [[own.start, why] as const]
+    }),
+  )
   const updates = routes.map((route) => {
-    const { link, updated } = route
-    const why = updated.naming === 'new' ? clashingFor(link, merge) : undefined
-    return why === undefined ? route : { ...route, updated: kept(updated, why) }
+    const why = reasons.get(route.own.start)
+    return why === undefined ? route : { ...route, updated: kept(route.updated, why) }
   })
   const isSame = updates.every((one, index) => one === routes[index])
   return isSame ? { merge, updates } : settle(both, updates, files)

@@ -1,17 +1,18 @@
 import type { NewExpression } from 'oxc-parser'
 
 import type { Place } from './app.js'
-import { guardsAt } from './around.js'
+import { doneAround, guardsAt } from './around.js'
 import { wantedOf } from './call.js'
 import type { Merge } from './call.js'
 import type { Link } from './chain.js'
 import type { Answer } from './match.js'
-import { goneFrom, missingFor, writtenIn } from './models.js'
+import { goneFrom, missingFor, unnamedFor, writtenIn } from './models.js'
 import { segmentsOf } from './path.js'
+import { readByRoute } from './reads.js'
 import { checkedBy, kept, NOTHING_DONE, updateRoute } from './route.js'
-import type { Checked, Doing, Updated } from './route.js'
+import type { Checked, Updated } from './route.js'
 import { moduleOf, targetOf } from './scope.js'
-import type { Roots } from './scope.js'
+import type { Project, Roots } from './scope.js'
 import type { Source } from './syntax.js'
 
 /** What tells the checks of both files of a merge from those of the user, and what is gone. */
@@ -54,25 +55,29 @@ export type Refreshed = {
   readonly updated: Updated
 }
 
-/**
- * The routes of the existing file as the document has them. `taken` are names of something else, and
- * `doing` is what the code around does with a request.
- */
+/** The routes of the existing file as the document has them. `taken` are names of something else. */
 export function refresh(
-  files: Pick<Merge, 'found' | 'calls' | 'places' | 'app' | 'other' | 'generated'>,
-  { mine, theirs, gone }: Checks,
+  files: Pick<
+    Merge,
+    'file' | 'existing' | 'generated' | 'found' | 'calls' | 'places' | 'app' | 'other'
+  >,
   taken: ReadonlySet<string>,
-  doing: Doing,
+  project: Project,
 ): readonly Refreshed[] {
-  const { found, calls, places, app, generated } = files
+  const { file, existing, generated, found, calls, places, app } = files
+  const { mine, theirs, gone } = checksOf({ file, existing, generated, surroundings: project })
+  const self = { path: file, source: existing }
+  const doing = doneAround(self, project)
 
   /** What becomes of a route at its place in the file. */
   const updatedAt = (place: Place, link: Link, wanted: readonly string[]): Updated => {
     const front = segmentsOf(place.front ?? '')
     const segments = wanted.slice(front.length)
-    const checked = new Set([...doing.checked, ...guardsAt(place, places)])
-    const around = { ...doing, checked }
-    const updated = updateRoute([place.link, link], segments, [mine, theirs], gone, around)
+    const done = {
+      checked: new Set([...doing.checked, ...guardsAt(place, places)]),
+      reads: new Set([...doing.reads, ...readByRoute(place.link, self, project)]),
+    }
+    const updated = updateRoute([place.link, link], segments, [mine, theirs], gone, done)
     if (front.some((segment, at) => segment !== wanted[at])) {
       return kept({ ...updated, naming: 'other' }, 'its path is written elsewhere')
     }
@@ -80,7 +85,8 @@ export function refresh(
     const models = root ? writtenIn(generated, missingFor(files, root, updated.texts)).names : []
     const others = [...new Set([...updated.names, ...models])].filter((name) => taken.has(name))
     if (others.length > 0) return kept(updated, `it has ${others.join(', ')} for something else`)
-    return updated
+    const why = unnamedFor(files, root, updated.texts)
+    return why === undefined ? updated : kept(updated, why)
   }
 
   const routes = [...calls].flatMap(([key, { link }]) => {

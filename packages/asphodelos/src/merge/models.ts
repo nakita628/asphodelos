@@ -21,6 +21,14 @@ export function modelsOf(places: readonly Place[], root: NewExpression) {
   })
 }
 
+/** The objects of every `.model({…})` in a file, on whichever app. */
+function modelsIn({ program }: Source) {
+  return loadedIn(program).calls.flatMap(({ link: { name, args } }) => {
+    const [object] = args
+    return name === 'model' && object?.type === 'ObjectExpression' ? [object] : []
+  })
+}
+
 /** The components of the generated file that `texts` name and an app does not register. */
 export function missingFor(
   { places, other }: Pick<Merge, 'places' | 'other'>,
@@ -36,6 +44,32 @@ export function missingFor(
   return modelsOf(other.places, other.root)
     .flatMap(propertiesOf)
     .filter(({ name }) => wanted.has(name) && !known.has(name))
+}
+
+/**
+ * Why a route cannot name the components of the document that `texts` do, `undefined` where it can: the
+ * app has something else of the user by that name, or is made elsewhere and seems not to have it.
+ */
+export function unnamedFor(
+  { places, other, existing }: Pick<Merge, 'places' | 'other' | 'existing'>,
+  root: NewExpression | undefined,
+  texts: readonly string[],
+) {
+  const components = modelsOf(other.places, other.root)
+    .flatMap(propertiesOf)
+    .filter(({ name }) => texts.includes(name))
+  const objects = root ? modelsOf(places, root) : modelsIn(existing)
+  const own = new Map(objects.flatMap(propertiesOf).map((one) => [one.name, one.property.value]))
+  const imports = importsOf(existing)
+  const why = components.flatMap(({ name, property }) => {
+    const value = own.get(name)
+    if (!value) return root ? [] : [`nothing is seen to register '${name}' for it`]
+    const constant = value.type === 'Identifier' ? value.name : ''
+    const known = new Set([constant, imports.get(constant)?.name])
+    const isSame = namesIn(property.value).some((one) => known.has(one))
+    return isSame ? [] : [`its app has '${name}' for something else`]
+  })
+  return why[0]
 }
 
 /**
@@ -56,16 +90,14 @@ export function goneFrom({
     return name !== constant || targetOf(own, file, surroundings) !== written
   }
   if (from === '' || written === undefined) return []
-  return loadedIn(existing.program).calls.flatMap(({ link: { name: called, args } }) => {
-    const [object] = args
-    if (called !== 'model' || object?.type !== 'ObjectExpression') return []
-    return propertiesOf(object).flatMap(({ name, property }) => {
+  return modelsIn(existing).flatMap((object) =>
+    propertiesOf(object).flatMap(({ name, property }) => {
       const constant = `${name}Schema`
       const isOwn = property.value.type === 'Identifier' && property.value.name === constant
       const isGone = isOwn && !names.has(constant) && !isOther(constant)
       return isGone ? [{ name, constant, object, property }] : []
-    })
-  })
+    }),
+  )
 }
 
 /** The texts of properties of the generated file, and the names that they read. */

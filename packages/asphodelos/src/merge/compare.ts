@@ -2,11 +2,10 @@ import path from 'node:path'
 
 import { appOf, callsOf, mountedBy } from './app.js'
 import type { Place } from './app.js'
-import { doneAround } from './around.js'
 import { generatedApp } from './call.js'
 import { modelsOf } from './models.js'
 import { namesIn, propertiesOf } from './node.js'
-import { checksOf, refresh } from './refresh.js'
+import { refresh } from './refresh.js'
 import { importsOf, namesOf, targetOf } from './scope.js'
 import type { Roots } from './scope.js'
 import type { Source } from './syntax.js'
@@ -70,11 +69,9 @@ export function compare(existing: Source, generated: Source, file: string, proje
 export type Both = NonNullable<ReturnType<typeof compare>>
 
 /** The routes that both files have on the app itself, as the document has them. */
-function refreshedIn(both: Both, surroundings: Roots) {
+function refreshedIn(both: Both, project: Roots) {
   const files = { ...both, places: both.app?.places ?? [] }
-  const self = { path: both.file, source: both.existing }
-  const doing = doneAround(self, new Map(), surroundings)
-  return refresh(files, checksOf({ ...both, surroundings }), both.taken, doing)
+  return refresh(files, both.taken, { ...project, files: new Map() })
 }
 
 /**

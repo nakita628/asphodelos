@@ -465,7 +465,7 @@ export const items = new Elysia().use(reads)`
 
 describe('mergeSource — what a new call reads', () => {
   const generated = `import {Elysia,t} from 'elysia'
-import {PetSchema,TagSchema} from '../../components/schemas'
+import { PetSchema,TagSchema } from '../../components/schemas'
 import {ItemsModel} from './model'
 
 export const items=new Elysia().model({Pet:PetSchema,Tag:TagSchema}).get("/items",()=>{},{response:{200:'Pet'}}).put("/items",({body})=>{},{body:'Tag',response:{204:t.Void()}})
@@ -498,7 +498,7 @@ export const items = new elysia.Elysia().get("/items", list, { response })
 `
     const read = generated.replace("body:'Tag'", "body:'Tag',query:ItemsModel.putQuery")
     expect(mergeSource(existing, read)).toBe(`import * as elysia from 'elysia'
-import {PetSchema,TagSchema} from '../../components/schemas'
+import { PetSchema,TagSchema } from '../../components/schemas'
 
 import {t} from 'elysia'
 import {ItemsModel} from './model'
@@ -1229,6 +1229,88 @@ export const app=new Elysia().use(items).use(tags)
     })
   })
 
+  const ELYSIA = "import { Elysia } from 'elysia'\n"
+  const GUARD = 'guard({ query: t.Object({ key: t.String() }) })'
+  const REPLACING = 'as its own query would replace that of a guard'
+  const HIDING_QUERY = 'as its own query would hide all others from your code'
+
+  // A guard holds for all that is mounted behind it, whatever file gives it to the app.
+  it.each<[string, string, { readonly [file: string]: string }]>([
+    [
+      'a function of another file',
+      REPLACING,
+      {
+        'src/index.ts': `${ELYSIA}import { secure } from './secure'\nimport { items } from './modules/items'\nexport const app = new Elysia().use(secure).use(items)\n`,
+        'src/secure.ts': `export const secure = (app) => app.${GUARD}\n`,
+      },
+    ],
+    [
+      'a function that makes the app',
+      REPLACING,
+      {
+        'src/index.ts': `import { createApp } from './create'\nimport { items } from './modules/items'\nexport const app = createApp().use(items)\n`,
+        'src/create.ts': `${ELYSIA}export function createApp() { return new Elysia().${GUARD} }\n`,
+      },
+    ],
+    [
+      'the app that another file goes on with',
+      REPLACING,
+      {
+        'src/index.ts': `import { base } from './base'\nimport { items } from './modules/items'\nexport const app = base.use(items)\n`,
+        'src/base.ts': `${ELYSIA}export const base = new Elysia().${GUARD}\n`,
+      },
+    ],
+    [
+      'the app behind a file that passes the modules on',
+      REPLACING,
+      {
+        'src/index.ts': `${ELYSIA}import { items } from './modules'\nexport const app = new Elysia().${GUARD}.use(items)\n`,
+        'src/modules/index.ts': "export { items } from './items'\n",
+      },
+    ],
+    [
+      'the app that imports it by a call',
+      REPLACING,
+      {
+        'src/index.ts': `${ELYSIA}export const app = new Elysia().${GUARD}.use(import('./modules/items').then(({ items }) => items))\n`,
+      },
+    ],
+    [
+      'a hook that reads another one',
+      HIDING_QUERY,
+      {
+        'src/index.ts': `${ELYSIA}import { items } from './modules/items'\nimport { hasKey } from './key'\nexport const app = new Elysia().onBeforeHandle(hasKey).use(items)\n`,
+        'src/key.ts': 'export const hasKey = (context) => check(context.query.api_key)\n',
+      },
+    ],
+  ])('writes no query where %s has one', (_, why, files) => {
+    const own = 'export const items = new Elysia().get("/items", list, {detail:{}})'
+    const generated = controller('get /items').replace(
+      '{detail',
+      '{query:ItemsModel.listQuery,detail',
+    )
+    expect(merge(own, generated, files)).toStrictEqual({
+      chain: own,
+      warnings: [`[asphodelos] not updated in ${CONTROLLER}: GET /items, ${why}`],
+    })
+  })
+
+  it('writes one beside a package and what another file does for its own routes', () => {
+    const files = {
+      'src/index.ts': `${ELYSIA}import { cors } from '@elysiajs/cors'\nimport { items } from './modules/items'\nimport { tags } from './tags'\nexport const app = new Elysia().use(cors()).use(tags).use(items)\n`,
+      'src/tags.ts': `${ELYSIA}export const tags = new Elysia().${GUARD}.get('/tags', ({ query }) => query.key)\n`,
+    }
+    const own = 'export const items = new Elysia().get("/items", ({ body }) => body, {detail:{}})'
+    const generated = controller('get /items').replace(
+      '{detail',
+      '{query:ItemsModel.listQuery,detail',
+    )
+    expect(merge(own, generated, files)).toStrictEqual({
+      chain: own.replace('{detail', '{query:ItemsModel.listQuery,detail'),
+      warnings: [],
+    })
+  })
+
   it('writes any check to a stub that no code of the user is around', () => {
     const generated = controller('post /items').replace(
       '()=>{},{',
@@ -1249,7 +1331,12 @@ export const app=new Elysia().use(items).use(tags)
     [
       'a body, which the handler reads from the request',
       '.post("/items", async ({ request }) => save(await request.text()), { detail: {} })',
-      'your code reads its request, which a body check does',
+      'your code may read its request, which a body check does',
+    ],
+    [
+      'a body that a hook reads',
+      '.onBeforeHandle(async ({ request }) => verify(await request.text())).post("/items", add, { detail: {} })',
+      'your code may read its request, which a body check does',
     ],
     [
       'a check that a guard has, but the others',
@@ -1342,6 +1429,71 @@ export const app=new Elysia().use(items).use(tags)
     }
   })
 
+  // Elysia throws at two names for the parameter at one place.
+  it.each<[string, string, string, { readonly [file: string]: string }]>([
+    [
+      'a route in a condition',
+      '',
+      ".get('/:lang/debug', …) of src/index.ts calls a parameter by another name",
+      {
+        'src/index.ts': `${ELYSIA}import { items } from './modules/items'\nexport const app = new Elysia().use(items)\nif (debugging) app.get('/:lang/debug', debug)\n`,
+      },
+    ],
+    [
+      'a guard of another app of the file',
+      'const checked = new Elysia().guard({ as: "scoped", params: Lang })\n',
+      'a check of yours has the old name of a parameter',
+      {},
+    ],
+  ])('keeps the name of a parameter that %s has too', (_, front, why, files) => {
+    const own = `${front}export const items = new Elysia().get("/:lang/items", list, { detail: {} })`
+    expect(merge(own, controller('get /:locale/items'), files)).toStrictEqual({
+      chain: own,
+      warnings: [`[asphodelos] not updated in ${CONTROLLER}: GET /:locale/items, as ${why}`],
+    })
+  })
+
+  it('keeps both routes of a call where one of them cannot have another name', () => {
+    const own =
+      "const crud = new Elysia().get('/:id', read)\nexport const items = new Elysia().group('/items', (app) => app.use(crud)).group('/tags', (app) => app.use(crud)).get('/tags/:id/mine', mine)"
+    expect(merge(own, controller('get /items/:key', 'get /tags/:key'))).toStrictEqual({
+      chain: own,
+      warnings: [
+        `[asphodelos] not updated in ${CONTROLLER}: GET /items/:key, GET /tags/:key, as .get('/tags/:id/mine', …) calls a parameter by another name`,
+      ],
+    })
+  })
+
+  // Elysia throws at a name that no app registers, and takes what the user has by it.
+  it.each<[string, string, string]>([
+    [
+      'an app that a function makes',
+      "createRouter().model({ Tag: TagSchema }).post('/items', add, { body: 'Tag', detail: {} })\nconst createRouter = () => new Elysia()",
+      "nothing is seen to register 'Item' for it",
+    ],
+    [
+      'an app with a model of the user',
+      "new Elysia().model({ Tag: TagSchema, Item: Mine }).post('/items', add, { body: 'Tag', detail: {} })",
+      "its app has 'Item' for something else",
+    ],
+  ])('writes no component for %s', (_, app, why) => {
+    const own = `import { TagSchema } from '../../components/schemas'\n\nexport const items = ${app}`
+    const generated = `import {Elysia} from 'elysia'\n${COMPONENTS}\nexport const items=new Elysia().model({Item:ItemSchema}).post("/items",()=>{},{body:'Item',detail:{}})\n`
+    expect(merge(own, generated)).toStrictEqual({
+      chain: own,
+      warnings: [`[asphodelos] not updated in ${CONTROLLER}: POST /items, as ${why}`],
+    })
+  })
+
+  it('writes one for an app that a function makes where the file registers it', () => {
+    const own = `${COMPONENTS}\nconst createRouter = () => new Elysia()\nexport const items = createRouter().model({ Item: ItemSchema }).post('/items', add, { detail: {} })`
+    const generated = `import {Elysia} from 'elysia'\n${COMPONENTS}\nexport const items=new Elysia().model({Item:ItemSchema}).post("/items",()=>{},{response:{200:'Item'},detail:{}})\n`
+    expect(merge(own, generated)).toStrictEqual({
+      chain: own.replace('{ detail', "{response:{200:'Item'}, detail"),
+      warnings: [],
+    })
+  })
+
   it('says of a route in another file of the user that its checks are other ones', () => {
     const generated = controller('get /items/:id', 'put /items/:id').replaceAll(
       '{detail',
@@ -1383,7 +1535,7 @@ export const items=new Elysia().model({Tag:TagSchema}).get("/items",()=>{},{resp
     const project = { ...around({ [CONTROLLER]: existing }), components }
     const merged = mergeSource(existing, generated, CONTROLLER, project)
     expect(merged).toBe(`import { Elysia } from 'elysia'
-import {OldSchema,TagSchema} from '../../components/schemas'
+import { OldSchema,TagSchema } from '../../components/schemas'
 import { mine as MineSchema } from './mine'
 
 const isOld = Value.Check(OldSchema, {})
@@ -1414,7 +1566,7 @@ export const items = new Elysia().model({ Mine: MineSchema,Tag:TagSchema }).get(
       controller('get /items'),
     )
     expect(merged).toBe(
-      `${IMPORTS}import {ItemSchema} from '../../components/schemas'\n\n${chain('Item: ItemSchema')}\n`,
+      `${IMPORTS}import { ItemSchema } from '../../components/schemas'\n\n${chain('Item: ItemSchema')}\n`,
     )
   })
 
@@ -1439,6 +1591,36 @@ export const items = new Elysia().model({ Mine: MineSchema,Tag:TagSchema }).get(
     expect(warnings).toStrictEqual([
       "[asphodelos] not updated in src/modules/items/index.ts: GET /items, POST /old, as 'Old' in them is no component of the document any more",
     ])
+  })
+
+  it('says which guards still name one that is gone', () => {
+    const own =
+      "export const items = new Elysia().model({ Old: OldSchema }).guard({ response: { 401: 'Old' } }).group('/items', { body: 'Old' }, (app) => app.get('', list))"
+    const { warnings } = withoutOld(own, controller('get /items'))
+    expect(warnings).toStrictEqual([
+      `[asphodelos] not updated in ${CONTROLLER}: .guard(…), .group(/items, …), as 'Old' in them is no component of the document any more`,
+    ])
+  })
+
+  it('keeps the comments in the braces of an import', () => {
+    const existing = `import { Elysia } from 'elysia'
+import {
+  // the row of the list
+  ItemSchema, // as the table has it
+  OldSchema,
+} from '../../components/schemas'
+
+export const items = new Elysia().model({ Item: ItemSchema, Old: OldSchema })
+`
+    const generated = `import {Elysia} from 'elysia'
+import {ItemSchema} from '../../components/schemas'
+
+export const items=new Elysia().model({Item:ItemSchema})
+`
+    const project = around({ [CONTROLLER]: existing })
+    expect(mergeSource(existing, generated, CONTROLLER, project)).toBe(
+      existing.replace('\n  OldSchema,', '').replace(', Old: OldSchema', ''),
+    )
   })
 
   it('writes no component whose constant the file has for something else', () => {

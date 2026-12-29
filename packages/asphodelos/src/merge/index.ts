@@ -3,11 +3,12 @@ import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'o
 import { NO_SURROUNDINGS } from './call.js'
 import type { Surroundings } from './call.js'
 import { loadedIn } from './chain.js'
+import { rewriteBraces } from './object.js'
 import { warnOfGone } from './outcome.js'
-import { importsOf, isData, namesOf, targetOf } from './scope.js'
+import { importsOf, namesOf, targetOf } from './scope.js'
 import type { File, Roots } from './scope.js'
 import { statementKey } from './statement-key.js'
-import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
+import { below, blanked, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 import { editChains, isWide as tellsMore } from './update.js'
 
@@ -38,6 +39,21 @@ function importText(
   return `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
 }
 
+/** The names in the braces of an import as they stand there, `undefined` where it has none. */
+function bracesOf(source: Source, { specifiers, source: from, start }: ImportDeclaration) {
+  const items = specifiers.filter(({ type }) => type === 'ImportSpecifier')
+  const [first] = items
+  if (!first) return undefined
+  const front = blanked(source, start, first.start)
+  const behind = blanked(source, first.start, from.start)
+  return {
+    items,
+    nameOf: () => undefined,
+    start: start + front.lastIndexOf('{'),
+    end: first.start + behind.lastIndexOf('}') + 1,
+  }
+}
+
 /** The changes that take the names in `claimed` out of an import and put `added` in. */
 function editImport(
   source: Source,
@@ -47,10 +63,18 @@ function editImport(
 ): readonly Edit[] {
   const { specifiers, start } = declaration
   const kept = specifiers.filter(({ local }) => !claimed.has(local.name))
-  const isWhole = kept.length === specifiers.length
-  if (isWhole && added.length === 0) return []
-  const last = specifiers.findLast(({ type }) => type === 'ImportSpecifier')
-  if (isWhole && last) return [{ start: last.end, end: last.end, text: `,${added.join(',')}` }]
+  const gone = new Set(specifiers.filter((one) => !kept.includes(one)))
+  if (gone.size === 0 && added.length === 0) return []
+  const braces = bracesOf(source, declaration)
+  const last = braces?.items.at(-1)
+  if (gone.size === 0 && last) {
+    return [{ start: last.end, end: last.end, text: `,${added.join(',')}` }]
+  }
+  const isInBraces = [...gone].every(({ type }) => type === 'ImportSpecifier')
+  if (braces && isInBraces && gone.size < braces.items.length) {
+    const others = added.map((text) => ({ name: text, text }))
+    return rewriteBraces(source, braces, { gone, added: others }, [])
+  }
   const end = codeEnd(source, declaration)
   return [{ start, end, text: importText(source, declaration, kept, added) }]
 }
@@ -199,12 +223,12 @@ export function importedBy({ path, source }: File, project: Roots) {
   const { names, files } = loadedIn(source.program)
   const all = [names.map((name) => imported.get(name)?.from), files].flat()
   const targets = all.map((from) =>
-    from === undefined || isData(from) ? undefined : targetOf(from, path, project),
+    from === undefined ? undefined : targetOf(from, path, project),
   )
   return [...new Set(targets)].filter((target) => target !== undefined)
 }
 
 export type { Surroundings } from './call.js'
-export { moduleOf } from './scope.js'
+export { isData, moduleOf } from './scope.js'
 export type { File, Roots } from './scope.js'
 export { servedBy } from './served.js'

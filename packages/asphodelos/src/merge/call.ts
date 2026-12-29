@@ -3,7 +3,7 @@ import type { App, Calls, Place } from './app.js'
 import { routeOf } from './chain.js'
 import type { Link } from './chain.js'
 import type { Answer, Wanted } from './match.js'
-import { namesIn } from './node.js'
+import { namesIn, stringOf } from './node.js'
 import { segmentsOf } from './path.js'
 import { declarationsIn } from './scope.js'
 import type { Project } from './scope.js'
@@ -54,12 +54,13 @@ export function wantedOf(link: Link): Wanted | undefined {
     : { method, segments: segmentsOf(path) }
 }
 
-/** A generated call as a message names it: `GET /items`, or `.use(items)`. */
+/** A call as a message names it: `GET /items`, `.use(items)` or `.group(/items, …)`. */
 export function nameOf(link: Link) {
   const { method, path } = routeOf(link) ?? {}
-  return method === undefined
-    ? `.use(${namesIn(link.args).join('.')})`
-    : `${method.toUpperCase()} ${path}`
+  if (method !== undefined) return `${method.toUpperCase()} ${path}`
+  const { name, args } = link
+  if (name === 'use') return `.use(${namesIn(args).join('.')})`
+  return `.${name}(${[stringOf(args[0]) ?? [], '…'].flat().join(', ')})`
 }
 
 /** The app that a generated file declares, and its name. */

@@ -5,6 +5,8 @@ import { namesIn, propertiesOf, saidBy, stringOf, textsIn } from './node.js'
 import { rewrite } from './object.js'
 import type { Rewriting } from './object.js'
 import { segmentsOf } from './path.js'
+import { isBodyRead, isRead } from './reads.js'
+import type { Reads } from './reads.js'
 import { importsOf, targetOf } from './scope.js'
 import type { Roots } from './scope.js'
 import { textOf } from './syntax.js'
@@ -80,11 +82,18 @@ function checksIn(options: Argument | undefined) {
   return { request: own.filter(({ name }) => REQUEST.includes(name)), response, answers, byStatus }
 }
 
-/** The texts that a route has for its body and its answers, which name what an app registers. */
+export function isGuard({ name }: Link) {
+  return name === 'guard' || name === 'group'
+}
+
+/** The texts that a route or a guard has for a body and for answers, which name what an app registers. */
 export function textsOf(link: Link) {
-  const { request, response } = checksIn(writtenIn(link).options)
-  const body = request.find(({ name }) => name === 'body')?.property
-  return textsIn([body?.value, response?.value])
+  const options = isGuard(link) ? link.args : [writtenIn(link).options]
+  return options.flatMap((one) => {
+    const { request, response } = checksIn(one)
+    const body = request.find(({ name }) => name === 'body')?.property
+    return textsIn([body?.value, response?.value])
+  })
 }
 
 export function hasSpread({ properties }: ObjectExpression) {
@@ -134,31 +143,32 @@ function differing(
   }
 }
 
-/** What other code does with a request that a check of a route would change for it. */
+/** What the code around a route does with a request that a check of the route would change. */
 export type Doing = {
   /** What guards check of a request, `*` where that cannot be read. */
   readonly checked: ReadonlySet<string>
-  /** Whether nothing else reads one: no hook, no plugin of a package, no code that cannot be read. */
-  readonly isPlain: boolean
+  readonly reads: Reads
 }
 
-export const NOTHING_DONE: Doing = { checked: new Set(), isPlain: true }
+export const NOTHING_DONE: Doing = { checked: new Set(), reads: new Set() }
+
+// Those of which Elysia leaves only what a check declares.
+const HIDDEN = new Set(['query', 'headers', 'cookie'])
 
 /**
  * Why a route gets no new check of a part of a request, `undefined` where it does. Elysia takes the
- * check of the route in place of that of a guard, gives hooks only the headers and the cookies that it
- * declares, and has read the body then.
+ * check of the route in place of that of a guard, leaves the code of the user only what the check
+ * declares, and reads the body for it. What a package does is known of the headers and the cookies
+ * alone: that it may read them.
  */
-function refusalOf(
-  name: string,
-  { checked, isPlain }: Doing,
-  { isStub, isRaw }: { readonly isStub: boolean; readonly isRaw: boolean },
-) {
+function refusalOf(name: string, { checked, reads }: Doing) {
   if (checked.has(name) || checked.has('*')) return `its own ${name} would replace that of a guard`
-  const isHiding = (name === 'headers' || name === 'cookie') && !(isStub && isPlain)
-  if (isHiding) return `its own ${name} would hide all others from your code`
-  return name === 'body' && isRaw
-    ? 'your code reads its request, which a body check does'
+  const isKept = name !== 'query' && reads.has('package')
+  if (HIDDEN.has(name) && (isKept || isRead(name, reads))) {
+    return `its own ${name} would hide all others from your code`
+  }
+  return name === 'body' && isBodyRead(reads)
+    ? 'your code may read its request, which a body check does'
     : undefined
 }
 
@@ -237,8 +247,8 @@ function renamed(path: string, segments: readonly string[]) {
 export type Updated = Change & {
   /** Whether the parameters in its path have the names of the document: already, now or not. */
   readonly naming: 'same' | 'new' | 'other'
-  /** Whether it is as the generator writes one, so that no code of the user reads them there. */
-  readonly isStub: boolean
+  /** Whether code of the user may read them by their names. */
+  readonly hasReader: boolean
   /** The parts of a request that it gets a new check for. */
   readonly adds: readonly string[]
   /** Why it is not as the document has it then. */
@@ -246,16 +256,16 @@ export type Updated = Change & {
 }
 
 /** A route as it is, for a reason. */
-export function kept({ naming, isStub }: Updated, why: string): Updated {
+export function kept({ naming, hasReader }: Updated, why: string): Updated {
   const names = naming === 'same' ? naming : 'other'
-  return { edits: [], names: [], texts: [], adds: [], naming: names, isStub, why }
+  return { edits: [], names: [], texts: [], adds: [], naming: names, hasReader, why }
 }
 
 /**
  * A route that is there with what the document says of it: its checks, the names of the parameters in
  * its path, and what an empty stub is given. `segments` are those of its path in the document, without
  * what is in front of it here, `gone` the components that the document has no more, and `doing` what
- * the code around it does with a request.
+ * its code and that around it do with a request.
  *
  * One without options gets no checks. Elysia lets a hook that is behind such a route hold for it, so
  * with options it may be open where the user has a guard.
@@ -273,10 +283,9 @@ export function updateRoute(
   const text = stringOf(path) ?? ''
   const called = renamed(text, segments)
   const isObject = options?.type === 'ObjectExpression'
-  const isPlain = isObject && propertiesOf(options).every(({ name }) => OPTIONS.includes(name))
   const updated: Updated = {
     naming: called === text ? 'same' : 'new',
-    isStub: stub !== undefined && isPlain && !hasSpread(options) && doing.isPlain,
+    hasReader: isRead('params', doing.reads) || doing.reads.has('package'),
     names: [],
     texts: [],
     adds: [],
@@ -300,15 +309,9 @@ export function updateRoute(
   }
   const isNamed = called === text
   if (!isObject && isUnchecked && isNamed) return updated
-  // What the generator writes, such as a description, is no code of the user.
-  const hooks = isObject ? propertiesOf(options).filter(({ name }) => !OPTIONS.includes(name)) : []
-  const code = [handler, ...hooks.map(({ property }) => property)]
-    .map((one) => (one ? textOf(mine.source.code, one) : ''))
-    .join(' ')
-  const at = { isStub: updated.isStub, isRaw: /\brequest\b|\bparse\s*:/u.test(code) }
   const refusals = new Map(
     REQUEST.flatMap((name) => {
-      const why = refusalOf(name, doing, at)
+      const why = refusalOf(name, doing)
       return why === undefined ? [] : [[name, why] as const]
     }),
   )

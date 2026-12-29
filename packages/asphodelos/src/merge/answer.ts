@@ -42,11 +42,18 @@ function inApp<T>(route: Wanted, fronts: Around['fronts'], find: (whole: Wanted)
     .find((one) => one !== undefined)
 }
 
-/** A call that has another name for a parameter of a route, in the file itself or in the app. */
-function clashingAround(route: Wanted, { own, app, fronts, isSettled }: Around) {
+/**
+ * A call that has another name for a parameter of a route, in the file itself or in the app. `open` are
+ * those of the app whose place cannot be told.
+ */
+function clashingAround(
+  route: Wanted,
+  { own, app, fronts, isSettled }: Around,
+  open: readonly Answer[] = [],
+) {
   return (
     clashingWith(route, own.answers, isSettled) ??
-    inApp(route, fronts, (whole) => clashingWith(whole, { ...app.answers, open: [] }, isSettled))
+    inApp(route, fronts, (whole) => clashingWith(whole, { ...app.answers, open }, isSettled))
   )
 }
 
@@ -135,7 +142,7 @@ export function clashingFor(link: Link, merge: Merge) {
   if (!route) return undefined
   const around = aroundOf(merge)
   const { file, own, app } = around
-  const clashing = clashingAround(route, around)
+  const clashing = clashingAround(route, around, app.answers.open)
   if (clashing) return `${textFor(clashing, file)} calls a parameter by another name`
   const unknown = [...own.answers.open, ...app.answers.open].find(
     ({ path: at, method, link: { name } }) =>
