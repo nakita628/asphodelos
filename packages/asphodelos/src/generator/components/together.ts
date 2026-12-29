@@ -29,8 +29,10 @@ type Context = {
   readonly depth: number
   /** What is left out, each thing once. */
   readonly warnings: Set<string>
-  /** The components that were not copied because they are too deep inside other copies. */
+  /** The components not copied for where they are: too deep, or inside a copy of themselves. */
   readonly beneath: Set<string>
+  /** The schemas that are not written in place, but in the components copied there. */
+  readonly foreign: WeakSet<object>
 }
 
 // A copy inside a copy is written out along every way that leads to it, so components that all
@@ -210,15 +212,16 @@ function isObject(part: Schema) {
 }
 
 /**
- * Whether `t.Intersect` holds a value to every member of an `allOf`: objects of which none narrows
- * or requires a property that another declares.
+ * Whether `t.Intersect` holds a value to every member of an `allOf`: unions, and objects of which
+ * none narrows or requires a property that another member declares.
  */
 function isIntersection(members: readonly Member[]) {
+  const isShown = (member: Member) =>
+    isEvery(member, isObject) &&
+    isSome(member, (part) => 'properties' in part || 'additionalProperties' in part)
   return members.every(
     (member) =>
-      isEvery(member, isObject) &&
-      isSome(member, (part) => 'properties' in part || 'additionalProperties' in part) &&
-      unchecked(member, members).length === 0,
+      (isSome(member, isUnion) || isShown(member)) && unchecked(member, members).length === 0,
   )
 }
 
@@ -304,6 +307,12 @@ function split(own: Schema): readonly [keywords: Schema, rest: Schema] {
   ]
 }
 
+/** Every object in `value`, all the way down. */
+function schemasIn(value: unknown): readonly object[] {
+  if (Array.isArray(value)) return value.flatMap(schemasIn)
+  return isRecord(value) ? [value, ...Object.values(value).flatMap(schemasIn)] : []
+}
+
 // What a reference cannot carry: beside one, the generators do not read it.
 const EFFECTS = ['default', 'x-error-message', 'x-readonly'] as const
 
@@ -318,16 +327,16 @@ function copy(
   context: Context,
   conflicts: Set<string>,
 ): Schema | undefined {
-  const { within, depth } = context
+  const { within, depth, foreign } = context
   const parts = members.flatMap((member) => member.parts ?? [])
   const names = members.flatMap((member) => member.names)
   const copied = new Set(parts.flatMap(({ from }) => from))
   const isWritable =
     members.every((member) => member.parts !== undefined) &&
-    !parts.some(({ schema }) => isOpaque(schema)) &&
-    ![...copied].some((component) => within.has(component))
+    !parts.some(({ schema }) => isOpaque(schema))
   if (!isWritable) return undefined
-  if (copied.size > 0 && depth >= MAX_DEPTH) {
+  const isTooDeep = copied.size > 0 && depth >= MAX_DEPTH
+  if (isTooDeep || [...copied].some((component) => within.has(component))) {
     for (const component of copied) context.beneath.add(component)
     return undefined
   }
@@ -339,9 +348,11 @@ function copy(
     if (isSame(a, b)) return a
     if (!isRecord(a) || !isRecord(b)) return undefined
     // Each step goes further into what is written in place, or counts as another copy.
-    const isDeeper = a.$ref !== undefined && b.$ref !== undefined
+    const isDeeper = [a, b].every((side) => side.$ref !== undefined || foreign.has(side))
     const inner = { ...context, warnings: conflicts, depth: isDeeper ? depth + 1 : depth }
-    return together({ allOf: [a, b] }, inner, true)
+    const joined = together({ allOf: [a, b] }, inner, true)
+    if (isDeeper) foreign.add(joined)
+    return joined
   }
   const all = new Set([...names, ...Object.keys(own.keywords.properties ?? {})])
   const written = parts.filter(({ from }) => from.length === 0).map(({ schema }) => schema)
@@ -358,7 +369,9 @@ function copy(
     const part = { ...keywords, ...Object.fromEntries(described) }
     const typed = { ...(type === undefined ? {} : { type }), ...(nullable ? NULLABLE : {}) }
     const inner = { ...context, within: new Set([...within, ...from]), depth: depth + 1 }
-    return visitNested({ ...typed, ...part }, inner)
+    const found = visitNested({ ...typed, ...part }, inner)
+    for (const nested of Object.values(found).flatMap(schemasIn)) foreign.add(nested)
+    return found
   }
   const copies = members.flatMap((member) =>
     (member.parts ?? []).map((part) => read(part, member.components)),
@@ -538,11 +551,11 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
     isContrary(isBeside ? [first] : single, context)
   // Beside a union, keywords that render nothing by themselves are checked by nothing.
   const isIdle = unions.length > 0 && copied !== undefined && isBare(copied)
-  // A copy that is too deep to hold what a component says further inside is worse than a reference
-  // to the component, where an intersection holds a value to all that is written here.
-  const isTooDeep = beneath.size > 0 && !keywords && !isBeside && isIntersection(others)
-  if (!copied || !isTooDeep) for (const component of beneath) context.beneath.add(component)
-  const joined = isLosing || isIdle || isTooDeep ? undefined : copied
+  // A copy that cannot hold what a component says further inside is worse than a reference to the
+  // component, where an intersection holds a value to all that is written here.
+  const isLacking = beneath.size > 0 && !keywords && !isBeside && isIntersection(others)
+  if (!copied || !isLacking) for (const component of beneath) context.beneath.add(component)
+  const joined = isLosing || isIdle || isLacking ? undefined : copied
   if (joined) for (const text of [...warnings, ...conflicts]) context.warnings.add(text)
   // The members that render anything stay where TypeBox can intersect them; one of them otherwise.
   const shown = isBeside
@@ -583,7 +596,7 @@ function visit(value: unknown, context: Context, named = false): unknown {
   if (!isRecord(value)) return value
   const node = visitNested(value, context, named)
   // The keys of a map of names (`properties`, `responses`) are no keywords.
-  return named ? node : together(node, context)
+  return named ? node : together(node, { ...context, foreign: new WeakSet() })
 }
 
 /** `node` with everything nested in it visited; `node` itself when nothing changes. */
@@ -616,6 +629,7 @@ export function applyTogether(openAPI: OpenAPI): OpenAPI {
     depth: 0,
     warnings: new Set<string>(),
     beneath: new Set<string>(),
+    foreign: new WeakSet<object>(),
   }
   // A component holds itself, so keywords beside a reference to it from inside are not joined.
   const joined = Object.entries(schemas ?? {}).map(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 
 import { joinPatterns } from '../../helper/pattern.js'
+import type { Schema } from '../../openapi/index.js'
 import { mockName, schemaToFaker } from './index.js'
 
 describe('schemaToFaker — primitives', () => {
@@ -139,6 +140,27 @@ describe('schemaToFaker — composites', () => {
         required: ['x'],
       }),
     ).toBe('{ ...mockA(), x: faker.number.int({ min: 1, max: 1000 }) }')
+  })
+
+  // Spread into an object, a string is an object of its characters.
+  it.each<[string, readonly Schema[], string]>([
+    [
+      'the scalar beside a union',
+      [{ anyOf: [{ type: 'string' }, { type: 'null' }] }, { type: 'string', maxLength: 3 }],
+      'faker.string.alpha({ length: { min: 3, max: 3 } })',
+    ],
+    [
+      'the literals beside a scalar',
+      [{ type: 'string' }, { oneOf: [{ enum: ['a'] }, { const: 'b' }] }],
+      'faker.helpers.arrayElement([faker.helpers.arrayElement(["a"] as const), "b" as const])',
+    ],
+    [
+      'one of two unions',
+      [{ anyOf: [{ type: 'null' }] }, { anyOf: [{ type: 'null' }, { type: 'array' }] }],
+      'faker.helpers.arrayElement([null])',
+    ],
+  ])('allOf without an object mocks %s', (_, allOf, expected) => {
+    expect(schemaToFaker({ allOf })).toBe(expected)
   })
 
   it('oneOf → arrayElement of variants', () => {

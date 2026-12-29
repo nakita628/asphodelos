@@ -368,33 +368,38 @@ export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Sch
     ...rest
   } = joined
   const allowed = isNullKept && types ? [...types, 'null' as const] : types
-  const isValid = (value: unknown) =>
-    isFitting(value, rest, allowed) && isOfFormat(value, rest.format)
-  const literals = listed?.filter(isValid)
+  const isValid = (value: unknown, schema: Schema = rest) =>
+    isFitting(value, schema, allowed) && isOfFormat(value, rest.format)
+  const literals = listed?.filter((value) => isValid(value))
   if (literals?.length === 0) return undefined
   // A value one part gives stays while it fits the others, and the last such value where several
-  // do. A string of a part that names its type and not the format is of no known format.
-  const isKept = (value: unknown, part: Schema) =>
+  // do.
+  const isListed = (value: unknown) => literals?.some((literal) => isSame(literal, value)) ?? true
+  // Elysia fills a default in with those of its properties, so one may lack what is required.
+  const { required: _required, ...open } = rest
+  const fallback = parts
+    .map((part) => part.default)
+    .findLast((value) => value !== undefined && isListed(value) && isValid(value, open))
+  // A string of a part that names its type and not the format is of no known format.
+  const isExample = (value: unknown, part: Schema) =>
     value !== undefined &&
+    isListed(value) &&
     isValid(value) &&
-    (literals?.some((literal) => isSame(literal, value)) ?? true) &&
     (typeof value !== 'string' ||
       part.format === rest.format ||
       isDate(rest.format) ||
       typesOf(part) === undefined)
-  const last = (key: 'default' | 'example') =>
-    parts.findLast((part) => isKept(part[key], part))?.[key]
-  const fallback = last('default')
-  const example = last('example')
+  const example = parts.findLast((part) => isExample(part.example, part))?.example
   const samples = parts
     .map((part) =>
       Array.isArray(part.examples)
-        ? part.examples.filter((value: unknown) => isKept(value, part))
+        ? part.examples.filter((value: unknown) => isExample(value, part))
         : part.examples,
     )
     .findLast((list) => (Array.isArray(list) ? list.length > 0 : list !== undefined))
   // Properties without a type are read as those of an object.
-  const inferred = joined.properties && !literals ? 'object' : undefined
+  const isObject = joined.properties !== undefined || joined.additionalProperties !== undefined
+  const inferred = isObject && !literals ? 'object' : undefined
   const [type = inferred, ...others] = types ?? []
   return {
     ...(type === undefined ? {} : { type: others.length > 0 ? [type, ...others] : type }),

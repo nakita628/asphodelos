@@ -314,6 +314,11 @@ describe('applyTogether', () => {
       [{ properties: { a: {} } }, { properties: { b: {} } }],
       ['a', 'b'],
     ],
+    [
+      'maps that name no type',
+      [{ additionalProperties: { type: 'string' } }, { additionalProperties: { minLength: 1 } }],
+      [],
+    ],
   ])('writes %s listed in an allOf as one object', (_, allOf, names) => {
     const { schema, warnings } = apply({ allOf }, { Dog: DOG, Tagged: TAGGED })
     expect(schema).not.toHaveProperty('allOf')
@@ -385,6 +390,13 @@ describe('applyTogether', () => {
       { default: 'c', example: 'b' },
     ],
     ['no example of another format', { example: '123' }, { format: 'uuid' }, {}],
+    // Elysia fills it in, so dropping one that has the format would refuse a value that has none.
+    [
+      'a default whose format cannot be told',
+      { default: 'a@b.co' },
+      { format: 'email' },
+      { default: 'a@b.co' },
+    ],
     [
       'an example that is a date',
       { example: '2020-01-01' },
@@ -452,6 +464,32 @@ describe('applyTogether', () => {
     })
     const address = schema?.properties?.customer?.properties?.address
     expect(address?.allOf?.[0]).toStrictEqual(to('Address'))
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('refers to a component whose copy would hold a copy of the schema it is in', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const author: Schema = { allOf: [to('User'), object({ role: { type: 'string' } })] }
+    const { schema, warnings } = apply(object({ text: { type: 'string' }, author }), {
+      User: object({ pinned: { ...to('It'), required: ['text'] } }),
+    })
+    expect(schema?.properties?.author).toStrictEqual(author)
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('refers to it beside a union as well', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const oneOf = [object({ cash: { type: 'boolean' } }), object({ card: { type: 'string' } })]
+    const allOf = [to('Base'), object({ total: { type: 'number' } }), { oneOf }]
+    const { schema, warnings } = apply(
+      { allOf },
+      {
+        Address: object({ floor: { ...to('Count'), maximum: 5 } }),
+        Customer: object({ address: { ...to('Address'), required: ['floor'] } }),
+        Base: object({ customer: { ...to('Customer'), required: ['address'] } }),
+      },
+    )
+    expect(schema).toStrictEqual({ allOf })
     expect(warnings).toStrictEqual([])
   })
 
@@ -626,6 +664,17 @@ describe('applyTogether', () => {
     expect(apply({ ...to('Size'), maximum: 3 }, { Size }).schema).not.toHaveProperty('examples')
     expect(apply({ ...to('Size'), maximum: 9 }, { Size }).schema?.default).toBe(8)
     expect(apply({ ...to('Count'), maximum: 5, default: 8 }).schema).not.toHaveProperty('default')
+  })
+
+  it('keeps a default that leaves the required properties to their own', () => {
+    const Theme: Schema = {
+      type: 'object',
+      required: ['theme'],
+      properties: { theme: { type: 'string', default: 'dark' } },
+    }
+    const allOf = [to('Theme'), { type: 'object', properties: { size: {} } } as const]
+    expect(apply({ allOf, default: {} }, { Theme }).schema?.default).toStrictEqual({})
+    expect(apply({ allOf, example: {} }, { Theme }).schema).not.toHaveProperty('example')
   })
 
   it('leaves out a null default where null is refused', () => {
@@ -968,6 +1017,17 @@ describe('applyTogether', () => {
     expect(warnings).toContain(
       '[asphodelos] required written with D is left out: they cannot be generated as one schema',
     )
+  })
+
+  // What another component declares with a copy of itself is no further into what is written here.
+  it('ends where two components lead back to one another through a nested allOf', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const within = object({ c: object({ a: to('S') }) })
+    const { schema } = apply(
+      { allOf: [to('S'), object({ a: { minProperties: 1 } })] },
+      { S: { allOf: [to('T')] }, T: object({ a: { allOf: [to('T'), within] }, c: to('T') }) },
+    )
+    expect(schema?.properties?.a).toHaveProperty('minProperties', 1)
   })
 
   it('reads a component once, however many ways lead to it', () => {
