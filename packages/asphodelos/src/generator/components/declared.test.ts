@@ -53,6 +53,11 @@ describe('withRequiredNames', () => {
       { properties: { id: { type: 'integer', minimum: 5, maximum: 7 } } },
     ],
     [
+      'what a pattern without a type says beside one that has it',
+      { patternProperties: { '^i': { minimum: 5 }, d$: { type: 'integer' } } },
+      { properties: { id: { type: 'integer', minimum: 5 } }, additionalProperties: true },
+    ],
+    [
       'anything where the patterns that match say nothing',
       { patternProperties: { '^i': {}, d$: {} }, additionalProperties: false },
       { properties: { id: {} } },
@@ -120,6 +125,44 @@ describe('withRequiredNames', () => {
     expect(joined({ required, allOf: [refTo('Item')] })).toStrictEqual(schema)
     expect(joined({ allOf: [refTo('Item'), { required }] })).toStrictEqual(schema)
     expect(joined({ ...refTo('Item'), required })).toStrictEqual(schema)
+  })
+
+  it('declares the names of a component that is copied for one', () => {
+    const Base: Schema = { type: 'object', required: ['x'] }
+    const other: Schema = { type: 'object', properties: { y: { type: 'string' } } }
+    const patternProperties = { '^i': refTo('Base'), d$: other }
+    const It: Schema = { type: 'object', required: ['id'], patternProperties }
+    const id: Schema = {
+      type: 'object',
+      required: ['x'],
+      properties: { y: { type: 'string' }, x: {} },
+    }
+    expect(apply({ components: { schemas: { Base, It } } })).toStrictEqual({
+      components: {
+        schemas: {
+          Base: { ...Base, properties: { x: {} }, additionalProperties: true },
+          It: { ...It, properties: { id }, additionalProperties: true },
+        },
+      },
+    })
+    // One that requires such a name of itself is copied once.
+    const Self: Schema = {
+      type: 'object',
+      required: ['id'],
+      patternProperties: { '^i': refTo('Self'), d$: { minProperties: 1 } },
+    }
+    const copy = { ...Self, minProperties: 1, additionalProperties: true }
+    expect(apply({ components: { schemas: { Self } } })).toStrictEqual({
+      components: {
+        schemas: {
+          Self: {
+            ...Self,
+            properties: { id: { ...copy, properties: { id: refTo('Self') } } },
+            additionalProperties: true,
+          },
+        },
+      },
+    })
   })
 
   // Elysia makes no date of a property that two members of an intersection declare.

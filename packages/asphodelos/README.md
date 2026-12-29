@@ -882,8 +882,9 @@ says what the value is, it is generated as `t.Not(t.Undefined(), …)`, any valu
 `t.Unknown()` passes without one. A name that an object requires and forbids, often a typo in the
 document, is named in a warning, as no value fits the object.
 
-A `patternProperties` holds for the declared and the required properties that it matches. The values
-of other keys are not held to it.
+A `patternProperties` holds for the declared and the required properties that it matches. Where a
+property and a pattern cannot be written as one schema, as beside a `oneOf`, the property stays as it
+is declared, and a warning names the two. The values of other keys are not held to a pattern.
 
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import type { OpenAPI, Schema } from '../../openapi/index.js'
+import type { OpenAPI } from '../../openapi/index.js'
 import { withPlainSchemas } from './plain.js'
 
 const NONE = { enum: [] }
@@ -51,29 +51,6 @@ describe('withPlainSchemas', () => {
         },
       },
     }
-    expect(apply(document)).toBe(document)
-  })
-
-  it('holds a declared property to each pattern that matches it', () => {
-    const properties: Schema['properties'] = { ab: { type: 'integer' }, c: { type: 'string' } }
-    const patternProperties: Schema['patternProperties'] = {
-      '^a': { minimum: 5, description: 'any of them', default: 5 },
-      b$: { maximum: 7 },
-      '^c': { title: 'Any' },
-    }
-    const schema: Schema = { type: 'object', properties, patternProperties }
-    const ab: Schema = { allOf: [{ type: 'integer' }, { minimum: 5 }, { maximum: 7 }] }
-    expect(apply({ schema })).toStrictEqual({
-      schema: { ...schema, properties: { ...properties, ab } },
-    })
-  })
-
-  it.each<[string, Schema]>([
-    ['no property matches', { properties: { a: {} }, patternProperties: { '^b': { minimum: 5 } } }],
-    ['no pattern can be read', { properties: { a: {} }, patternProperties: { '(?i)a': NONE } }],
-    ['no property is declared', { patternProperties: { '^a': { minimum: 5 } } }],
-  ])('leaves an object where %s', (_, schema) => {
-    const document = { schema }
     expect(apply(document)).toBe(document)
   })
 })
