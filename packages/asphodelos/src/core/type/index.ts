@@ -206,12 +206,14 @@ function paramsTs(
 const VALIDATION_ERROR_TS = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
 
 function makeResponseTs(operation: Operation, components: OpenAPI['components']) {
-  // A `2XX` range is one entry per status in it, as the generated route declares it.
+  // A `2XX` range is one entry per status in it, as the generated route declares it; a range
+  // with no JSON schema, which the route does not validate, has no status to type.
   const declared = expandStatusRanges(
     Object.entries(operation.responses ?? {})
       .filter(([status]) => status !== 'default')
       .map(([status, resp]) => ({ status, resp })),
-  )
+    ({ resp }) => responseContentTs(resp, components) !== 'unknown',
+  ).filter(({ status }) => !/^[1-5]XX$/iu.test(status))
   const entries = declared.map(({ status, resp }) => {
     const ts = responseContentTs(resp, components)
     return `${status}: ${ts}`

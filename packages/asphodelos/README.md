@@ -745,9 +745,10 @@ Create the app with `new Elysia({ normalize: false })` to have such a key reject
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.
 
-A response range such as `2XX` is declared for every status Elysia names in it (`200`–`208` for
-`2XX`), since Elysia validates a response by its exact status. A status the operation declares
-itself keeps its own schema.
+A response range such as `2XX` with a JSON schema is declared for every status Elysia names in it
+that carries a body (`200`–`208` without `204` and `205` for `2XX`), since Elysia validates a
+response by its exact status. A status the operation declares itself keeps its own schema, and
+`422` stays Elysia's validation error.
 
 ### Unsupported Extensions
 

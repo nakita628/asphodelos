@@ -680,7 +680,7 @@ describe('inheritPathItemParameters', () => {
 })
 
 describe('expandStatusRanges', () => {
-  it('replaces a range with the statuses Elysia names in it, keeping a declared status', () => {
+  it('replaces a range with the statuses in it that carry a body, keeping a declared status', () => {
     expect(
       expandStatusRanges([
         { status: '201', schema: 'Created' },
@@ -688,7 +688,7 @@ describe('expandStatusRanges', () => {
       ]),
     ).toStrictEqual([
       { status: '201', schema: 'Created' },
-      ...['200', '202', '203', '204', '205', '206', '207', '208'].map((status) => ({
+      ...['200', '202', '203', '206', '207', '208'].map((status) => ({
         status,
         schema: 'Ok',
       })),
@@ -705,5 +705,22 @@ describe('expandStatusRanges', () => {
       { status: 'default' },
       { status: '404' },
     ])
+  })
+
+  it("never covers 422, which answers Elysia's own validation error", () => {
+    expect(expandStatusRanges([{ status: '4XX' }]).map(({ status }) => status)).not.toContain('422')
+  })
+
+  it('adds nothing for a second spelling of the same range', () => {
+    expect(
+      expandStatusRanges([
+        { status: '2XX', schema: 'Upper' },
+        { status: '2xx', schema: 'Lower' },
+      ]).map(({ schema }) => schema),
+    ).toStrictEqual(Array.from({ length: 7 }, () => 'Upper'))
+  })
+
+  it('keeps a range that expandable turns down as it is', () => {
+    expect(expandStatusRanges([{ status: '2XX' }], () => false)).toStrictEqual([{ status: '2XX' }])
   })
 })

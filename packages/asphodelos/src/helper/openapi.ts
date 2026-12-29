@@ -252,28 +252,38 @@ export type Route = {
   callbacks?: { readonly [k: string]: unknown }
 }
 
-/** The statuses Elysia names (its `StatusMap`), which a response range is expanded into. */
-const ELYSIA_STATUSES = [
-  100, 101, 102, 103, 200, 201, 202, 203, 204, 205, 206, 207, 208, 300, 301, 302, 303, 304, 307,
-  308, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417,
-  418, 420, 421, 422, 423, 424, 425, 426, 428, 429, 431, 451, 500, 501, 502, 503, 504, 505, 506,
-  507, 508, 510, 511,
+/**
+ * The statuses Elysia names (its `StatusMap`) that a response range is expanded into. The
+ * informational statuses and those that never carry a body (204, 205, 304) are left out, since a
+ * range's body schema does not describe them, and so is 422, which answers Elysia's own validation
+ * error.
+ */
+const RANGE_STATUSES = [
+  200, 201, 202, 203, 206, 207, 208, 300, 301, 302, 303, 307, 308, 400, 401, 402, 403, 404, 405,
+  406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417, 418, 420, 421, 423, 424, 425, 426,
+  428, 429, 431, 451, 500, 501, 502, 503, 504, 505, 506, 507, 508, 510, 511,
 ] as const
 
 /**
- * Replaces a `1XX`…`5XX` response range with one entry per status in it, since Elysia validates a
+ * Replaces a `2XX`…`5XX` response range with one entry per status in it, since Elysia validates a
  * response by its exact status and reads a `'2XX'` key as no status at all. A status the operation
- * declares itself keeps its own schema; the range covers the statuses Elysia names. The generated
- * types expand it the same way.
+ * declares itself keeps its own schema, and a second spelling of a range (`2xx` beside `2XX`) adds
+ * nothing. A range `expandable` turns down is kept as it is. The generated types expand it the
+ * same way.
  */
-export function expandStatusRanges<T extends { readonly status: string }>(entries: readonly T[]) {
-  const declared = new Set(entries.map((entry) => entry.status))
+export function expandStatusRanges<T extends { readonly status: string }>(
+  entries: readonly T[],
+  expandable: (entry: T) => boolean = () => true,
+) {
+  const taken = new Set(entries.map((entry) => entry.status))
   return entries.flatMap((entry) => {
     const range = /^([1-5])XX$/iu.exec(entry.status)?.[1]
-    if (range === undefined) return [entry]
+    if (range === undefined || !expandable(entry)) return [entry]
     const expanded: T[] = []
-    for (const status of ELYSIA_STATUSES.map(String)) {
-      if (status.startsWith(range) && !declared.has(status)) expanded.push({ ...entry, status })
+    for (const status of RANGE_STATUSES.map(String)) {
+      if (!status.startsWith(range) || taken.has(status)) continue
+      taken.add(status)
+      expanded.push({ ...entry, status })
     }
     return expanded
   })
@@ -337,7 +347,12 @@ export function makeRoute(
     headersRef: headers ? synth('Headers') : undefined,
     cookieRef: cookie ? synth('Cookie') : undefined,
     bodyRef: body.ref ?? (body.inline ? synth('Body') : undefined),
-    responses: expandStatusRanges(responsesAndInline.map((item) => item.entry)),
+    // A range with no JSON schema is left as Elysia ignores it, rather than refusing every body
+    // in it as void.
+    responses: expandStatusRanges(
+      responsesAndInline.map((item) => item.entry),
+      (entry) => entry.schema.kind === 'ref',
+    ),
     security,
     callbacks:
       operation.callbacks && Object.keys(operation.callbacks).length > 0
