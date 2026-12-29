@@ -118,6 +118,78 @@ describe('withRequiredNames', () => {
     }
   })
 
+  // Elysia removes a key that an object says nothing of before the check of the others.
+  it('declares the names that others depend on where they would be removed', () => {
+    const more: Schema = { allOf: [{ type: 'object', properties: { e: {} } }] }
+    const dependent: Schema = {
+      type: 'object',
+      dependentRequired: { a: ['b'] },
+      dependentSchemas: { c: { type: 'object', required: ['d'], properties: { d: {} } }, f: more },
+    }
+    const names = { a: {}, b: {}, c: {}, d: {}, e: {}, f: {} }
+    const some: Schema = { ...dependent, properties: { b: { type: 'string' } } }
+    expect(apply({ schema: some })).toStrictEqual({
+      schema: { ...some, properties: { ...names, b: { type: 'string' } } },
+    })
+    for (const schema of [
+      dependent,
+      { ...some, additionalProperties: true },
+      { ...some, additionalProperties: { type: 'integer' } },
+      { ...some, additionalProperties: false },
+    ]) {
+      const document = { schema }
+      expect(apply(document)).toBe(document)
+    }
+  })
+
+  it('declares what a dependent schema evaluates beside unevaluatedProperties', () => {
+    const b: Schema = { type: 'string' }
+    const one: Schema = { type: 'object', properties: { b }, required: ['b'] }
+    for (const unevaluatedProperties of [false, { type: 'integer' }] as const) {
+      const object: Schema = {
+        type: 'object',
+        properties: { a: b },
+        dependentRequired: { a: ['c'] },
+        dependentSchemas: { a: one },
+        unevaluatedProperties,
+      }
+      expect(apply({ schema: object })).toStrictEqual({
+        schema: {
+          ...object,
+          properties: {
+            a: b,
+            b: {},
+            // Nothing evaluates this one.
+            ...(unevaluatedProperties === false ? {} : { c: unevaluatedProperties }),
+          },
+        },
+      })
+    }
+  })
+
+  // A component is copied for the check, and its own names are declared there too.
+  it('declares what a dependent schema requires, and says nothing of a date in it', () => {
+    const Day: Schema = { type: 'string', format: 'date' }
+    const Dated: Schema = {
+      type: 'object',
+      properties: { day: { type: 'string', minLength: 3 } },
+      required: ['b'],
+    }
+    const object: Schema = {
+      type: 'object',
+      properties: { day: refTo('Day'), a: {} },
+      dependentSchemas: { a: refTo('Dated') },
+    }
+    const { schema } = apply({ schema: object, components: { schemas: { Day, Dated } } }) as {
+      readonly schema: Schema
+    }
+    expect(schema).toStrictEqual({
+      ...object,
+      properties: { ...object.properties, b: {} },
+      dependentSchemas: { a: { ...Dated, properties: { day: {}, b: {} } } },
+    })
+  })
+
   // An object without a property keeps any key, one with a property only those that it declares.
   it('declares the names of an allOf once it is one object', () => {
     const Base: Schema = { type: 'object', required: ['id'] }

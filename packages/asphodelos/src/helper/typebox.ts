@@ -1,6 +1,7 @@
 import type { TypeboxCtx } from '../generator/typebox/index.js'
 import type { Schema } from '../openapi/index.js'
-import { regExpCode } from './pattern.js'
+import { flagsOf, regExpCode } from './pattern.js'
+import { refSchemaName } from './schema.js'
 
 const RAW = Symbol.for('asphodelos.options.raw')
 type Raw = { readonly [RAW]: true; readonly expr: string }
@@ -300,7 +301,7 @@ export function transformWrap(
   renderSubSchema?: (sub: Schema) => string,
 ) {
   const sections: readonly (Section | null)[] = [
-    propertyNamesSection(schema),
+    propertyNamesSection(schema, renderSubSchema),
     patternPropertiesSection(schema),
     dependentRequiredSection(schema),
     dependentSchemasSection(schema, renderSubSchema),
@@ -316,26 +317,36 @@ export function transformWrap(
 
 type Section = { readonly prelude: readonly string[]; readonly check: string }
 
-function propertyNamesSection(schema: Schema): Section | null {
-  const message = schema['x-propertyNames-message']
-  if (message === undefined) return null
-  const pattern = schema.propertyNames?.pattern
-  if (typeof pattern === 'string') {
+/** The error that a check throws: with the text of the document, or else with one of its own. */
+function thrown(message: string | undefined, expected: string) {
+  return `throw new Error(${JSON.stringify(message ?? expected)})`
+}
+
+function propertyNamesSection(
+  schema: Schema,
+  renderSubSchema?: (sub: Schema) => string,
+): Section | null {
+  // A name is a string, whatever else is said of it.
+  const { type: _type, ...names } = schema.propertyNames ?? {}
+  const keywords = Object.keys(names)
+  if (keywords.length === 0) return null
+  const error = thrown(
+    schema['x-propertyNames-message'],
+    `Expected property names that fit ${refSchemaName(schema.propertyNames) ?? JSON.stringify(names)}`,
+  )
+  // One that JavaScript cannot read is left out of the schema of a name, with a warning.
+  const isPattern = names.pattern !== undefined && flagsOf(names.pattern) !== undefined
+  if (names.pattern !== undefined && isPattern && keywords.length === 1) {
     return {
-      prelude: [`const propNamesRe=${regExpCode(pattern)}`],
-      check: `for(const k of Object.keys(v)){if(!propNamesRe.test(k))throw new Error(${JSON.stringify(message)})}`,
+      prelude: [`const propNamesRe=${regExpCode(names.pattern)}`],
+      check: `for(const k of Object.keys(v)){if(!propNamesRe.test(k))${error}}`,
     }
   }
-  if (schema.propertyNames !== undefined) {
-    const unsupported = Object.keys(schema.propertyNames).filter((k) => k !== 'pattern')
-    if (unsupported.length > 0) {
-      console.warn(
-        `[asphodelos] x-propertyNames-message: only \`pattern\` is enforced via transform; ` +
-          `ignoring ${unsupported.map((k) => `\`${k}\``).join(', ')} on propertyNames`,
-      )
-    }
+  if (!renderSubSchema) return null
+  return {
+    prelude: [`const propNames=${renderSubSchema({ ...names, type: 'string' })}`],
+    check: `for(const k of Object.keys(v)){if(!Value.Check(propNames,k))${error}}`,
   }
-  return null
 }
 
 function patternPropertiesSection(schema: Schema): Section | null {
@@ -360,28 +371,43 @@ function patternPropertiesSection(schema: Schema): Section | null {
   }
 }
 
+/** The names in a text: `'a', 'b'`. */
+function quoted(names: readonly string[]) {
+  return names.map((name) => `'${name}'`).join(', ')
+}
+
+/**
+ * The code that tells whether an object was sent with `name`. Elysia fills in a default before the
+ * check, so a property that has it asks for nothing.
+ */
+function sent(name: string, { properties }: Schema) {
+  const key = JSON.stringify(name)
+  const fallback = properties?.[name]?.default
+  if (fallback === undefined) return `${key} in v`
+  return `${key} in v&&(v[${key}] as unknown)!==${JSON.stringify(fallback)}`
+}
+
+/** The check that an object has `names` too where `isSent`, `null` where there are none. */
+function requiring(trigger: string, names: readonly string[], isSent: string, message?: string) {
+  const missing = names.map((name) => `!(${JSON.stringify(name)} in v)`).join('||')
+  const error = thrown(message, `Expected ${quoted(names)} beside '${trigger}'`)
+  return missing ? `if(${isSent}&&(${missing}))${error}` : null
+}
+
 function dependentRequiredSection(schema: Schema): Section | null {
-  const message = schema['x-dependentRequired-message']
-  const map = schema.dependentRequired
-  if (message === undefined || !map || Object.keys(map).length === 0) return null
-  const emptyEntries = Object.entries(map)
-    .filter(([, requiredKeys]) => requiredKeys.length === 0)
-    .map(([trigger]) => trigger)
+  const entries = Object.entries(schema.dependentRequired ?? {})
+  const emptyEntries = entries.filter(([, names]) => names.length === 0).map(([trigger]) => trigger)
   if (emptyEntries.length > 0) {
     console.warn(
-      `[asphodelos] x-dependentRequired-message: dependentRequired entries with empty ` +
+      `[asphodelos] dependentRequired entries with empty ` +
         `arrays are silently skipped — ${emptyEntries.map((trigger) => `\`${trigger}\``).join(', ')} ` +
         `produce no runtime check. Add at least one required key or remove the entry.`,
     )
   }
-  const check = Object.entries(map)
-    .map(([trigger, requiredKeys]) => {
-      const triggerJson = JSON.stringify(trigger)
-      const missing = requiredKeys.map((k) => `!(${JSON.stringify(k)} in v)`).join('||')
-      return missing
-        ? `if(${triggerJson} in v&&(${missing}))throw new Error(${JSON.stringify(message)})`
-        : null
-    })
+  const check = entries
+    .map(([trigger, names]) =>
+      requiring(trigger, names, sent(trigger, schema), schema['x-dependentRequired-message']),
+    )
     .filter((s): s is string => s !== null)
     .join(';')
   return check ? { prelude: [], check } : null
@@ -392,15 +418,15 @@ function dependentSchemasSection(
   renderSubSchema?: (sub: Schema) => string,
 ): Section | null {
   const message = schema['x-dependentSchemas-message']
-  const map = schema.dependentSchemas
-  if (message === undefined || !map || Object.keys(map).length === 0) return null
+  const entries = Object.entries(schema.dependentSchemas ?? {})
+  if (entries.length === 0) return null
   if (renderSubSchema) {
-    for (const [trigger, sub] of Object.entries(map)) {
+    for (const [trigger, sub] of entries) {
       if (sub.additionalProperties === false) {
         const declared = Object.keys(sub.properties ?? {})
         if (!declared.includes(trigger)) {
           console.warn(
-            `[asphodelos] x-dependentSchemas-message: sub-schema for \`${trigger}\` has ` +
+            `[asphodelos] dependentSchemas: sub-schema for \`${trigger}\` has ` +
               `\`additionalProperties: false\` but does not list \`${trigger}\` in its ` +
               `properties. Per JSON Schema spec the dependent schema applies to the ` +
               `whole instance, so the trigger key itself is rejected as unexpected — ` +
@@ -411,9 +437,9 @@ function dependentSchemasSection(
         }
       }
       const subType = sub.type
-      if (subType !== undefined && subType !== 'object') {
+      if (subType !== undefined && ![subType].flat().includes('object')) {
         console.warn(
-          `[asphodelos] x-dependentSchemas-message: sub-schema for \`${trigger}\` has ` +
+          `[asphodelos] dependentSchemas: sub-schema for \`${trigger}\` has ` +
             `\`type: ${typeof subType === 'string' ? subType : JSON.stringify(subType)}\` — ` +
             `non-object sub-schemas can't match the parent object at runtime so every ` +
             `payload will fail. dependentSchemas applies to the whole instance; the ` +
@@ -421,31 +447,32 @@ function dependentSchemasSection(
         )
       }
     }
-    const subsLit = Object.entries(map)
+    const subsLit = entries
       .map(([trigger, sub]) => `${JSON.stringify(trigger)}:${renderSubSchema(sub)}`)
       .join(',')
-    const check = Object.keys(map)
-      .map(
-        (trigger) =>
-          `if(${JSON.stringify(trigger)} in v&&!Value.Check(depSubs[${JSON.stringify(trigger)}],v))throw new Error(${JSON.stringify(message)})`,
-      )
+    const check = entries
+      .map(([trigger]) => {
+        const key = JSON.stringify(trigger)
+        const error = thrown(message, `Expected what '${trigger}' depends on beside it`)
+        return `if(${sent(trigger, schema)}&&!Value.Check(depSubs[${key}],v))${error}`
+      })
       .join(';')
     return { prelude: [`const depSubs={${subsLit}}`], check }
   }
   console.warn(
-    `[asphodelos] x-dependentSchemas-message: deep enforcement requires a renderSubSchema ` +
+    `[asphodelos] dependentSchemas: deep enforcement requires a renderSubSchema ` +
       `callback. Falling back to shallow \`required[]\`-only check; nested constraints in ` +
       `dependent sub-schemas (pattern, enum, …) will not be enforced at runtime.`,
   )
-  const check = Object.entries(map)
-    .map(([trigger, sub]) => {
-      const triggerJson = JSON.stringify(trigger)
-      const requiredKeys = Array.isArray(sub.required) ? sub.required : []
-      const missing = requiredKeys.map((k) => `!(${JSON.stringify(k)} in v)`).join('||')
-      return missing
-        ? `if(${triggerJson} in v&&(${missing}))throw new Error(${JSON.stringify(message)})`
-        : null
-    })
+  const check = entries
+    .map(([trigger, sub]) =>
+      requiring(
+        trigger,
+        Array.isArray(sub.required) ? sub.required : [],
+        sent(trigger, schema),
+        message,
+      ),
+    )
     .filter((s): s is string => s !== null)
     .join(';')
   return check ? { prelude: [], check } : null

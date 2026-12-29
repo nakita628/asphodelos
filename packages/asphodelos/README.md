@@ -914,6 +914,21 @@ are of a text, a number or a boolean: the two are written as one schema. Any oth
 it is declared, and a warning names the pattern that is left out for it. The values of other keys are
 not held to a pattern.
 
+`propertyNames`, `dependentRequired` and `dependentSchemas` are checked by a `t.Transform` around the
+object as a request is read, with the text of the `x-…-message` or one of their own. A name is a text,
+so an `enum` of numbers takes them as they are spelled. These are left out with a warning, as a valid
+request would be refused there:
+
+- the checks of an object in an intersection, and of one in a union where another object may fit
+- a `not` with such a check in it, and a check inside of another one
+- what depends on a property that gets its default from a component, as Elysia fills it in before
+- what a `dependentSchemas` says of a property that is a date, an object or a list or has a default, as
+  Elysia has read it by then
+
+A property that has its own default asks for nothing. A response is not held to these checks, and
+neither is an object in a map or in a tuple where nothing else in the body is converted, as Elysia looks
+for no transform there.
+
 A `multipleOf` is checked where a binary number holds it: a whole number, or a fraction of halves such
 as `0.25`. One such as `0.01` is left out with a warning. TypeBox compares the remainder with zero,
 which it is not even for `0.3` and `0.1`, so it would refuse valid numbers. A `not` with such a step in
