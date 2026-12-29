@@ -346,12 +346,8 @@ describe('applyTogether', () => {
     }
     const extended = (own: Schema) => {
       const schemas = { Pet: { ...SCHEMAS.Pet, ...said }, Dog: DOG }
-      const {
-        type: _type,
-        required: _required,
-        properties,
-        ...rest
-      } = apply({ allOf: [to('Pet'), own] }, schemas).schema as Schema
+      const { schema } = apply({ allOf: [to('Pet'), own] }, schemas)
+      const { type: _type, required: _required, properties, ...rest } = schema ?? {}
       expect(properties).toHaveProperty('name')
       return rest
     }
