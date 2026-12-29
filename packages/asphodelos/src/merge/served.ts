@@ -1,8 +1,8 @@
-import type { Node } from 'oxc-parser'
+import type { Node, Statement } from 'oxc-parser'
 
 import { belowOf, chainsOn, isElysia, placesIn, prefixOf, returnedBy, rootOf } from './app.js'
 import type { Place } from './app.js'
-import { chainOf, givenTo, loadedIn, routeOf } from './chain.js'
+import { chainOf, loadedIn, mountable, routeOf } from './chain.js'
 import type { Link, Route } from './chain.js'
 import { answersOf } from './match.js'
 import type { Answer, Answers } from './match.js'
@@ -67,6 +67,17 @@ function namesOn({ program }: Source, isOn: (node: Node) => boolean): ReadonlySe
   return new Set(names.map(([name]) => name))
 }
 
+/** The function that a statement gives one of `names` to, `register(app)`. */
+function givenTo(statement: Statement, names: ReadonlySet<string>) {
+  if (statement.type !== 'ExpressionStatement') return undefined
+  const { expression } = statement
+  if (expression.type !== 'CallExpression') return undefined
+  const { callee, arguments: args } = expression
+  const [first] = args
+  const isGiven = first?.type === 'Identifier' && names.has(first.name)
+  return isGiven && callee.type === 'Identifier' ? callee.name : undefined
+}
+
 /**
  * What the app that a file exports as `name` serves. It is followed through the constants, the
  * functions and the files that it is made of. A call whose place cannot be told, in a loop or in a
@@ -107,7 +118,7 @@ export function servedBy(project: Project, file: File, name: string): Served {
       const route = routeOf(link)
       if (route) answer(at, link, route, one)
       const isMounting = ['use', 'guard', 'group'].includes(link.name ?? '')
-      for (const node of givenTo(link)) {
+      for (const node of mountable(link)) {
         // The calls in a function that is written there have places of their own.
         if (isMounting && !isFunction(node)) serve({ file: at, node }, belowOf(one), isGiven)
         else rest.push({ file: at, node })
@@ -137,11 +148,17 @@ export function servedBy(project: Project, file: File, name: string): Served {
         [...chains].flatMap((one) => placesIn(one, below)),
         isGiven,
       )
-      // A loop, a condition or a function that is given the app may add more to it.
       const names = namesOn(source, isOn)
       for (const statement of source.program.body) {
-        const isRead = namesIn(statement).some((one) => names.has(one))
-        if (isRead) rest.push({ file: at, node: statement })
+        if (!namesIn(statement).some((one) => names.has(one))) continue
+        // `register(app)` adds what the function writes on it, a loop or a condition may add more.
+        const register = givenTo(statement, names)
+        if (register !== undefined) {
+          follow(lookUp(look, at, register), (given) => {
+            serve(given, below.front, true)
+          })
+        }
+        rest.push({ file: at, node: statement })
       }
     } else if (isFunction(root)) {
       place(at, placesIn(root, { front, root: undefined }), true)

@@ -204,6 +204,16 @@ describe('mergeSource — routes that are new in the document', () => {
     expect(merge(chain, controller(route))).toStrictEqual({ chain, warnings: [] })
   })
 
+  // Of `/items` and `/items/` Elysia answers the one that is registered first.
+  it('writes a route as a function has the others that is given the app', () => {
+    const add = "const add = (app) => { app.get('/', list) }"
+    const chain = `${add}\nexport const items = new Elysia({ prefix: '/items' })\nadd(items)`
+    expect(merge(chain, controller('get /items', 'post /items'))).toStrictEqual({
+      chain: chain.replace("app.get('/', list)", `app.get('/', list).post("/",()=>{},{detail:{}})`),
+      warnings: [],
+    })
+  })
+
   // Elysia answers with the last registration of a route, so a stub could replace a handler.
   it.each<[string, string, string]>([
     [
@@ -237,8 +247,8 @@ describe('mergeSource — routes that are new in the document', () => {
       ".get('/tags', …) may answer already",
     ],
     [
-      'a function that is given the app',
-      "const add = (app) => app.get('/items/tags', list)\nexport const items = new Elysia()\nadd(items)",
+      'a function that is given the app under a condition',
+      "const add = (app) => app.get('/items/tags', list)\nexport const items = new Elysia()\nif (dev) add(items)",
       ".get('/items/tags', …) may answer already",
     ],
     [

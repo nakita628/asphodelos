@@ -46,7 +46,7 @@ export function chainOf(code: Node): Chain {
 }
 
 /** What a call on an app may mount of its arguments: no handler, no value and no hook of a guard. */
-export function givenTo({ name, args }: Link): readonly Argument[] {
+export function mountable({ name, args }: Link): readonly Argument[] {
   if (name === undefined) return args.length > 1 ? [] : args
   if (METHODS.has(name) || OTHERS.test(name)) return []
   const isAround = name === 'guard' || name === 'group'
@@ -84,7 +84,7 @@ export function loadedIn(code: unknown): Loaded {
       visit(root)
       for (const link of links) {
         calls.push({ link, root })
-        visit(givenTo(link))
+        visit(mountable(link))
       }
     } else {
       for (const part of partsOf(node)) visit(part)
