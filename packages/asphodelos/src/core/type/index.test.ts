@@ -519,6 +519,24 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     expect(appType).not.toMatch(/\b200:|XX/u)
   })
 
+  it('expands a range whose JSON schema has no shape, as the route does', () => {
+    const openAPI: OpenAPI = {
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: {
+        '/items': {
+          get: {
+            operationId: 'listItems',
+            responses: {
+              '2XX': { description: 'Any', content: { 'application/json': { schema: {} } } },
+            },
+          },
+        },
+      },
+    }
+    expect(makeAppType(openAPI).appType).toContain('response: { 200: unknown; 201: unknown; ')
+  })
+
   it('prepends prefix segments to every route key', () => {
     const openAPI: OpenAPI = {
       openapi: '3.1.0',

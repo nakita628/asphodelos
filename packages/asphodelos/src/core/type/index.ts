@@ -121,14 +121,21 @@ function pathToKeys(pathStr: string) {
     .filter((s) => s.length > 0)
 }
 
-function responseContentTs(resp: Responses, components: OpenAPI['components']) {
+/** The schema of a response's JSON content, through a `$ref` to a component response. */
+function responseJsonSchema(
+  resp: Responses,
+  components: OpenAPI['components'],
+): Schema | undefined {
   if (isStringRef(resp) && resp.$ref) {
     const name = resp.$ref.split('/').pop()
     const resolved = name ? components?.responses?.[decodeURIComponent(name)] : undefined
-    if (!resolved) return 'unknown'
-    return responseContentTs(resolved, components)
+    return resolved ? responseJsonSchema(resolved, components) : undefined
   }
-  const schema = jsonResponseSchema(resp.content)
+  return jsonResponseSchema(resp.content)
+}
+
+function responseContentTs(resp: Responses, components: OpenAPI['components']) {
+  const schema = responseJsonSchema(resp, components)
   if (!schema) return 'unknown'
   return schemaToTs(schema)
 }
@@ -212,7 +219,7 @@ function makeResponseTs(operation: Operation, components: OpenAPI['components'])
     Object.entries(operation.responses ?? {})
       .filter(([status]) => status !== 'default')
       .map(([status, resp]) => ({ status, resp })),
-    ({ resp }) => responseContentTs(resp, components) !== 'unknown',
+    ({ resp }) => responseJsonSchema(resp, components) !== undefined,
   ).filter(({ status }) => !/^[1-5]XX$/iu.test(status))
   const entries = declared.map(({ status, resp }) => {
     const ts = responseContentTs(resp, components)
