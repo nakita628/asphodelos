@@ -1335,6 +1335,48 @@ describe('keys an object does not declare', () => {
   })
 })
 
+describe('a constant that is an object', () => {
+  const built = generateOnce(
+    checkDocument([
+      { key: 'const', schema: { const: { x: 1, in: { y: [2] } } } },
+      {
+        key: 'enum',
+        schema: {
+          enum: [{ x: 1 }, { x: 1, in: { y: 2 } }, 'none'] as unknown as readonly string[],
+        },
+      },
+    ]),
+  )
+  const constant = { x: 1, in: { y: [2] } }
+
+  // By default Elysia removes the keys that an object does not declare before it validates.
+  it.each<[string, unknown, unknown, number]>([
+    ['const', constant, constant, 200],
+    ['const', { x: 1 }, undefined, 422],
+    ['const', { ...constant, x: 2 }, undefined, 422],
+    ['const', { ...constant, z: 3 }, constant, 422],
+    ['const', { x: 1, in: { y: [2], z: 3 } }, constant, 422],
+    ['enum', { x: 1 }, { x: 1 }, 200],
+    ['enum', { x: 1, z: 3 }, { x: 1 }, 422],
+    ['enum', { x: 1, in: { y: 2, z: 3 } }, { x: 1, in: { y: 2 } }, 422],
+  ])('of an %s reads %j as %j, and answers %i as it is sent', async (key, body, read, asSent) => {
+    const { dir } = await built()
+    const all: { readonly [name: string]: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = all[key === 'const' ? 'ConstInputSchema' : 'EnumInputSchema']
+    const send = (config: { readonly normalize?: false }) =>
+      new Elysia(config)
+        .post('/', (context) => ({ read: context.body }), { body: schema })
+        .handle(jsonRequest('/', body))
+    const response = await send({})
+    const answer = (await response.json()) as { readonly read?: unknown }
+    expect(answer.read).toStrictEqual(read)
+    expect(response.status).toBe(read === undefined ? 422 : 200)
+    expect((await send({ normalize: false })).status).toBe(asSent)
+  })
+})
+
 describe('response status range', () => {
   const built = generateOnce(STATUS_RANGE_DOCUMENT)
 

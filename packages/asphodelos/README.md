@@ -837,8 +837,8 @@ no property at all, as `{ type: object }`. Elysia copies such an object with all
 return plain data there: the `toJSON` of a class instance is not called, and what that hides would be
 in the reply. In a `oneOf` or an `anyOf` such an object takes what another branch declares too, and a
 date of that branch stays text. An `additionalProperties: false` object never sees an extra key and
-drops it instead of rejecting it. Create the app with `new Elysia({ normalize: false })` to have such
-a key rejected.
+drops it instead of rejecting it, and so does an object that is a `const` or a member of an `enum`.
+Create the app with `new Elysia({ normalize: false })` to have such a key rejected.
 
 A `oneOf` is generated as `t.Union`, as an `anyOf` is, so a value is not refused for matching more
 than one of its branches. A check for exactly one would refuse valid values: by default the

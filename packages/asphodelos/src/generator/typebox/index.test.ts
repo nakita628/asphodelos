@@ -163,7 +163,9 @@ describe('typebox', () => {
     expect(typebox({ const: [1, 2, 3] as unknown })).toBe(
       't.Tuple([t.Literal(1),t.Literal(2),t.Literal(3)])',
     )
-    expect(typebox({ const: { key: 'value' } })).toBe('t.Object({"key":t.Literal("value")})')
+    expect(typebox({ const: { key: 'value' } })).toBe(
+      't.Object({"key":t.Literal("value")},{additionalProperties:false})',
+    )
   })
 
   it('leaves out a not whose pattern JavaScript cannot read, which would refuse any string', () => {
@@ -2332,7 +2334,7 @@ describe('typebox: enum → t.UnionEnum', () => {
 
   it('round-trip: enum with object member emits a structural t.Object literal', () => {
     expect(typebox({ enum: ['a', { x: 1 }] as unknown as (string | number | null)[] })).toBe(
-      't.Union([t.Literal("a"),t.Object({"x":t.Literal(1)})])',
+      't.Union([t.Literal("a"),t.Object({"x":t.Literal(1)},{additionalProperties:false})])',
     )
   })
 
