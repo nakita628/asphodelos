@@ -95,12 +95,18 @@ export function expressionsOf({ program }: Source) {
   })
 }
 
-/** The names that a file declares itself. */
+/** The names that a file has for values of its own, also those that it only exports them as. */
 export function declaredIn({ program }: Source) {
   return program.body.flatMap((statement) => {
+    if (statement.type === 'ExportNamedDeclaration' && statement.declaration === null) {
+      return statement.specifiers.flatMap(({ exported }) => namesIn(exported))
+    }
     const node = declarationOf(statement)
-    if (node.type !== 'VariableDeclaration') return 'id' in node ? namesIn(node.id) : []
-    return node.declarations.flatMap(({ id }) => namesIn(id))
+    if (node.type === 'VariableDeclaration')
+      return node.declarations.flatMap(({ id }) => namesIn(id))
+    return node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration'
+      ? namesIn(node.id)
+      : []
   })
 }
 

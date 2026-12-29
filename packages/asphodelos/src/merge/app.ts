@@ -15,7 +15,13 @@ import { textOf } from './syntax.js'
 import type { Source } from './syntax.js'
 
 /** A call of an app with where it stands: the end of its chain, and what is in front of its path. */
-type Place = { readonly link: Link; readonly chainEnd: number; readonly prefix: string }
+export type Place = {
+  readonly link: Link
+  readonly chainEnd: number
+  readonly prefix: string
+  /** The `.guard(…)` or `.group(…)` that it is written in. */
+  readonly parent?: Place
+}
 
 /** The `Elysia` that a file declares, with every call that is made on it as the file is loaded. */
 export type App = {
@@ -53,9 +59,10 @@ export function prefixOf({ arguments: [options] }: NewExpression) {
   return prefix ? stringOf(prefix.property.value) : ''
 }
 
-/** Where more can be written to a chain: in front of a `.listen(…)`, as it starts what is there. */
+/** Where more can be written to a chain: in front of what starts or compiles it as it is there. */
 function endOfChain({ root, links }: ReturnType<typeof chainOf>) {
-  return links.find(({ name }) => name === 'listen')?.start ?? links.at(-1)?.end ?? root.end
+  const last = links.find(({ name }) => name === 'listen' || name === 'compile')
+  return last?.start ?? links.at(-1)?.end ?? root.end
 }
 
 /** What a function returns or calls of the chain it is given: `(app) => app.get('/items', …)`. */
@@ -76,15 +83,15 @@ function chainsIn(node: Argument): readonly Expression[] {
 }
 
 /** Every call of a chain, and of the chains in its `.guard(…)`, `.group(…)` and `.use(…)`. */
-function placesIn(expression: Expression, prefix: string): readonly Place[] {
+function placesIn(expression: Expression, prefix: string, parent?: Place): readonly Place[] {
   const chain = chainOf(expression)
   const chainEnd = endOfChain(chain)
   return chain.links.flatMap((link) => {
+    const place: Place = { link, chainEnd, prefix, ...(parent ? { parent } : {}) }
     const path = link.name === 'group' ? stringOf(link.args[0]) : ''
     const isNested = ['group', 'guard', 'use'].includes(link.name ?? '') && path !== undefined
     const inner = isNested ? link.args.flatMap(chainsIn) : []
-    const places = inner.flatMap((one) => placesIn(one, `${prefix}/${path}`))
-    return [[{ link, chainEnd, prefix }], places].flat()
+    return [[place], inner.flatMap((one) => placesIn(one, `${prefix}/${path}`, place))].flat()
   })
 }
 
@@ -118,5 +125,6 @@ export function callsOf(source: Source, app: App | undefined): Calls {
     const whole = [...(segmentsOf(prefix) ?? []), ...segments]
     return [[`${method} ${whole.map(unnamed).join('/')}`, place]]
   })
-  return new Map(entries)
+  // Of a module that is mounted twice the one counts that has the paths of the document.
+  return new Map(entries.toSorted(([, one], [, other]) => other.prefix.length - one.prefix.length))
 }

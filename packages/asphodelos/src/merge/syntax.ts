@@ -104,6 +104,15 @@ export function below(source: Source, index: number, text: string): Edit {
   return { start: at, end: at, text: `${before}${text}${isApart ? '' : ';'}${after}` }
 }
 
+/** The change that puts `text` where something ends, behind a comment that trails it on its line. */
+export function behind({ code, comments }: Source, end: number, text: string): Edit {
+  const comment = comments.find(({ start }) => start >= end)
+  const isTrailing = comment && /^[^\S\n]*$/u.test(code.slice(end, comment.start))
+  return isTrailing
+    ? { start: comment.end, end: comment.end, text: `\n${text}` }
+    : { start: end, end, text }
+}
+
 /** `code` with the `edits` made, those at one place in the order they are listed in. */
 export function withEdits(code: string, edits: readonly Edit[]) {
   const sorted = edits.toSorted((one, other) => one.start - other.start)

@@ -1,7 +1,7 @@
 import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'oxc-parser'
 
 import type { Neighbor } from './answer.js'
-import { isFile } from './chain.js'
+import { declaredIn, isFile } from './chain.js'
 import { statementKey } from './statement-key.js'
 import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
@@ -13,28 +13,42 @@ function isImport(statement: Statement): statement is ImportDeclaration {
 
 type Names = readonly ImportDeclarationSpecifier[]
 
-/** The change that leaves an import `names` of its own and adds others, `''` where there is none. */
-function editImport(
+/** An import of `names` of its own and of others, `''` where there is none. */
+function importText(
   source: Source,
   declaration: ImportDeclaration,
   names: Names,
   added: readonly string[] = [],
-): Edit {
+) {
   const { specifiers, importKind, source: from, start } = declaration
   const end = codeEnd(source, declaration)
-  if (names.length === specifiers.length && added.length === 0) {
-    return { start, end, text: source.code.slice(start, end) }
-  }
+  if (names.length === specifiers.length && added.length === 0) return source.code.slice(start, end)
   const texts = names.map((specifier) => textOf(source.code, specifier))
   const named = [...texts.filter((_, index) => names[index]?.type === 'ImportSpecifier'), ...added]
   const clauses = [
     ...texts.filter((_, index) => names[index]?.type !== 'ImportSpecifier'),
     ...(named.length > 0 ? [`{${named.join(',')}}`] : []),
   ]
-  if (clauses.length === 0) return { start, end, text: '' }
+  if (clauses.length === 0) return ''
   const keyword = importKind === 'type' ? 'import type' : 'import'
-  const text = `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
-  return { start, end, text }
+  return `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
+}
+
+/** The changes that take the names in `claimed` out of an import and put `added` in. */
+function editImport(
+  source: Source,
+  declaration: ImportDeclaration,
+  claimed: ReadonlySet<string>,
+  added: readonly string[],
+): readonly Edit[] {
+  const { specifiers, start } = declaration
+  const kept = specifiers.filter(({ local }) => !claimed.has(local.name))
+  const isWhole = kept.length === specifiers.length
+  if (isWhole && added.length === 0) return []
+  const last = specifiers.findLast(({ type }) => type === 'ImportSpecifier')
+  if (isWhole && last) return [{ start: last.end, end: last.end, text: `,${added.join(',')}` }]
+  const end = codeEnd(source, declaration)
+  return [{ start, end, text: importText(source, declaration, kept, added) }]
 }
 
 function namesOf(names: Names) {
@@ -82,18 +96,15 @@ function editImports(
   })
   const added = lacking.filter(({ target }) => target === undefined)
   const claimed = new Set(lacking.flatMap(({ names }) => namesOf(names)))
-  const rewritten = own
-    .map((declaration) => {
-      const kept = declaration.specifiers.filter(({ local }) => !claimed.has(local.name))
-      const others = lacking
-        .filter(({ target }) => target === declaration)
-        .flatMap(({ names }) => names.map((name) => textOf(generated.code, name)))
-      return editImport(existing, declaration, kept, others)
-    })
-    .filter(({ start, end, text }) => text !== existing.code.slice(start, end))
+  const rewritten = own.flatMap((declaration) => {
+    const others = lacking
+      .filter(({ target }) => target === declaration)
+      .flatMap(({ names }) => names.map((name) => textOf(generated.code, name)))
+    return editImport(existing, declaration, claimed, others)
+  })
   if (added.length === 0) return rewritten
   const text = added
-    .map(({ declaration, names }) => editImport(generated, declaration, names).text)
+    .map(({ declaration, names }) => importText(generated, declaration, names))
     .join('\n')
   return [...rewritten, below(existing, program.body.findLastIndex(isImport), text)]
 }
@@ -112,16 +123,19 @@ function keyedStatements(source: Source) {
  * the one that follows it in the generated file, or else behind the one before it. A lone one goes
  * below the imports, which are all that it reads, as the file may read it further down. An `expr:`
  * statement, a bare call such as the startup `console.log`, is added only where the file holds no
- * statement at all, so that deleting it is an edit that lasts.
+ * statement at all, so that deleting it is an edit that lasts. A constant is not where the file has
+ * its name for a function or an export.
  */
 function editStatements(existing: Source, generated: Source): readonly Edit[] {
   const own = keyedStatements(existing)
+  const declared = new Set(declaredIn(existing).map((name) => `var:${name}`))
   const statements = keyedStatements(generated)
   const places = statements.map(
     ({ key }) => own.find((statement) => key !== null && statement.key === key)?.index,
   )
   return statements.flatMap(({ key, text }, index) => {
-    if (places[index] !== undefined || (own.length > 0 && key?.startsWith('expr:'))) return []
+    const isLeft = declared.has(key ?? '') || (own.length > 0 && key?.startsWith('expr:'))
+    if (places[index] !== undefined || isLeft) return []
     const next = places.slice(index + 1).find((place) => place !== undefined)
     const previous = places.slice(0, index).findLast((place) => place !== undefined)
     const imports = existing.program.body.findLastIndex(isImport)
@@ -143,7 +157,7 @@ export function mergeSource(
   existing: string,
   generated: string,
   file = 'the existing file',
-  neighbors: readonly { readonly from: string; readonly code: string }[] = [],
+  neighbors: readonly { readonly from: string; readonly code: string | null }[] = [],
 ) {
   const source = parseSource(existing)
   if (source.errors.length > 0) return existing
@@ -151,7 +165,10 @@ export function mergeSource(
     return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
   }
   const other = parseSource(generated)
-  const others = neighbors.map(({ from, code }): Neighbor => ({ from, source: parseSource(code) }))
+  const others = neighbors.map(({ from, code }): Neighbor => ({
+    from,
+    source: code === null ? undefined : parseSource(code),
+  }))
   const { edits, ...names } = editChains(source, other, file, others)
   return withEdits(existing, [
     ...editImports(source, other, names),
@@ -161,9 +178,12 @@ export function mergeSource(
   ])
 }
 
-/** The files that code imports by a path, not from a package, by their specifiers. */
+/**
+ * The files that a file with an app or a plugin in it imports by a path, not from a package, by their
+ * specifiers. They may have routes too, or mount a module.
+ */
 export function importedFiles(code: string) {
   const { program } = parseSource(code)
   const files = program.body.filter(isImport).map(({ source }) => source.value)
-  return [...new Set(files)].filter(isFile)
+  return files.includes('elysia') ? [...new Set(files)].filter(isFile) : []
 }

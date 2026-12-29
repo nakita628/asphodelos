@@ -55,9 +55,27 @@ describe('mergeSource — routes that are new in the document', () => {
     [
       // Of two methods at `/items` and `/items/` Elysia answers one.
       'with the slash at the end that another method has',
-      ['get /items', 'post /items', 'delete /items'],
-      'export const items = new Elysia().group("/items", (app) => app.get("/", list, {detail:{}})).use(log)\nitems.delete("/items/", drop, {detail:{}})',
-      'export const items = new Elysia().group("/items", (app) => app.get("/", list, {detail:{}})).use(log)\nitems.post("/items/",()=>{},{detail:{}}).delete("/items/", drop, {detail:{}})',
+      ['get /items', 'post /items'],
+      'export const items = new Elysia().get("/items/", list, {detail:{}})',
+      'export const items = new Elysia().get("/items/", list, {detail:{}}).post("/items/",()=>{},{detail:{}})',
+    ],
+    [
+      'with that of a group',
+      ['get /items', 'post /items'],
+      'export const items = new Elysia().group("/items", (app) => app.get("/", list, {detail:{}}))',
+      'export const items = new Elysia().group("/items", (app) => app.get("/", list, {detail:{}}).post("/",()=>{},{detail:{}}))',
+    ],
+    [
+      'in the guard around a group that is for another path',
+      ['get /items', 'post /items/import', 'get /items/:id'],
+      'export const items = new Elysia().guard({ beforeHandle }, (app) => app.group("/items/:id", (one) => one.get("", read, {detail:{}}))).get("/items", list, {detail:{}})',
+      'export const items = new Elysia().guard({ beforeHandle }, (app) => app.post("/items/import",()=>{},{detail:{}}).group("/items/:id", (one) => one.get("", read, {detail:{}}))).get("/items", list, {detail:{}})',
+    ],
+    [
+      'behind the comment of the call before it, and in front of what compiles the app',
+      ['get /items', 'post /items'],
+      'export const items = new Elysia()\n  .get("/items", list, {detail:{}}) // public\n  .compile()',
+      'export const items = new Elysia()\n  .get("/items", list, {detail:{}}) // public\n.post("/items",()=>{},{detail:{}})\n  .compile()',
     ],
     [
       'below the prefix of the app',
@@ -179,6 +197,16 @@ describe('mergeSource — routes that are new in the document', () => {
       'its items is no chain of a new Elysia() that can be read',
     ],
     [
+      'a function by its name',
+      'export function items(app) { return app.use(cors()) }',
+      'its items is no chain of a new Elysia() that can be read',
+    ],
+    [
+      'an app by another name',
+      'const server = new Elysia().use(cors())\nexport { server as items }',
+      'its items is no chain of a new Elysia() that can be read',
+    ],
+    [
       // Elysia throws where two routes call the parameter at one place by two names.
       'another name of a parameter',
       "export const items = new Elysia().get('/:item/:tag', one)",
@@ -230,13 +258,17 @@ export const items=new Elysia().model({Pet:PetSchema,Tag:TagSchema}).get("/items
 `
 
   it('registers and imports the components of a new route', () => {
-    const existing = `import { Elysia } from 'elysia'
+    const existing = `import {
+  Elysia, // the app
+} from 'elysia'
 import { PetSchema as Pet } from '../../components/schemas'
 
 export const items = new Elysia().model({ Pet }).get("/items", list, { response: { 200: 'Pet' } })
 `
-    expect(mergeSource(existing, generated)).toBe(`import {Elysia,t} from 'elysia'
-import {PetSchema as Pet,TagSchema} from '../../components/schemas'
+    expect(mergeSource(existing, generated)).toBe(`import {
+  Elysia,t, // the app
+} from 'elysia'
+import { PetSchema as Pet,TagSchema } from '../../components/schemas'
 import {ItemsModel} from './model'
 
 export const items = new Elysia().model({ Pet,Tag:TagSchema }).get("/items", list, { response: { 200: 'Pet' } }).put("/items",({body})=>{},{body:'Tag',response:{204:t.Void()}})
@@ -360,6 +392,20 @@ if (import.meta.main) {
     const code = modules.map((name) => `import { ${name} } from './modules/${name}'\n`).join('')
     const files = [{ from: './api', code: `${code}export const api = [items, other, tags]\n` }]
     expect(mergeSource(existing, generated, 'index.ts', files)).toBe(existing)
+  })
+
+  it('mounts none where a file cannot be read that may do it, and says so', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const existing = `${elysia}import { api } from '~/api'\n\nexport const app = new Elysia().use(api)${start}`
+      const files = [{ from: '~/api', code: null }]
+      expect(mergeSource(existing, generated, 'index.ts', files)).toBe(existing)
+      expect(warn.mock.calls.map(([message]: readonly unknown[]) => message)).toStrictEqual([
+        '[asphodelos] .use(items), .use(other), .use(tags) cannot be added to index.ts, as it may be mounted in ~/api, which cannot be read',
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('mounts a module that an earlier run only imported', () => {

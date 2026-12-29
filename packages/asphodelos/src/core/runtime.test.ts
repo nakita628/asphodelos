@@ -2,7 +2,7 @@
 // cspell:ignore sess
 import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { TSchema } from '@sinclair/typebox'
@@ -1855,15 +1855,19 @@ export const reads = new Elysia().get('/items/:id', () => 'mine')`,
       'src/modules/items/index.ts': `import { Elysia } from 'elysia'
 import { reads } from './reads'
 export const items = new Elysia().use(reads)`,
-      'src/api.ts': `import { Elysia } from 'elysia'
-import { items } from './modules/items'
-export const api = new Elysia()
+      'src/api/v1.ts': `import { Elysia } from 'elysia'
+import { items } from '../modules/items/index.js'
+export const v1 = new Elysia()
   .onBeforeHandle(({ headers, status }) => (headers['key'] ? undefined : status(401)))
   .use(items)`,
+      'src/api/index.ts': `import { Elysia } from 'elysia'
+import { v1 } from './v1'
+export const api = new Elysia().use(v1)`,
       'src/index.ts': `import { Elysia } from 'elysia'
 import { api } from './api'
 export const app = new Elysia().use(api)`,
     }
+    await mkdir(path.join(dir, 'src/api'))
     const writes = Object.entries(files).map(([file, code]) =>
       writeFile(path.join(dir, file), code),
     )

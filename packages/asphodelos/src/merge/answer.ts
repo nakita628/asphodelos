@@ -1,13 +1,13 @@
 import { isElysia, prefixOf, rootOf } from './app.js'
 import type { App } from './app.js'
-import { callsIn, declaredIn, importsOf, isFile, routeOf, segmentsOf, unnamed } from './chain.js'
+import { callsIn, declaredIn, importsOf, routeOf, segmentsOf, unnamed } from './chain.js'
 import type { Link } from './chain.js'
 import { namesIn, stringOf } from './node.js'
 import { textOf } from './syntax.js'
 import type { Source } from './syntax.js'
 
-/** A file that the existing one imports, by the specifier it is imported with. */
-export type Neighbor = { readonly from: string; readonly source: Source }
+/** A file that the existing one reaches by its imports, `undefined` where it could not be read. */
+export type Neighbor = { readonly from: string; readonly source: Source | undefined }
 
 type Route = { readonly method: string | undefined; readonly path: readonly string[] }
 
@@ -82,17 +82,17 @@ function answersIn(source: Source, app?: App, where = ''): readonly Answer[] {
   })
 }
 
-/** Whether an app has no route, but mounts what is in a file that was not read. */
+/** Whether an app has no route, but mounts what was not read. */
 function isHollow(existing: Source, { places }: App, neighbors: readonly Neighbor[]) {
   if (places.some(({ link }) => routeOf(link) !== undefined)) return false
   const imported = importsOf(existing)
   const declared = new Set(declaredIn(existing))
-  const isRead = (name: string) => {
+  const unread = new Set(neighbors.flatMap(({ from, source }) => (source ? [] : [from])))
+  const isKnown = (name: string) => {
     const from = imported.get(name)?.from
-    if (from === undefined) return declared.has(name)
-    return !isFile(from) || neighbors.some((neighbor) => neighbor.from === from)
+    return from === undefined ? declared.has(name) : !unread.has(from)
   }
-  return places.some(({ link: { name, args } }) => name === 'use' && !namesIn(args).every(isRead))
+  return places.some(({ link: { name, args } }) => name === 'use' && !namesIn(args).every(isKnown))
 }
 
 /** What a file, with those that it imports, tells of a route that only the generated file has. */
@@ -108,13 +108,11 @@ export function answersOf(
   app: App | undefined,
   neighbors: readonly Neighbor[],
 ): Answers {
-  const plugins = neighbors.filter(({ source }) =>
-    [...importsOf(source).values()].some(({ from }) => from === 'elysia'),
-  )
-  const answers = [
-    answersIn(existing, app),
-    ...plugins.map(({ from, source }) => answersIn(source, undefined, ` of ${from}`)),
-  ].flat()
+  const inPlugins = neighbors.flatMap(({ from, source }) => {
+    const isPlugin = source && [...importsOf(source).values()].some((one) => one.from === 'elysia')
+    return isPlugin ? answersIn(source, undefined, ` of ${from}`) : []
+  })
+  const answers = [...answersIn(existing, app), ...inPlugins]
   const isUnclear = app !== undefined && isHollow(existing, app, neighbors)
   return {
     answerOf: ({ method, path }) => {

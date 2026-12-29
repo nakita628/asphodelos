@@ -181,18 +181,18 @@ The app entry and the `index.ts` and `service.ts` of each module are yours once 
 asphodelos again leaves them as you wrote them, comments and order included, and adds what they lack:
 
 - a stub for each route that is new in the document, in front of the route that follows it there, so
-  that a guard or a hook which you wrote in between holds for it too. In a `.guard()` or a `.group()`
-  it goes where its neighbors are
+  that a hook which you wrote in between holds for it too. Where one of its neighbors is in a
+  `.guard()` or a `.group()` it goes there
 - `.use()` of a new module in the app entry, and the components that a new route names
 - the imports and the declarations of the generated file
 
-A route is known by its method and path. It is looked for in the module and in the files that the
-module imports by a relative path or by `@/`, the directory of the app entry. One that you take out
-comes back as a stub while the document has it. The same holds for a module and the app entry.
+A route that you take out comes back as a stub while the document has it, and so does a module.
 
-A stub never takes the place of a handler of yours. Where the code does not tell whether the route is
-there, because a path or a prefix is not a plain text or a plugin is mounted below a prefix, nothing is
-added, and a warning names the route and the call in question.
+What is added never takes the place of a handler of yours, nor opens a module that you have behind a
+guard. A route or a module counts as there wherever the file or one that it imports may have it, by a
+relative path or by `@/`, the directory of the app entry. Where the code does not tell, because a path
+or a prefix is not a plain text for example, nothing is added, and a warning names the route and the
+call in question.
 
 The validators of a route that is there stay as they are, and so does a route that the document no
 longer has: change or remove them by hand.
