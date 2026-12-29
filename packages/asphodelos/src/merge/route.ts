@@ -241,8 +241,8 @@ export function updateRoute(
   }
 
   // `documents:search` is a text of the document or `documents` with a parameter behind it.
-  const isOther = segmentsOf(called).some((segment, at) => 
-    segment.replace(/\?$/u, '') !== segments[at]?.replace(/\?$/u, '')
+  const isOther = segmentsOf(called).some(
+    (segment, at) => segment.replace(/\?$/u, '') !== segments[at]?.replace(/\?$/u, ''),
   )
   if (isOther) return kept({ ...updated, naming: 'other' }, 'its path is written in another way')
   const { request, response } = checksIn(other.options)
