@@ -1550,6 +1550,120 @@ describe('a union in an allOf', () => {
   })
 })
 
+describe('a not', () => {
+  const Pair = {
+    type: 'object',
+    properties: { a: { type: 'string' }, on: { type: 'string', format: 'date' } },
+  } as const
+  const built = generateOnce(
+    applyTogether({
+      openapi: '3.1.0',
+      info: { title: 'nots', version: '1.0.0' },
+      paths: {
+        '/nots/{id}': {
+          get: {
+            operationId: 'getNot',
+            parameters: [
+              { name: 'id', in: 'path', required: true, schema: { not: { type: 'integer' } } },
+              { name: 'q', in: 'query', required: true, schema: { not: { type: 'integer' } } },
+              {
+                name: 'size',
+                in: 'query',
+                schema: { allOf: [{ type: 'number' }, { not: { const: 0 } }] },
+              },
+            ],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/nots': {
+          post: {
+            operationId: 'addNot',
+            requestBody: {
+              required: true,
+              content: {
+                'multipart/form-data': {
+                  schema: {
+                    allOf: [
+                      {
+                        type: 'object',
+                        properties: {
+                          file: { type: 'string', format: 'binary' },
+                          url: { type: 'string' },
+                        },
+                      },
+                      { not: { required: ['file', 'url'] } },
+                    ],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Pair,
+          Apart: {
+            allOf: [{ $ref: '#/components/schemas/Pair' }, { not: { required: ['a', 'on'] } }],
+          },
+          Other: { not: { type: 'integer' } },
+        },
+      },
+    }),
+  )
+  const apart = [{ a: 'x' }, { on: '2020-01-01T00:00:00.000Z' }, {}]
+
+  it.each<[string, 'Apart' | 'Other', (not: TSchema) => TSchema, readonly unknown[], unknown]>([
+    ['itself', 'Other', (not) => not, ['x', { a: 1 }], 5],
+    ['in a list', 'Other', (not) => t.Array(not), [[], ['x', true]], ['x', 5]],
+    ['in a union', 'Other', (not) => t.Union([t.Object({ a: t.String() }), not]), ['x'], 5],
+    ['in a property', 'Other', (not) => t.Object({ not }), [{ not: 'x' }], { not: 5 }],
+    ['in an allOf', 'Apart', (not) => not, apart, { a: 'x', on: '2020-01-01T00:00:00.000Z' }],
+  ])('is read and written %s', async (_, name, around, right, wrong) => {
+    const { dir } = await built()
+    const found: { readonly ApartSchema: TSchema; readonly OtherSchema: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = around(found[`${name}Schema`])
+    const app = new Elysia()
+      .post('/', ({ body }) => Response.json(body), { body: schema })
+      .post('/written', () => wrong as never, { response: schema })
+    for (const value of right) {
+      const response = await app.handle(jsonRequest('/', value))
+      expect(await response.json()).toStrictEqual(value)
+    }
+    expect((await app.handle(jsonRequest('/', wrong))).status).toBe(422)
+    expect((await app.handle(jsonRequest('/written', {}))).status).toBe(422)
+  })
+
+  it('is read from a query and from the path', async () => {
+    const app = await (await built()).mount('nots')
+    const statusOf = async (url: string) =>
+      (await app.handle(new Request(`http://localhost${url}`))).status
+    expect(await statusOf('/nots/x?q=x')).toBe(200)
+    expect(await statusOf('/nots/7?q=x')).toBe(422)
+    expect(await statusOf('/nots/x?q=7')).toBe(422)
+    // Beside a number it is left out there, as TypeBox compiles no intersection with its transform.
+    expect(await statusOf('/nots/x?q=x&size=7')).toBe(200)
+    expect(await statusOf('/nots/x?q=x&size=x')).toBe(422)
+  })
+
+  it('is read from a form with a file', async () => {
+    const app = await (await built()).mount('nots')
+    const send = async (fields: { readonly [name: string]: string | File }) => {
+      const body = new FormData()
+      for (const [name, value] of Object.entries(fields)) body.append(name, value)
+      return (await app.handle(new Request('http://localhost/nots', { method: 'POST', body })))
+        .status
+    }
+    const file = new File(['x'], 'x.txt')
+    expect(await send({ file })).toBe(200)
+    expect(await send({ url: 'x' })).toBe(200)
+    expect(await send({ file, url: 'x' })).toBe(422)
+  })
+})
+
 // Elysia closes the params model, so one that lacks a parameter of the path refuses every request.
 // It reads one in `/documents:search` too: `search`, which it hands over as `:search`, or empty
 // where Bun's own router has matched the path.

@@ -248,13 +248,22 @@ function isScalar(part: Schema) {
   return !isUnion(part) && !types.some((type) => type === 'object' || type === 'array')
 }
 
+function isList(part: Schema) {
+  return typesOf(part)?.includes('array') === true
+}
+
 /** Whether the members cannot be intersected; scalars without a component never needed to be. */
 function isRefused(members: readonly Member[]) {
   const isInline = members.every(
     (member) => member.schema.$ref === undefined && isEvery(member, isScalar),
   )
+  // TypeBox makes an object of a list in an intersection where anything in the value is converted.
+  const isBesideNot = members.some((member) => isSome(member, ({ not }) => not !== undefined))
   return members.some(
-    (member) => isSome(member, isTransform) || (isInline && isSome(member, isCoerced)),
+    (member) =>
+      isSome(member, isTransform) ||
+      (isInline && isSome(member, isCoerced)) ||
+      (isBesideNot && isSome(member, isList)),
   )
 }
 
@@ -492,11 +501,12 @@ function objectsIn(
 
 /**
  * Whether Elysia would have one object of an intersection refuse what another declares: at the top
- * of a body or a response it closes each of them.
+ * of a body or a response it closes each of them. Beside a `not` an object is as open as nested in
+ * another.
  */
 function isRefusing(list: readonly Schema[], { schemas }: Context) {
   const objects = objectsIn(list, schemas)
-  const isAny = objects.some((object) => object.isAny)
+  const isAny = objects.some((object) => object.isAny) || list.some(({ not }) => not !== undefined)
   const all = new Set(objects.flatMap(({ names }) => names))
   return objects.some(
     ({ names, isClosed }) => isClosed && (isAny || new Set(names).size < all.size),
@@ -717,11 +727,22 @@ function visitNested(
   context: Context,
   named = false,
 ): object {
-  const entries = Object.entries(node).map(([key, member]) => {
+  const keys = Object.keys(node)
+  const entries = Object.entries(node).flatMap(([key, member]) => {
     const isData = !named && (DATA_KEYS.has(key) || DATA_MAPS.has(key) || key.startsWith('x-'))
-    return [key, isData ? member : visit(member, context, !named && NAMED_KEYS.has(key))] as const
+    if (isData) return [[key, member] as const]
+    const warnings = new Set<string>()
+    const visited = visit(member, { ...context, warnings }, !named && NAMED_KEYS.has(key))
+    // A `not` without a part of what is in it would refuse more.
+    const isLess = !named && key === 'not' && warnings.size > 0
+    for (const warning of warnings) context.warnings.add(warning)
+    if (!isLess) return [[key, visited] as const]
+    context.warnings.add('[asphodelos] a not is left out with it, as it would refuse more then')
+    return []
   })
-  return entries.some(([key, member]) => member !== node[key]) ? Object.fromEntries(entries) : node
+  const isAsWritten =
+    entries.length === keys.length && entries.every(([key, member]) => member === node[key])
+  return isAsWritten ? node : Object.fromEntries(entries)
 }
 
 /**

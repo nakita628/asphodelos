@@ -2178,7 +2178,7 @@ describe('typebox: x-not-message', () => {
   describe('English', () => {
     it('round-trip generated string', () => {
       expect(typebox({ not: { type: 'string' }, 'x-not-message': 'must not be a string' })).toBe(
-        `t.Not(t.String(),{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===34)return "must not be a string";return undefined},"x-not-message":"must not be a string"})`,
+        `t.Not(t.String(),{someOf:[],elysiaMeta:"Not",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===34)return "must not be a string";return undefined},"x-not-message":"must not be a string"})`,
       )
     })
 
@@ -2202,7 +2202,7 @@ describe('typebox: x-not-message', () => {
       expect(
         typebox({ not: { type: 'string' }, 'x-not-message': '文字列であってはいけません' }),
       ).toBe(
-        `t.Not(t.String(),{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===34)return "文字列であってはいけません";return undefined},"x-not-message":"文字列であってはいけません"})`,
+        `t.Not(t.String(),{someOf:[],elysiaMeta:"Not",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===34)return "文字列であってはいけません";return undefined},"x-not-message":"文字列であってはいけません"})`,
       )
     })
 
@@ -2820,7 +2820,9 @@ describe('typebox: complex combinations', () => {
   })
 
   it('round-trip: not of single-element enum collapses inner to t.Literal', () => {
-    expect(typebox({ not: { type: 'string', enum: ['admin'] } })).toBe('t.Not(t.Literal("admin"))')
+    expect(typebox({ not: { type: 'string', enum: ['admin'] } })).toBe(
+      't.Not(t.Literal("admin"),{someOf:[],elysiaMeta:"Not"})',
+    )
   })
 
   it('round-trip: array of oneOf (string | object) nests t.Array(t.Union(...))', () => {
@@ -2989,7 +2991,7 @@ describe('typebox: x-implication-message', () => {
         'x-implication-message': 'A implies B',
       }),
     ).toBe(
-      `t.Union([t.Not(t.String()),t.Object({})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===62)return "A implies B";return undefined},"x-anyOf-message":"anyOf fallback","x-implication-message":"A implies B"})`,
+      `t.Union([t.Not(t.String(),{someOf:[],elysiaMeta:"Not"}),t.Object({})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===62)return "A implies B";return undefined},"x-anyOf-message":"anyOf fallback","x-implication-message":"A implies B"})`,
     )
   })
 
