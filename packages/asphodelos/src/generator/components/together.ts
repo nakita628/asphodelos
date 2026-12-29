@@ -1,5 +1,5 @@
 import { isRecord, isSchemaArray } from '../../guard/index.js'
-import { refSchemaName } from '../../helper/schema.js'
+import { isReadByPlace, refSchemaName } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 import {
@@ -184,6 +184,7 @@ function isTransform(part: Schema) {
   // A union of it with `null` or with another type is no transform itself.
   if (isNullable(part) || others.length > 0 || part.enum) return false
   if (part['x-transform'] !== undefined || type === 'integer') return true
+  if (isReadByPlace(part)) return true
   if (type !== 'string') return WRAPPED.some((key) => key in part && `x-${key}-message` in part)
   const steps = ['x-trim', 'x-toLowerCase', 'x-toUpperCase', 'x-normalize', 'x-lowercase']
   return isDate(part.format) || [...steps, 'x-uppercase'].some((key) => key in part)

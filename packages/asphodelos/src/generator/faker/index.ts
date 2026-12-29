@@ -6,7 +6,7 @@ import {
   numericFakerExpr,
   stringFakerExpr,
 } from '../../helper/faker.js'
-import { refSchemaName, schemaType } from '../../helper/schema.js'
+import { placesOf, refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 
@@ -213,9 +213,13 @@ function exampleLiteral(schema: Schema) {
   return undefined
 }
 
-/** The schemas of a tuple, which holds one value for each. */
+/** The schemas of the elements of a list whose first ones have one each: as many as it may have. */
 function tuplePlaces(schema: Schema): readonly Schema[] | undefined {
-  return schema.prefixItems ?? (isSchemaArray(schema.items) ? schema.items : undefined)
+  const places = placesOf(schema)
+  if (!places) return undefined
+  const { first, rest = {}, least, most } = places
+  const others = Array.from({ length: Math.max(0, least - first.length) }, () => rest)
+  return [...first.slice(0, most), ...others]
 }
 
 /**

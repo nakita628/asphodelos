@@ -897,6 +897,15 @@ and `42` a string. Where a branch is a list, an object or a date, such a number 
 The schema `false`, which fits no value, is generated as `t.Never(…)`: a body, a parameter, a property
 or an item that has it is refused. `true` is `t.Unknown()`.
 
+A list with `prefixItems` is a `t.Tuple` where it has just one element for each of them: where
+`minItems` with `maxItems` or `items: false` says so, and where nothing is said of its length and of
+other elements, as the tools that mean a tuple often leave that out. Elysia cuts a longer list to that
+length, as it removes the keys that an object does not declare. Any other list, such as one that goes
+on with its `items`, is read in a `t.Transform` that checks each element by its place. Its static type
+is a list of all that the elements can be: `(number | string | boolean)[]`. Of two such lists in one
+union the first that allows the length decides. In a parameter or a form field, and in a `not`, a list
+with `prefixItems` is always a tuple.
+
 A property that an object requires has to be there, also one that it does not declare, which takes
 the schema of its `additionalProperties` or of a `patternProperties` that matches it. Where nothing
 says what the value is, it is generated as `t.Not(t.Undefined(), …)`, any value but none, as a

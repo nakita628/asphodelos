@@ -1,4 +1,6 @@
 import { isSchemaArray } from '../../../guard/index.js'
+import { placesOf } from '../../../helper/schema.js'
+import type { Places } from '../../../helper/schema.js'
 import { commonOpts, errorCallback, options, raw } from '../../../helper/typebox.js'
 import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
@@ -35,18 +37,53 @@ function arrayFactory(context: TypeboxCtx) {
   return 't.Array'
 }
 
+/** The options of a list, but for what its elements are. */
+function listOptions(schema: Schema, context: TypeboxCtx) {
+  const contains = schema.contains ? raw(typebox(schema.contains, context)) : undefined
+  return [
+    ['minItems', schema.minItems],
+    ['maxItems', schema.maxItems],
+    ['uniqueItems', schema.uniqueItems],
+    ['contains', contains],
+    ['minContains', schema.minContains],
+    ['maxContains', schema.maxContains],
+    ...filterDefined([errorCallback(schema, 'array')]),
+    ...commonOpts(schema),
+  ] as const
+}
+
+/**
+ * A list whose first elements have a schema each, which is not as long as those are. TypeBox has none
+ * for that, and Elysia cuts a tuple, also one in a union, to its length. So each element is read by its
+ * place in a transform, from a request and for a response.
+ */
+function listOf(schema: Schema, { first, rest, least, most }: Places, context: TypeboxCtx) {
+  const written = { ...schema, minItems: least === 0 ? undefined : least, maxItems: most }
+  const opts = options([...listOptions(written, context)])
+  const list = opts ? `t.Array(t.Unknown(),${opts})` : 't.Array(t.Unknown())'
+  const each = first.map((one) => typebox(one, context)).join(',')
+  const other = rest ? typebox(rest, context) : 't.Never()'
+  const message = schema['x-prefixItems-message']
+  const error = message === undefined ? '"Expected another value at "+at' : JSON.stringify(message)
+  const as = (read: 'Decode' | 'Encode') =>
+    `(v)=>{const depSubs={first:[${each}],rest:${other}};return v.map((value,at)=>{const schema=depSubs.first.at(at)??depSubs.rest;const one=Value.Clean(schema,Value.Clone(value));if(!Value.Check(schema,one))throw new Error(${error});return Value.${read}(schema,one)})}`
+  return `t.Transform(${list}).Decode(${as('Decode')}).Encode(${as('Encode')})`
+}
+
 export function array(schema: Schema, context: TypeboxCtx = {}) {
   const childCtx: TypeboxCtx = context.mediaType
     ? { mediaType: context.mediaType, isJsonPart: true }
     : {}
-  if (schema.prefixItems) {
-    return `t.Tuple([${schema.prefixItems.map((s) => typebox(s, childCtx)).join(',')}])`
+  const items = isSchemaArray(schema.items) ? undefined : schema.items
+  const places = placesOf(schema)
+  const factory = arrayFactory(context)
+  if (places) {
+    // One that arrives as text is read as a tuple, whatever its length may be.
+    const isTuple = places.isTuple || factory !== 't.Array' || context.delimiter !== undefined
+    const each = places.first.map((one) => typebox(one, childCtx)).join(',')
+    return isTuple ? `t.Tuple([${each}])` : listOf(schema, places, childCtx)
   }
-  const items = schema.items
-  if (items && isSchemaArray(items)) {
-    return `t.Tuple([${items.map((s) => typebox(s, childCtx)).join(',')}])`
-  }
-  if (items && !isSchemaArray(items) && isMultipartBinaryArray(items, context)) {
+  if (items && isMultipartBinaryArray(items, context)) {
     const filesOpts = options([
       ['type', items.contentMediaType],
       ['minItems', schema.minItems],
@@ -60,23 +97,12 @@ export function array(schema: Schema, context: TypeboxCtx = {}) {
   }
   const itemCtx: TypeboxCtx = context.delimiter ? { text: true, readsText: true } : childCtx
   const itemExpr = items ? typebox(items, itemCtx) : 't.Unknown()'
-  const containsExpr = schema.contains ? raw(typebox(schema.contains, childCtx)) : undefined
-  const opts = options([
-    ['minItems', schema.minItems],
-    ['maxItems', schema.maxItems],
-    ['uniqueItems', schema.uniqueItems],
-    ['contains', containsExpr],
-    ['minContains', schema.minContains],
-    ['maxContains', schema.maxContains],
-    ...filterDefined([errorCallback(schema, 'array')]),
-    ...commonOpts(schema),
-  ])
+  const opts = options([...listOptions(schema, childCtx)])
   if (context.delimiter) {
     return delimited(
       opts ? `t.Array(${itemExpr},${opts})` : `t.Array(${itemExpr})`,
       context.delimiter,
     )
   }
-  const factory = arrayFactory(context)
   return opts ? `${factory}(${itemExpr},${opts})` : `${factory}(${itemExpr})`
 }

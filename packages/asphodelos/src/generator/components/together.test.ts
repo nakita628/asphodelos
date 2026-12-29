@@ -770,6 +770,27 @@ describe('applyTogether', () => {
     })
   })
 
+  // It is read in a transform, which TypeBox does not run in a `t.Intersect`.
+  it('writes a list whose first elements have a schema each with what is said beside it', () => {
+    const some = { type: 'array', prefixItems: [{ type: 'integer' }], items: {} } as const
+    const Pair: Schema = { type: 'array', prefixItems: [{}, {}], minItems: 2, maxItems: 2 }
+    const more: Schema = { minItems: 1, contains: { const: 'x' } }
+    expect(apply({ allOf: [to('Some'), more] }, { Some: some })).toStrictEqual({
+      schema: { ...some, ...more },
+      warnings: [],
+    })
+    expect(apply({ ...to('Pair'), uniqueItems: true }, { Pair })).toStrictEqual({
+      schema: { ...Pair, uniqueItems: true },
+      warnings: [],
+    })
+    const both = apply(
+      { allOf: [to('Some'), { type: 'array', items: { const: 1 } }] },
+      { Some: some },
+    )
+    expect(both.schema).toStrictEqual(to('Some'))
+    expect(both.warnings).toHaveLength(1)
+  })
+
   it('uses a verbatim transform for the whole schema', () => {
     const transform = { 'x-transform': 't.String()' }
     expect(apply({ ...to('Count'), maximum: 5, ...transform }).warnings).toStrictEqual([])

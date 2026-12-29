@@ -135,6 +135,15 @@ describe('schemaToTs', () => {
     )
   })
 
+  it('types a list by all that its elements can be where there may be more or fewer', () => {
+    const prefixItems: readonly Schema[] = [{ type: 'string' }, { type: 'number' }]
+    const boolean: Schema = { type: 'boolean' }
+    expect(schemaToTs({ type: 'array', prefixItems, items: boolean })).toBe(
+      '(string | number | boolean)[]',
+    )
+    expect(schemaToTs({ type: 'array', prefixItems, maxItems: 2 })).toBe('(string | number)[]')
+  })
+
   it('emits a tuple type when prefixItems is present', () => {
     expect(
       schemaToTs({

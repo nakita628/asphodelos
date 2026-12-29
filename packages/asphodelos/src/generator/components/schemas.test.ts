@@ -752,7 +752,7 @@ describe('schemasCode — a dependent schema inside its own recursive group', ()
       C: { type: 'object', properties: { a: { $ref: '#/components/schemas/A' } } },
     } as unknown as { readonly [k: string]: Schema })
     expect(code).toContain('t.Module(')
-    expect(code).toContain('const depSubs={"k":BSchema}')
+    expect(code).toContain('const depSubs:any={"k":BSchema}')
     const { ASchema } = await load(code)
     if (!ASchema) throw new Error('ASchema is not exported')
     expect(Value.Decode(ASchema, { k: 'x', b: {} })).toStrictEqual({ k: 'x', b: {} })
@@ -767,7 +767,7 @@ describe('schemasCode — a dependent schema inside its own recursive group', ()
       },
     } as unknown as { readonly [k: string]: Schema })
     expect(code).toContain('t.Optional(Self)')
-    expect(code).toContain('const depSubs={"k":TSchema}')
+    expect(code).toContain('const depSubs:any={"k":TSchema}')
     const { TSchema } = await load(code)
     if (!TSchema) throw new Error('TSchema is not exported')
     expect(Value.Decode(TSchema, { k: 'x' })).toStrictEqual({ k: 'x' })
@@ -783,10 +783,29 @@ describe('schemasCode — a dependent schema inside its own recursive group', ()
       Leaf: { type: 'object', properties: { hub: { $ref: '#/components/schemas/Hub' } } },
     } as unknown as { readonly [k: string]: Schema })
     expect(code).toContain('t.Recursive(')
-    expect(code).toContain('const depSubs={"k":LeafSchema}')
+    expect(code).toContain('const depSubs:any={"k":LeafSchema}')
     const { HubSchema } = await load(code)
     if (!HubSchema) throw new Error('HubSchema is not exported')
     expect(Value.Decode(HubSchema, { k: 'x', leaf: {} })).toStrictEqual({ k: 'x', leaf: {} })
+  })
+
+  // The type of the const would depend on itself, which TypeScript refuses.
+  it('names the const of a list that has itself behind its first elements', async () => {
+    const code = schemasCode({
+      Tree: {
+        type: 'array',
+        prefixItems: [{ type: 'string' }],
+        items: { $ref: '#/components/schemas/Tree' },
+      },
+      Pair: { type: 'array', prefixItems: [{ type: 'string' }], items: { type: 'number' } },
+    })
+    expect(code).toContain('const depSubs:any={first:[t.String()],rest:TreeSchema}')
+    expect(code).toContain('const depSubs={first:[t.String()],rest:t.Number()}')
+    const { TreeSchema } = await load(code)
+    if (!TreeSchema) throw new Error('TreeSchema is not exported')
+    const tree = ['a', ['b', ['c']], ['d']]
+    expect(Value.Decode(TreeSchema, tree)).toStrictEqual(tree)
+    expect(() => Value.Decode(TreeSchema, ['a', ['b', 1]])).toThrow('Expected another value at 1')
   })
 
   // A raw transform's regex can hold a lone paren; it does not stop the refs after it.
