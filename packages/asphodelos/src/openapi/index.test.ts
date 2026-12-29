@@ -237,6 +237,45 @@ model Error {
     expect(result.openapi).toBeDefined()
   })
 
+  // The emitter leaves the operation out, and the rest would be generated without a word.
+  it('refuses a program with an operation that the emitter cannot write', async () => {
+    fs.writeFileSync(
+      TSP_TEST_FILE,
+      `import "@typespec/http";
+using TypeSpec.Http;
+@service
+namespace Shop {
+  @route("/health") @get op health(): string;
+  @route("/items?active=yes") @get op list(): string;
+}
+`,
+    )
+    const { message } = await Effect.runPromise(
+      parseOpenAPI(TSP_TEST_FILE).pipe(Effect.provide(fileSystemLayer), Effect.flip),
+    )
+    const file = path.relative(process.cwd(), TSP_TEST_FILE)
+    expect(message).toBe(
+      `TypeSpec emit failed:\n${file}:6:39 - error @typespec/openapi3/path-query: OpenAPI does not allow paths containing a query string.`,
+    )
+  })
+
+  it('refuses a program with several services, each a document of its own', async () => {
+    fs.writeFileSync(
+      TSP_TEST_FILE,
+      `import "@typespec/http";
+using TypeSpec.Http;
+@service
+namespace Items { @route("/items") @get op list(@query limit: int32): string; }
+@service
+namespace Books { @route("/books") @get op read(): string; }
+`,
+    )
+    const { message } = await Effect.runPromise(
+      parseOpenAPI(TSP_TEST_FILE).pipe(Effect.provide(fileSystemLayer), Effect.flip),
+    )
+    expect(message).toBe('TypeSpec emitted 2 services, and asphodelos reads one: Items, Books')
+  })
+
   it('typeSpecToOpenAPI Error', async () => {
     const tmpTsp = `import "@typespec`
     fs.writeFileSync(TSP_TEST_FILE, tmpTsp)
