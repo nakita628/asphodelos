@@ -1,19 +1,24 @@
 import type { ImportDeclaration, Statement } from 'oxc-parser'
 
 import { statementKey } from './statement-key.js'
-import { below, parseSource, statementText, textOf, withEdits } from './syntax.js'
+import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 
 function isImport(statement: Statement): statement is ImportDeclaration {
   return statement.type === 'ImportDeclaration'
 }
 
-/** An import without the names that an import new in the file binds, `''` where none is left. */
-function unclaimed(source: Source, declaration: ImportDeclaration, claimed: ReadonlySet<string>) {
-  const { specifiers, importKind, source: from, end } = declaration
+/** The change that takes the names in `claimed` out of an import, all of it where none is left. */
+function withoutNames(
+  source: Source,
+  declaration: ImportDeclaration,
+  claimed: ReadonlySet<string>,
+): readonly Edit[] {
+  const { specifiers, importKind, source: from, start } = declaration
   const surviving = specifiers.filter(({ local }) => !claimed.has(local.name))
-  if (surviving.length === specifiers.length) return textOf(source.code, declaration)
-  if (surviving.length === 0) return ''
+  if (surviving.length === specifiers.length) return []
+  const end = codeEnd(source, declaration)
+  if (surviving.length === 0) return [{ start, end, text: '' }]
   const texts = surviving.map((specifier) => textOf(source.code, specifier))
   const named = texts.filter((_, index) => surviving[index]?.type === 'ImportSpecifier')
   const clauses = [
@@ -21,7 +26,29 @@ function unclaimed(source: Source, declaration: ImportDeclaration, claimed: Read
     ...(named.length > 0 ? [`{${named.join(',')}}`] : []),
   ]
   const keyword = importKind === 'type' ? 'import type' : 'import'
-  return `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
+  const text = `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
+  return [{ start, end, text }]
+}
+
+function namesOf(declarations: readonly ImportDeclaration[]) {
+  return new Set(
+    declarations.flatMap(({ specifiers }) => specifiers.map(({ local }) => local.name)),
+  )
+}
+
+/** The imports of modules that the file has none of, or none that keeps a name when they come in. */
+function missingImports(
+  own: readonly ImportDeclaration[],
+  generated: readonly ImportDeclaration[],
+): readonly ImportDeclaration[] {
+  const known = new Set(own.map(({ source }) => source.value))
+  const missing = generated.filter(({ source }) => !known.has(source.value))
+  const claimed = namesOf(missing)
+  const left = own.filter(
+    ({ specifiers }) =>
+      specifiers.length === 0 || specifiers.some(({ local }) => !claimed.has(local.name)),
+  )
+  return left.length === own.length ? missing : missingImports(left, generated)
 }
 
 /**
@@ -32,20 +59,10 @@ function unclaimed(source: Source, declaration: ImportDeclaration, claimed: Read
 function editImports(existing: Source, generated: Source): readonly Edit[] {
   const { program } = existing
   const own = program.body.filter(isImport)
-  const known = new Set(own.map(({ source }) => source.value))
-  const added = generated.program.body.filter(
-    (statement): statement is ImportDeclaration =>
-      isImport(statement) && !known.has(statement.source.value),
-  )
+  const added = missingImports(own, generated.program.body.filter(isImport))
   if (added.length === 0) return []
-  const claimed = new Set(
-    added.flatMap(({ specifiers }) => specifiers.map(({ local }) => local.name)),
-  )
-  const pruned = own.flatMap((declaration) => {
-    const { start, end } = declaration
-    const text = unclaimed(existing, declaration, claimed)
-    return text === textOf(existing.code, declaration) ? [] : [{ start, end, text }]
-  })
+  const claimed = namesOf(added)
+  const pruned = own.flatMap((declaration) => withoutNames(existing, declaration, claimed))
   const text = added.map((declaration) => textOf(generated.code, declaration)).join('\n')
   return [...pruned, below(existing, program.body.findLastIndex(isImport), text)]
 }

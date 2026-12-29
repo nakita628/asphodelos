@@ -213,14 +213,29 @@ export const items = new Elysia().get('/items', () => {})
 
   it.each<[string, string, string]>([
     [
-      'in front of a statement that would go on with it',
-      "import { Elysia } from 'elysia'\n\n;[1].map(String)\nexport const app = new Elysia()\n",
-      "import { Elysia } from 'elysia'\n\n;\nimport { b } from './b';[1].map(String)\nexport const app = new Elysia()\n",
+      'above a comment and the `;` in front of its statement',
+      "import { Elysia } from 'elysia'\n\n// a; b\n;[1].map(String)\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\n// a; b\n;[1].map(String)\nexport const app = new Elysia()\n",
     ],
     [
       'beside a statement on the same line',
       "import { Elysia } from 'elysia'; const port = 1\nexport const app = new Elysia()\n",
       "import { Elysia } from 'elysia';\nimport { b } from './b'; const port = 1\nexport const app = new Elysia()\n",
+    ],
+    [
+      'and a declaration in front of a statement that would go on with it',
+      "import { Elysia } from 'elysia'\n// one\n;(function () {})()\n",
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n// one\n;(function () {})()\n",
+    ],
+    [
+      'on top of a statement that would go on with it',
+      '[1].map(String)\nexport const app = new Elysia()\n',
+      "import { Elysia } from 'elysia'\nimport { b } from './b';\n\n[1].map(String)\nexport const app = new Elysia()\n",
+    ],
+    [
+      'instead of one that binds its name',
+      "import { Elysia } from 'elysia'\nimport { a as b } from './a'\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\n\nimport { b } from './b'\nexport const app = new Elysia()\n",
     ],
     [
       'below a hashbang',
@@ -240,6 +255,17 @@ export const items = new Elysia().get('/items', () => {})
   ])('adds an import %s', (_, existing, merged) => {
     const generated =
       "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n"
+    expect(mergeSource(existing, generated)).toBe(merged)
+    expect(mergeSource(merged, generated)).toBe(merged)
+  })
+
+  it('adds the import of a module again whose own import loses its names', () => {
+    const existing =
+      "import { users as people } from './modules/users'\nexport const app = new Elysia().use(people)\n"
+    const generated =
+      "import { people } from './modules/people'\nimport { users } from './modules/users'\n\nexport const app = new Elysia().use(people).use(users)\n"
+    const merged =
+      "\nimport { people } from './modules/people'\nimport { users } from './modules/users'\nexport const app = new Elysia().use(people)\n"
     expect(mergeSource(existing, generated)).toBe(merged)
     expect(mergeSource(merged, generated)).toBe(merged)
   })
