@@ -14,11 +14,13 @@ import type {
 import { pascalCase, resourcePrefix, toSafeIdentifier } from '../utils/index.js'
 import {
   canonicalParamNames,
+  colonProblems,
   elysiaPath,
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
   renameOperationParams,
+  warnLeftOut,
 } from './path-params.js'
 import { bodyInfo, isIgnoredParameter, makeParamsSchema, responseInfo } from './schema.js'
 
@@ -131,9 +133,10 @@ export function makePrefixKeyCodes(
   basePath: string,
 ): readonly ((suffix: string) => string)[] {
   const prefixes = new Set<string>()
+  const isRouted = elysiaRouted(openAPI)
   const reachable = treatyReachable(openAPI, basePath)
   const hookPaths = Object.keys(openAPI.paths ?? {}).filter(
-    (pathStr) => isElysiaRoutePath(pathStr) && isTreatyPath(pathStr) && reachable(pathStr),
+    (pathStr) => isRouted(pathStr) && isTreatyPath(pathStr) && reachable(pathStr),
   )
   for (const pathStr of hookPaths) {
     const seg = resourcePrefix(`${basePath}${pathStr}`)
@@ -394,6 +397,30 @@ function resolvePathItem(pathItem: PathItem, api: OpenAPI) {
   return target ?? pathItem
 }
 
+/**
+ * A test of whether the app routes a path key, or a webhook by its `/webhooks/<event>`. Some keys
+ * cannot become a route by themselves ({@link isElysiaRoutePath}), and some not for a colon in their
+ * text ({@link colonProblems}). A path is left out for either with a warning once per key.
+ */
+export function elysiaRouted(openAPI: OpenAPI) {
+  const routes = [
+    ...Object.entries(openAPI.paths ?? {}),
+    ...Object.entries(openAPI.webhooks ?? {}).map(
+      ([event, pathItem]) => [`/webhooks/${event}`, pathItem] as const,
+    ),
+  ].flatMap(([path, pathItem]) => {
+    if (!isElysiaRoutePath(path)) return []
+    const resolved = pathItem ? resolvePathItem(pathItem, openAPI) : undefined
+    return [{ path, methods: HTTP_METHODS.filter((method) => resolved?.[method]) }]
+  })
+  const problems = colonProblems(routes)
+  return (path: string) => {
+    const reason = problems.get(path)
+    if (reason !== undefined) warnLeftOut(path, reason)
+    return reason === undefined && isElysiaRoutePath(path)
+  }
+}
+
 // The keys of treaty's route tree a path key walks, one per segment, under the app's prefix; a
 // trailing slash adds none, as Elysia registers `/users/` as `/users`.
 function treatySegments(pathKey: string, basePath: string) {
@@ -407,12 +434,13 @@ function treatyNode(segments: readonly string[]) {
 
 // The methods the app answers at each node of treaty's tree: its paths and its webhooks.
 function treatyMethods(openAPI: OpenAPI, basePath: string) {
+  const isRouted = elysiaRouted(openAPI)
   const routes = [
-    ...Object.entries(openAPI.paths ?? {}).filter(([pathKey]) => isElysiaRoutePath(pathKey)),
+    ...Object.entries(openAPI.paths ?? {}),
     ...Object.entries(openAPI.webhooks ?? {}).map(
       ([event, item]) => [`/webhooks/${event}`, item] as const,
     ),
-  ]
+  ].filter(([path]) => isRouted(path))
   return routes.reduce((methods, [pathKey, pathItem]) => {
     if (!pathItem) return methods
     const resolved = resolvePathItem(pathItem, openAPI)
@@ -518,6 +546,7 @@ function walk(
 }
 
 export function operationsByResource(api: OpenAPI) {
+  const isRouted = elysiaRouted(api)
   const canonical = canonicalParamNames([
     ...Object.keys(api.paths ?? {}).filter(isElysiaRoutePath),
     ...Object.keys(api.webhooks ?? {}).map((event) => `/webhooks/${event}`),
@@ -536,22 +565,16 @@ export function operationsByResource(api: OpenAPI) {
   }
   const warned = new Set<string>()
   for (const [path, pathItem] of Object.entries(api.paths ?? {})) {
-    if (!pathItem || !isElysiaRoutePath(path)) continue
+    if (!pathItem || !isRouted(path)) continue
     const resource = resourceName(path)
     for (const [key, route] of walk(path, resource, pathItem, api, canonical, warned)) {
       collect(key, route)
     }
   }
   for (const [event, pathItem] of Object.entries(api.webhooks ?? {})) {
-    if (!pathItem) continue
-    for (const [resource, route] of walk(
-      `/webhooks/${event}`,
-      'webhooks',
-      pathItem,
-      api,
-      canonical,
-      warned,
-    )) {
+    const path = `/webhooks/${event}`
+    if (!pathItem || !isRouted(path)) continue
+    for (const [resource, route] of walk(path, 'webhooks', pathItem, api, canonical, warned)) {
       collect(resource, route)
     }
   }

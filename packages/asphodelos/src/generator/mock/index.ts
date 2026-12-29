@@ -1,6 +1,6 @@
 import { isMediaWithSchema, isRecord, isReference } from '../../guard/index.js'
 import { nonExistentPathValue } from '../../helper/faker.js'
-import { HTTP_METHODS, resolveOperation } from '../../helper/index.js'
+import { elysiaRouted, HTTP_METHODS, resolveOperation } from '../../helper/index.js'
 import { elysiaPath, renameOperationParams, routedPaths } from '../../helper/path-params.js'
 import { jsonMediaType } from '../../helper/schema.js'
 import type { Components, OpenAPI, Operation, Responses, Schema } from '../../openapi/index.js'
@@ -394,7 +394,8 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
     ...(useExamples === 'all' ? { useExamples: true } : {}),
     heights: heightsOf(components?.schemas ?? {}),
   }
-  const routes = routedPaths(spec.paths).flatMap(({ path, renames, item: pathItem }) => {
+  const isRouted = elysiaRouted(spec)
+  const routes = routedPaths(spec.paths, isRouted).flatMap(({ path, renames, item: pathItem }) => {
     if (!pathItem) return [] as const
     return HTTP_METHODS.flatMap((method) => {
       const operation = pathItem[method]

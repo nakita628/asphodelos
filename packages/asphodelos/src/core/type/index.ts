@@ -11,13 +11,8 @@ import {
   isTypeArray,
 } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
-import { expandStatusRanges } from '../../helper/openapi.js'
-import {
-  elysiaPath,
-  isElysiaRoutePath,
-  renameOperationParams,
-  routedPaths,
-} from '../../helper/path-params.js'
+import { elysiaRouted, expandStatusRanges } from '../../helper/openapi.js'
+import { elysiaPath, renameOperationParams, routedPaths } from '../../helper/path-params.js'
 import {
   collectSchemaRefs,
   isIgnoredParameter,
@@ -318,7 +313,8 @@ function makeRoutes(openAPI: OpenAPI, prefix?: string) {
   const prefixKeys: readonly string[] =
     prefix && prefix !== '/' ? prefix.split('/').filter((s) => s.length > 0) : []
   const { components } = openAPI
-  for (const { path: routed, renames, item: pathItem } of routedPaths(openAPI.paths)) {
+  const isRouted = elysiaRouted(openAPI)
+  for (const { path: routed, renames, item: pathItem } of routedPaths(openAPI.paths, isRouted)) {
     if (!pathItem) continue
     const keys = [...prefixKeys, ...pathToKeys(routed)]
     for (const method of HTTP_METHODS) {
@@ -382,8 +378,9 @@ function collectRefs(openAPI: OpenAPI) {
     }
     if ('in' in p) enqueue(parameterSchema(p))
   }
+  const isRouted = elysiaRouted(openAPI)
   for (const [pathStr, pathItem] of Object.entries(openAPI.paths ?? {})) {
-    if (!pathItem || !isElysiaRoutePath(pathStr)) continue
+    if (!pathItem || !isRouted(pathStr)) continue
     for (const method of HTTP_METHODS) {
       const op = pathItem[method]
       if (!op) continue
