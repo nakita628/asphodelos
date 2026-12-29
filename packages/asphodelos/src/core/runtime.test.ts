@@ -1261,6 +1261,65 @@ describe('request body media type', () => {
   })
 })
 
+describe('keywords beside a union', () => {
+  const text: Schema = { type: 'string' }
+  const day: Schema = { type: 'string', format: 'date' }
+  const file: Schema = {
+    type: 'object',
+    properties: { name: text, path: text, day },
+    required: ['name'],
+  }
+  const cases = [
+    { key: 'require', schema: { ...file, anyOf: [{ required: ['path'] }, { required: ['url'] }] } },
+    {
+      key: 'extend',
+      schema: {
+        ...file,
+        oneOf: [{ properties: { url: text }, required: ['url'] }, { required: ['path'] }],
+      },
+    },
+    {
+      key: 'component',
+      schema: { ...file, oneOf: [{ $ref: '#/components/schemas/requireInput' }] },
+    },
+    { key: 'exclude', schema: { ...file, not: { required: ['path', 'day'] } } },
+    { key: 'number', schema: { type: 'integer', minimum: 1, anyOf: [{ maximum: 3 }] } },
+  ] as const
+  const built = generateOnce(withRequiredNames(applyTogether(checkDocument(cases))))
+
+  it.each<[string, readonly unknown[], readonly unknown[]]>([
+    [
+      'require',
+      [
+        { name: 'a', path: 'b', day: '2020-01-01' },
+        { name: 'a', url: 1 },
+      ],
+      [{ path: 5 }, 'anything', { name: 'a' }, { path: 'b' }, { name: 'a', path: 'b', day: 'x' }],
+    ],
+    [
+      'extend',
+      [
+        { name: 'a', url: 'b' },
+        { name: 'a', path: 'b' },
+      ],
+      [{ url: 'b' }, { name: 'a', url: 5 }],
+    ],
+    ['component', [{ name: 'a', path: 'b' }], [{ name: 'a' }, { path: 'b' }]],
+    [
+      'exclude',
+      [{ name: 'a', path: 'b' }],
+      [{ path: 'b' }, { name: 'a', path: 'b', day: '2020-01-01' }],
+    ],
+    ['number', [1, 3], [0, 4, 'a', {}]],
+  ])('hold with the branches: %s takes %j, not %j', async (key, taken, refused) => {
+    const app = await (await built()).mount('check')
+    const statusOf = async (value: unknown) =>
+      (await app.handle(jsonRequest(`/check/${key}`, value))).status
+    expect(await Promise.all(taken.map(statusOf))).not.toContain(422)
+    expect(new Set(await Promise.all(refused.map(statusOf)))).toStrictEqual(new Set([422]))
+  })
+})
+
 // Elysia reads the `not` of a plain `t.Never()` as a list, and throws.
 describe('a schema that is false', () => {
   const bodyOf = (operationId: string, schema: unknown) => ({

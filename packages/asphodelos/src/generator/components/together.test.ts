@@ -697,6 +697,127 @@ describe('applyTogether', () => {
     expect(warnings).toStrictEqual([])
   })
 
+  // The generators read nothing beside a union.
+  it.each<[string, Schema, Schema]>([
+    [
+      'an object whose branches require one of its properties',
+      { ...TAGGED, anyOf: [{ required: ['tag'] }, { required: ['id'] }] },
+      {
+        anyOf: [
+          { ...TAGGED, required: ['tag'] },
+          { ...TAGGED, required: ['id'] },
+        ],
+      },
+    ],
+    [
+      'an object whose branches say more, that is open for what they declare only',
+      {
+        ...TAGGED,
+        required: ['tag'],
+        additionalProperties: false,
+        description: 'x',
+        'x-oneOf-message': 'one of them',
+        oneOf: [
+          { title: 'A', properties: { a: {} }, required: ['a'] },
+          { type: 'object', properties: { tag: { minLength: 2 } } },
+        ],
+      },
+      {
+        description: 'x',
+        'x-oneOf-message': 'one of them',
+        oneOf: [
+          {
+            title: 'A',
+            type: 'object',
+            properties: { ...TAGGED.properties, a: {} },
+            required: ['tag', 'a'],
+            additionalProperties: false,
+          },
+          {
+            type: 'object',
+            properties: { tag: { type: 'string', minLength: 2 } },
+            required: ['tag'],
+            additionalProperties: false,
+          },
+        ],
+      },
+    ],
+    [
+      'a type and a bound',
+      { type: ['integer', 'null'], minimum: 1, anyOf: [{ maximum: 3 }, { minimum: 7 }] },
+      {
+        nullable: true,
+        anyOf: [
+          { type: 'integer', minimum: 1, maximum: 3 },
+          { type: 'integer', minimum: 7 },
+        ],
+      },
+    ],
+    [
+      'a type for branches without one, but no more for `null`',
+      { type: 'string', maxLength: 9, anyOf: [{ format: 'uuid' }, { type: 'null' }] },
+      { anyOf: [{ type: 'string', format: 'uuid', maxLength: 9 }, { type: 'null' }] },
+    ],
+  ])('writes into each branch of a union what is beside it: %s', (_, schema, written) => {
+    expect(apply(schema)).toStrictEqual({ schema: written, warnings: [] })
+  })
+
+  // A component stays one, and an intersection holds a value to both.
+  it('intersects an object with a union of components, with two and with a not', () => {
+    const union: Schema = { oneOf: [to('Pet'), to('Owner')] }
+    const message = { 'x-oneOf-message': 'one of them' }
+    expect(apply({ ...TAGGED, ...union, ...message, title: 'x', nullable: true })).toStrictEqual({
+      schema: {
+        title: 'x',
+        nullable: true,
+        allOf: [TAGGED, { ...union, ...message }],
+        ...OPEN,
+      },
+      warnings: [],
+    })
+    const anyOf: readonly Schema[] = [{ required: ['tag'] }, { required: ['id'] }]
+    const required = (name: string) => ({
+      type: 'object',
+      required: [name],
+      properties: { [name]: {} },
+    })
+    expect(apply({ ...TAGGED, ...union, anyOf }).schema).toStrictEqual({
+      allOf: [TAGGED, union, { anyOf: [required('tag'), required('id')] }],
+      ...OPEN,
+    } as Schema)
+    const not: Schema = { required: ['a', 'b'] }
+    expect(apply({ ...TAGGED, not }).schema).toStrictEqual({ allOf: [TAGGED, { not }], ...OPEN })
+  })
+
+  it('says what is not read beside a union', () => {
+    const left = (what: string) =>
+      `[asphodelos] ${what} written with other keywords is left out: they cannot be generated as one schema`
+    const refs: Schema = { oneOf: [to('Pet'), to('Owner')] }
+    expect(apply({ ...refs, additionalProperties: false })).toStrictEqual({
+      schema: { ...refs, additionalProperties: false },
+      warnings: [left('additionalProperties')],
+    })
+    // Such a document means the type of each branch, and the other one is held to what it can be.
+    const list: Schema = { type: 'array', items: { type: 'string' } }
+    expect(apply({ ...list, oneOf: [{ type: 'object' }, { maxItems: 2 }] })).toStrictEqual({
+      schema: { oneOf: [{ type: 'object' }, { ...list, maxItems: 2 }] },
+      warnings: [left('items')],
+    })
+    expect(apply({ type: 'string', minLength: 2, anyOf: [to('Name'), {}] })).toStrictEqual({
+      schema: { anyOf: [to('Name'), { type: 'string', minLength: 2 }] },
+      warnings: [left('minLength')],
+    })
+  })
+
+  it.each<[string, Schema]>([
+    ['is a component', { type: 'object', oneOf: [to('Pet'), to('Owner')] }],
+    ['says so itself', { type: 'string', anyOf: [{ type: 'string', maxLength: 2 }] }],
+    ['is any value', { description: 'x', anyOf: [{}, to('Pet')] }],
+    ['is not there', { ...TAGGED, oneOf: [] }],
+  ])('leaves a union beside a type alone where a branch %s', (_, schema) => {
+    expect(apply(schema)).toStrictEqual({ schema, warnings: [] })
+  })
+
   // At the top of a body or a response Elysia closes each object, which refuses what another
   // declares then. The schema says so for `t.Intersect` to keep them open.
   it.each<[string, readonly Schema[], boolean]>([

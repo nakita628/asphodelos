@@ -1,5 +1,5 @@
 import { isRecord, isSchemaArray } from '../../guard/index.js'
-import { refSchemaName } from '../../helper/schema.js'
+import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 import {
@@ -295,13 +295,18 @@ function leaveOut(members: readonly Member[], left: readonly string[], warnings:
   )
 }
 
+/** The keywords of a schema that say something of the value. */
+function saidIn(schema: Schema): readonly string[] {
+  return Object.entries(schema)
+    .filter(isAssertion)
+    .map(([key]) => key)
+}
+
 /** What a member says of the value, by name: the component it refers to, or its keywords. */
 function saidBy({ schema }: Member): readonly string[] {
   const name = refName(schema)
   if (name !== undefined) return [name]
-  const keywords = Object.entries(schema)
-    .filter(isAssertion)
-    .map(([key]) => key)
+  const keywords = saidIn(schema)
   return keywords.length > 0 ? keywords : ['type']
 }
 
@@ -588,6 +593,113 @@ function gather(schema: Schema, schemas: Context['schemas'], unnamed: unknown): 
   }
 }
 
+/** Whether a schema is neither a component nor a union, so that it can be one with others. */
+function isJoinable(schema: Schema) {
+  return schema.$ref === undefined && !isOpaque(schema)
+}
+
+/**
+ * A branch of a union that says what is written beside that too, `undefined` where they cannot be one
+ * schema. What either says of any other property holds for those that neither of them declares.
+ */
+function branchWith(keywords: Schema, branch: Schema, context: Context): Schema | undefined {
+  const { additionalProperties: own, ...said } = keywords
+  const { additionalProperties: other, ...more } = branch
+  const warnings = new Set<string>()
+  const joined = together({ allOf: [said, more] }, { ...context, warnings })
+  if (warnings.size > 0 || joined.allOf !== undefined) return undefined
+  const rests = [own, other].filter((rest) => rest !== undefined && rest !== true)
+  const isClosed = rests.includes(false)
+  if (!isClosed && rests.length === 2 && !isSame(own, other)) return undefined
+  const rest = isClosed ? false : (rests[0] ?? own ?? other)
+  return rest === undefined ? joined : { ...joined, additionalProperties: rest }
+}
+
+/** A branch that only requires properties as an object with them, as the others say what they are. */
+function requiring(branch: Schema): Schema {
+  const names = requiredOf(branch)
+  if (names.length === 0 || (branch.type ?? 'object') !== 'object' || !isBare(branch)) return branch
+  const declared = names.map((name): [string, Schema] => [name, {}])
+  return { ...branch, type: 'object', properties: Object.fromEntries(declared) }
+}
+
+/** The unions and the `not` of a schema as schemas of their own, each with its message. */
+function combinedIn(schema: Schema): readonly Schema[] {
+  const { oneOf, anyOf, not } = schema
+  const { 'x-oneOf-message': one, 'x-anyOf-message': any, 'x-not-message': none } = schema
+  return [
+    oneOf ? { oneOf: oneOf.map(requiring), ...(one ? { 'x-oneOf-message': one } : {}) } : [],
+    anyOf ? { anyOf: anyOf.map(requiring), ...(any ? { 'x-anyOf-message': any } : {}) } : [],
+    not ? { not, ...(none ? { 'x-not-message': none } : {}) } : [],
+  ].flat()
+}
+
+/**
+ * What an object says beside unions or a `not`, for an `allOf` with them. What it says of any other
+ * property is said of those that only a branch declares as well, so that is left out then.
+ */
+function besideOthers(keywords: Schema, others: readonly Schema[], context: Context): Schema {
+  const { additionalProperties, ...said } = keywords
+  const branches = others.flatMap(({ oneOf = [], anyOf = [] }) => [oneOf, anyOf].flat())
+  const isUnaware = objectsIn(branches, context.schemas).some(
+    ({ names, isAny }) =>
+      isAny || names.some((name) => !Object.hasOwn(keywords.properties ?? {}, name)),
+  )
+  const isLost = (additionalProperties ?? true) !== true && isUnaware
+  if (isLost) leaveOut([], ['additionalProperties'], context.warnings)
+  return { ...(isLost ? said : keywords), type: 'object' }
+}
+
+/**
+ * `schema` with what it says beside a `oneOf` or an `anyOf` in each branch, as the generators read
+ * nothing beside one. An object is written as an `allOf` with what cannot be one schema with it: a
+ * branch that is a component, a second union, a `not`.
+ */
+function withBranches(schema: Schema, context: Context): Schema {
+  const { oneOf, anyOf, not, ...beside } = schema
+  const branches = oneOf ?? anyOf ?? []
+  const isAlone = branches.length === 0 && not === undefined
+  if (isAlone || ['$ref', 'allOf', 'x-transform'].some((key) => key in schema)) return schema
+  const [said, { type: alone, nullable: _nullable, ...notes }] = split(beside)
+  const [type, ...types] = typesOf({ type: said.type ?? alone }) ?? []
+  const keywords: Schema = {
+    ...said,
+    ...(type === undefined ? {} : { type: types.length === 0 ? type : [type, ...types] }),
+  }
+  if (Object.keys(keywords).length === 0) return schema
+  const described = { ...notes, ...(isNullable(schema) ? NULLABLE : {}) }
+  const isBoth = not !== undefined || (oneOf !== undefined && anyOf !== undefined)
+  const isApart = isBoth || !branches.every(isJoinable)
+  if (isApart && isAsserting(keywords) && schemaType(keywords) === 'object') {
+    const others = combinedIn(schema)
+    const own = besideOthers(keywords, others, context)
+    const {
+      'x-oneOf-message': _one,
+      'x-anyOf-message': _any,
+      'x-not-message': _none,
+      ...rest
+    } = described
+    return isAsserting(own) ? { ...rest, allOf: [own, ...others] } : schema
+  }
+  // `null` is a type of its own, which no other keyword speaks of.
+  const joined = branches.map((branch) =>
+    typesOf(branch)?.length === 0
+      ? branch
+      : isJoinable(branch)
+        ? branchWith(keywords, branch, context)
+        : undefined,
+  )
+  if (joined.includes(undefined) || isBoth) leaveOut([], saidIn(keywords), context.warnings)
+  const written = joined.map((branch, index) => branch ?? branches[index] ?? {})
+  if (written.every((branch, index) => isSame(branch, branches[index]))) return schema
+  return {
+    ...described,
+    ...(oneOf ? { oneOf: written } : { anyOf: written }),
+    ...(oneOf && anyOf ? { anyOf } : {}),
+    ...(not ? { not } : {}),
+  }
+}
+
 /**
  * `schema` with everything that holds for its value written where the generators read it; what is
  * nested in it already is.
@@ -720,7 +832,9 @@ function visit(value: unknown, context: Context, named = false): unknown {
   if (!isRecord(value)) return value
   const node = visitNested(value, context, named)
   // The keys of a map of names (`properties`, `responses`) are no keywords.
-  return named ? node : together(node, { ...context, foreign: new WeakSet() })
+  if (named) return node
+  const own = { ...context, foreign: new WeakSet() }
+  return together(withBranches(node, own), own)
 }
 
 /** `node` with everything nested in it visited; `node` itself when nothing changes. */
