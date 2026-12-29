@@ -54,8 +54,8 @@ function listOptions(schema: Schema, context: TypeboxCtx) {
 
 /**
  * A list whose first elements have a schema each, which is not as long as those are. TypeBox has none
- * for that, and Elysia cuts a tuple, also one in a union, to its length. So each element is read by its
- * place in a transform, from a request and for a response.
+ * for that, and Elysia cuts a tuple to its length. So each element is read by its place in a transform,
+ * from a request and for a response, whose handler may still use what it returned.
  */
 function listOf(schema: Schema, { first, rest, least, most }: Places, context: TypeboxCtx) {
   const written = { ...schema, minItems: least === 0 ? undefined : least, maxItems: most }
@@ -64,10 +64,16 @@ function listOf(schema: Schema, { first, rest, least, most }: Places, context: T
   const each = first.map((one) => typebox(one, context)).join(',')
   const other = rest ? typebox(rest, context) : 't.Never()'
   const message = schema['x-prefixItems-message']
-  const error = message === undefined ? '"Expected another value at "+at' : JSON.stringify(message)
-  const as = (read: 'Decode' | 'Encode') =>
-    `(v)=>{const depSubs={first:[${each}],rest:${other}};return v.map((value,at)=>{const schema=depSubs.first.at(at)??depSubs.rest;const one=Value.Clean(schema,Value.Clone(value));if(!Value.Check(schema,one))throw new Error(${error});return Value.${read}(schema,one)})}`
-  return `t.Transform(${list}).Decode(${as('Decode')}).Encode(${as('Encode')})`
+  const as = (read: 'Decode' | 'Encode', on: 'body' | 'response', value: string) => {
+    const error =
+      message === undefined
+        ? `new ValidationError("${on}",t.Object({[at]:schema}),{[at]:one})`
+        : `new Error(${JSON.stringify(message)})`
+    return `(v)=>{const depSubs={first:[${each}],rest:${other}};return v.map((value,at)=>{const schema=depSubs.first.at(at)??depSubs.rest;const one=Value.Clean(schema,${value});if(!Value.Check(schema,one))throw ${error};return Value.${read}(schema,one)})}`
+  }
+  const decode = as('Decode', 'body', 'value')
+  const encode = as('Encode', 'response', 'Value.Clone(value)')
+  return `t.Transform(${list}).Decode(${decode}).Encode(${encode})`
 }
 
 export function array(schema: Schema, context: TypeboxCtx = {}) {
@@ -77,12 +83,10 @@ export function array(schema: Schema, context: TypeboxCtx = {}) {
   const items = isSchemaArray(schema.items) ? undefined : schema.items
   const places = placesOf(schema)
   const factory = arrayFactory(context)
-  if (places) {
-    // One that arrives as text is read as a tuple, whatever its length may be.
-    const isTuple = places.isTuple || factory !== 't.Array' || context.delimiter !== undefined
-    const each = places.first.map((one) => typebox(one, childCtx)).join(',')
-    return isTuple ? `t.Tuple([${each}])` : listOf(schema, places, childCtx)
+  if (places?.isTuple) {
+    return `t.Tuple([${places.first.map((one) => typebox(one, childCtx)).join(',')}])`
   }
+  if (places) return listOf(schema, places, childCtx)
   if (items && isMultipartBinaryArray(items, context)) {
     const filesOpts = options([
       ['type', items.contentMediaType],

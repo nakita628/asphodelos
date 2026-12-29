@@ -113,16 +113,6 @@ describe('notType', () => {
     expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
   })
 
-  // A `not` runs no transform, so it would refuse each list that has such elements at any place.
-  it('refuses a list by the places it has a schema for each of', () => {
-    const not: Schema = {
-      prefixItems: [{ type: 'number' }],
-      items: { type: 'string' },
-      minItems: 1,
-    }
-    expect(notType(not, { not })).toBe('t.Not(t.Tuple([t.Number()]),{someOf:[],elysiaMeta:"Not"})')
-  })
-
   // Elysia makes a number in it one that is written as text, which it does not with a meta type.
   it('lets Elysia walk into the not of a parameter', () => {
     const context = { text: true, parameterLocation: 'query' } as const

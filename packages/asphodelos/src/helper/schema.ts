@@ -404,13 +404,17 @@ export type Places = {
  * not declare.
  */
 export function placesOf(schema: Schema): Places | undefined {
-  const { prefixItems, items, minItems, maxItems } = schema
+  const { prefixItems, items, unevaluatedItems, minItems, maxItems } = schema
   const isListed = isSchemaArray(items)
   const first = prefixItems ?? (isListed ? items : undefined)
-  const other = isListed ? undefined : items
+  const said = isListed ? undefined : items
+  const unsaid = typeof unevaluatedItems === 'object' ? unevaluatedItems : undefined
+  const other = said ?? unsaid
   if (!first || (first.length === 0 && other)) return undefined
-  const isClosed = other?.enum?.length === 0 || (maxItems ?? Infinity) <= first.length
-  const isUnsaid = other === undefined && maxItems === undefined
+  const isAlone = 'additionalItems' in schema && schema.additionalItems === false
+  const isEnded = !said && (unevaluatedItems === false || (isListed && isAlone))
+  const isClosed = isEnded || other?.enum?.length === 0 || (maxItems ?? Infinity) <= first.length
+  const isUnsaid = other === undefined && maxItems === undefined && !isEnded
   const most = isClosed ? Math.min(maxItems ?? first.length, first.length) : maxItems
   const least = minItems ?? (isUnsaid ? first.length : 0)
   const isFixed = least === first.length && (isUnsaid || most === first.length)

@@ -732,7 +732,7 @@ describe('schemasCode — a dependent schema inside its own recursive group', ()
     writeFileSync(
       file,
       // The file sits outside the package, so TypeBox is imported by where it resolves from here.
-      `import { Type as t } from '${import.meta.resolve('@sinclair/typebox')}'\nimport { Value } from '${import.meta.resolve('@sinclair/typebox/value')}'\n${code}\n`,
+      `import { Type as t } from '${import.meta.resolve('@sinclair/typebox')}'\nimport { Value } from '${import.meta.resolve('@sinclair/typebox/value')}'\nimport { ValidationError } from '${import.meta.resolve('elysia')}'\n${code}\n`,
     )
     try {
       return (await import(file)) as { readonly [name: string]: Parameters<typeof Value.Decode>[0] }
@@ -805,7 +805,7 @@ describe('schemasCode — a dependent schema inside its own recursive group', ()
     if (!TreeSchema) throw new Error('TreeSchema is not exported')
     const tree = ['a', ['b', ['c']], ['d']]
     expect(Value.Decode(TreeSchema, tree)).toStrictEqual(tree)
-    expect(() => Value.Decode(TreeSchema, ['a', ['b', 1]])).toThrow('Expected another value at 1')
+    expect(() => Value.Decode(TreeSchema, ['a', ['b', 1]])).toThrow('"property": "/1"')
   })
 
   // A raw transform's regex can hold a lone paren; it does not stop the refs after it.

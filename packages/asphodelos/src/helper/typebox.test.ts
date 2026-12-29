@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import type { Schema } from '../openapi/index.js'
 import {
   brand,
   commonOpts,
@@ -422,7 +423,7 @@ describe('errorCallback', () => {
 })
 
 describe('transformWrap', () => {
-  it('returns expr unchanged when neither x-propertyNames-message nor x-dependentRequired-message is set', () => {
+  it('returns expr unchanged when there is nothing to check', () => {
     expect(transformWrap('t.Object({})', { type: 'object' })).toBe('t.Object({})')
   })
 
@@ -454,30 +455,64 @@ describe('transformWrap', () => {
     )
   })
 
-  it('warns when x-propertyNames-message is paired with propertyNames keywords other than pattern', () => {
-    const calls: string[] = []
-    const orig = console.warn
-    console.warn = (...args: unknown[]) => {
-      calls.push(args.map(String).join(' '))
+  it('checks a name with the schema of names where that says more than a pattern', () => {
+    const schema: Schema = {
+      type: 'object',
+      propertyNames: { type: 'string', minLength: 3 },
+      'x-propertyNames-message': 'keys constraint',
     }
-    try {
-      const out = transformWrap('t.Record(t.String(),t.String())', {
-        type: 'object',
-        additionalProperties: { type: 'string' },
-        // No `pattern` — only minLength/enum, which the transform path
-        // can't enforce. Should warn instead of silently skipping.
-        propertyNames: { minLength: 3, enum: ['a', 'b'] },
-        'x-propertyNames-message': 'keys constraint',
-      })
-      // No transform should be emitted (no enforceable keyword present).
-      expect(out).toBe('t.Record(t.String(),t.String())')
-      expect(calls.length).toBe(1)
-      expect(calls[0]?.includes('only `pattern` is enforced')).toBe(true)
-      expect(calls[0]?.includes('`minLength`')).toBe(true)
-      expect(calls[0]?.includes('`enum`')).toBe(true)
-    } finally {
-      console.warn = orig
-    }
+    const render = (names: Schema) => `render(${JSON.stringify(names)})`
+    expect(transformWrap('t.Object({})', schema, render)).toBe(
+      `t.Transform(t.Object({})).Decode((v)=>{const propNames=render({"minLength":3,"type":"string"});if(v&&typeof v==='object'){for(const k of Object.keys(v)){if(!Value.Check(propNames,k))throw new Error("keys constraint")}}return v}).Encode((v)=>v)`,
+    )
+  })
+
+  it.each<[string, Schema, string]>([
+    [
+      'propertyNames',
+      { propertyNames: { pattern: '^b' } },
+      `Expected property names that fit {"pattern":"^b"}`,
+    ],
+    ['dependentRequired', { dependentRequired: { a: ['b', 'c'] } }, "Expected 'b', 'c' beside 'a'"],
+    [
+      'dependentSchemas',
+      { dependentSchemas: { a: { required: ['b'] } } },
+      "Expected what 'a' depends on beside it",
+    ],
+  ])('checks %s without a message of its own in the same way', (keyword, schema, message) => {
+    const render = () => 't.Object({})'
+    const wrapped = transformWrap('t.Object({})', schema, render)
+    expect(wrapped).toContain(`throw new Error(${JSON.stringify(message)})`)
+    const own = { ...schema, [`x-${keyword}-message`]: 'own' }
+    expect(transformWrap('t.Object({})', own, render)).toBe(
+      wrapped.replaceAll(JSON.stringify(message), '"own"'),
+    )
+  })
+
+  it.each<Schema>([
+    { propertyNames: {} },
+    { propertyNames: { type: 'string' } },
+    { dependentRequired: {} },
+    { dependentSchemas: {} },
+  ])('leaves an object that says nothing by %j', (schema) => {
+    expect(transformWrap('t.Object({})', schema)).toBe('t.Object({})')
+  })
+
+  it('leaves a pattern of names that JavaScript cannot read to the schema of a name', () => {
+    const schema: Schema = { propertyNames: { type: 'string', pattern: '^(?i)x-' } }
+    const wrapped = transformWrap('t.Object({})', schema, () => 't.String()')
+    expect(wrapped).toContain('const propNames=t.String();')
+    expect(wrapped).not.toContain('RegExp')
+  })
+
+  // Elysia fills in a default before.
+  it.each<[Schema, string]>([
+    [{ type: 'string' }, `"a" in v&&(`],
+    [{ type: 'string', default: 'x' }, `"a" in v&&(v["a"] as unknown)!=="x"&&(`],
+    [{ type: 'integer', default: 3 }, `"a" in v&&(v["a"] as unknown)!==3&&(`],
+  ])('tells a value that was sent from the default of %j', (a, check) => {
+    const schema: Schema = { properties: { a }, dependentRequired: { a: ['b'] } }
+    expect(transformWrap('t.Object({})', schema)).toContain(`if(${check}!("b" in v)))throw`)
   })
 
   it('wraps with Transform when x-dependentRequired-message + dependentRequired coexist', () => {

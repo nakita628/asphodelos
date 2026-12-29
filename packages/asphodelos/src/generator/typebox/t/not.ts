@@ -23,15 +23,6 @@ function typeOf(schema: Schema) {
   return schemaType(schema) ?? spoken
 }
 
-/**
- * A list whose first elements have a schema each as a tuple. A longer or a shorter one is read in a
- * transform, which a `not` does not run, and would refuse every list then.
- */
-function asTuple(prefixItems: readonly Schema[]): Schema {
-  const none = { items: undefined, minItems: undefined, maxItems: undefined }
-  return { prefixItems, ...none, uniqueItems: undefined, contains: undefined }
-}
-
 /** `schema` with every schema in it as a `not` checks it. */
 function eachChecked(schema: Schema): Schema {
   const { oneOf, anyOf, allOf, prefixItems, items, contains, properties } = schema
@@ -43,9 +34,9 @@ function eachChecked(schema: Schema): Schema {
     ...(oneOf ? { oneOf: oneOf.map(checked) } : {}),
     ...(anyOf ? { anyOf: anyOf.map(checked) } : {}),
     ...(allOf ? { allOf: allOf.map(checked) } : {}),
+    ...(prefixItems ? { prefixItems: prefixItems.map(checked) } : {}),
     ...(items ? { items: isSchemaArray(items) ? items.map(checked) : checked(items) } : {}),
     ...(contains ? { contains: checked(contains) } : {}),
-    ...(prefixItems ? asTuple(prefixItems.map(checked)) : {}),
     ...(declared.length > 0 ? { properties: Object.fromEntries(declared) } : {}),
   }
 }

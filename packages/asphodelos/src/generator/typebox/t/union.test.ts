@@ -17,15 +17,6 @@ describe('union', () => {
     )
   })
 
-  // The check that TypeBox chooses a branch by takes any list for one that is read by its places.
-  it('puts a list that is read by the places of its elements behind the others', () => {
-    const some: Schema = { type: 'array', prefixItems: [{ type: 'number' }], items: {} }
-    const texts: Schema = { type: 'array', items: { type: 'string' } }
-    expect(union([some, texts, { type: 'null' }])).toBe(
-      `t.Union([t.Array(t.String()),t.Null(),${typebox(some)}])`,
-    )
-  })
-
   it('flattens single-element union', () => {
     expect(union([{ type: 'string' }])).toBe('t.String()')
   })

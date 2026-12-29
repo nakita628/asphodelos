@@ -1,5 +1,5 @@
 import { isTypeArray } from '../../../guard/index.js'
-import { isReadByPlace, schemaType } from '../../../helper/schema.js'
+import { schemaType } from '../../../helper/schema.js'
 import { commonOpts, errorCallback, options } from '../../../helper/typebox.js'
 import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
@@ -96,12 +96,8 @@ export function union(schemas: readonly Schema[], parent?: Schema, context: Type
   if (schemas.length === 0) return 't.Never()'
   // Elysia reads a list or an object from text by itself, and a union with one by its spelling.
   const isRead = isSpelled(context) && schemas.flatMap(choicesOf).every(isScalar)
-  // The check that TypeBox chooses a branch by takes any list there, so another one comes first.
-  const ordered = schemas.toSorted(
-    (one, other) => Number(isReadByPlace(one)) - Number(isReadByPlace(other)),
-  )
-  const branches = ordered.map((schema, index) =>
-    typebox(schema, isRead ? branchContext(context, ordered.slice(index + 1)) : {}),
+  const branches = schemas.map((schema, index) =>
+    typebox(schema, isRead ? branchContext(context, schemas.slice(index + 1)) : {}),
   )
   if (branches.length === 1) return branches.join('')
   const opts = parent

@@ -875,6 +875,7 @@ describe('placesOf', () => {
     { prefixItems: first, minItems: 2 },
     { prefixItems: first, minItems: 2, maxItems: 2 },
     { prefixItems: first, minItems: 2, items: none },
+    { prefixItems: first, minItems: 2, unevaluatedItems: false },
   ])('reads %j as a tuple', (schema) => {
     expect(placesOf(schema)).toMatchObject({ first, least: 2, isTuple: true })
   })
