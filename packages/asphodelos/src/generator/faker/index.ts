@@ -7,6 +7,7 @@ import {
   stringFakerExpr,
 } from '../../helper/faker.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
+import { filterDefined } from '../../utils/index.js'
 
 // A JS object key that is a valid identifier is emitted bare; anything else is
 // quoted so a hostile property name cannot break out of the object literal.
@@ -205,6 +206,24 @@ function exampleLiteral(schema: Schema) {
   return undefined
 }
 
+function unionOf(schema: Schema) {
+  return [schema.oneOf, schema.anyOf].find((members) => members && members.length > 0)
+}
+
+/** Whether a schema is one of literals, or a choice of those. */
+function isListed(schema: Schema): boolean {
+  return unionOf(schema)?.every(isListed) ?? ('const' in schema || schema.enum !== undefined)
+}
+
+/** Whether a schema says it is no object: a scalar, a list, or a choice of those. */
+function isPlain(schema: Schema): boolean {
+  const types = isTypeArray(schema.type) ? schema.type : filterDefined([schema.type])
+  return (
+    unionOf(schema)?.every(isPlain) ??
+    (isListed(schema) || (types.length > 0 && !types.includes('object')))
+  )
+}
+
 export function schemaToFaker(
   schema: Schema,
   propertyName?: string,
@@ -284,6 +303,11 @@ export function schemaToFaker(
     const min = schema.minProperties ?? Math.min(1, max)
     return `Object.fromEntries(Array.from({ length: faker.number.int({ min: ${min}, max: ${max} }) }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
   }
+  // Only objects are mocked together. Of anything else one member is, the narrowest there is.
+  const plain = schema.allOf?.filter(isPlain) ?? []
+  const narrowest =
+    plain.find(isListed) ?? plain.find((member) => unionOf(member) === undefined) ?? plain[0]
+  if (narrowest) return schemaToFaker(narrowest, propertyName, options)
   if (schema.allOf && schema.allOf.length > 0) {
     const merged = schema.allOf
       .map((s) => schemaToFaker(s, propertyName, options))
@@ -294,12 +318,7 @@ export function schemaToFaker(
     }
     return `{ ${merged} }`
   }
-  const union =
-    schema.oneOf && schema.oneOf.length > 0
-      ? schema.oneOf
-      : schema.anyOf && schema.anyOf.length > 0
-        ? schema.anyOf
-        : undefined
+  const union = unionOf(schema)
   if (union) {
     const variants = union.map((s) => schemaToFaker(s, propertyName, options)).join(', ')
     return `faker.helpers.arrayElement([${variants}])`

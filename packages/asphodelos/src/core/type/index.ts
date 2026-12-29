@@ -3,7 +3,7 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { emit } from '../../emit/index.js'
-import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index.js'
+import { isMediaWithSchema, isSchemaArray, isStringRef, isTypeArray } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
 import { expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
@@ -85,6 +85,14 @@ function primaryType(s: Schema) {
   return undefined
 }
 
+/** The type of a member of an intersection, which binds tighter than a union. */
+function memberToTs(schema: Schema) {
+  const type = schemaToTs(schema)
+  const isChoice = [schema.enum, schema.oneOf, schema.anyOf].some((list) => list !== undefined)
+  const isUnion = isChoice || isTypeArray(schema.type)
+  return isUnion && type.includes(' | ') && !isNullable(schema) ? `(${type})` : type
+}
+
 /**
  * Exported for its unit tests; nothing outside this module imports it.
  *
@@ -105,7 +113,7 @@ export function schemaToTs(schema: Schema | undefined): string {
   }
   if (schema.oneOf) return wrap(schema.oneOf.map(schemaToTs).join(' | ') || 'unknown')
   if (schema.anyOf) return wrap(schema.anyOf.map(schemaToTs).join(' | ') || 'unknown')
-  if (schema.allOf) return wrap(schema.allOf.map(schemaToTs).join(' & ') || 'unknown')
+  if (schema.allOf) return wrap(schema.allOf.map(memberToTs).join(' & ') || 'unknown')
   if (Array.isArray(schema.type)) {
     const nonNull = schema.type.filter((type) => type !== 'null')
     const isObj = schema.properties !== undefined || schema.additionalProperties !== undefined

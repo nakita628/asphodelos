@@ -120,8 +120,11 @@ function bothSteps(a: number, b: number) {
   return (one * other) / commonDivisor(one, other) / scale
 }
 
-/** Joins what two schemas say of one nested value, `undefined` when it cannot be one schema. */
-export type Nest = (a: unknown, b: unknown) => unknown
+/**
+ * Joins what two schemas say of one nested value, `undefined` when it cannot be one schema.
+ * `unnamed` is the one of them that an object says of any property it does not declare.
+ */
+export type Nest = (a: unknown, b: unknown, unnamed?: unknown) => unknown
 
 /** Whether a nested schema allows any value. */
 export function isOpen(schema: unknown) {
@@ -150,7 +153,11 @@ function saidOf(schema: Schema, name: string): unknown {
 /** The properties of either object, each held to what both say of it: a closed one allows no more. */
 function bothProperties(a: Schema, b: Schema, nest: Nest) {
   const names = new Set([...Object.keys(a.properties ?? {}), ...Object.keys(b.properties ?? {})])
-  const entries = [...names].map((key) => [key, nest(saidOf(a, key), saidOf(b, key))] as const)
+  const entries = [...names].map((key) => {
+    const said = [saidOf(a, key), saidOf(b, key)] as const
+    const undeclared = [a, b].findIndex(({ properties }) => !Object.hasOwn(properties ?? {}, key))
+    return [key, nest(...said, said[undeclared])] as const
+  })
   return entries.some(([, value]) => value === undefined) ? undefined : Object.fromEntries(entries)
 }
 
@@ -292,6 +299,19 @@ function isOfFormat(value: unknown, format: Schema['format']) {
   return typeof value !== 'string' || DATES.get(format)?.test(value) !== false
 }
 
+/** Whether a schema accepts a literal, as far as can be told without a component. */
+export function isAccepting(schema: Schema, value: unknown): boolean {
+  const { type, nullable, required: _required, ...open } = schema
+  const named = type === undefined || isTypeArray(type) ? type : [type]
+  const branches = schema.oneOf ?? schema.anyOf
+  return (
+    isFitting(value, open, named && nullable ? [...named, 'null'] : named) &&
+    isOfFormat(value, schema.format) &&
+    (schema.enum?.some((literal) => isSame(literal, value)) ?? true) &&
+    (branches?.some((branch) => branch.$ref !== undefined || isAccepting(branch, value)) ?? true)
+  )
+}
+
 /**
  * `schema` with each check in one spelling: a `const` as an `enum` of one, boolean exclusive bounds
  * as numbers, what a string starts with, includes and ends with as a `pattern`.
@@ -341,13 +361,37 @@ function isHidden(parts: readonly Schema[], joined: Schema) {
   )
 }
 
+// The checks of an object or a list that no literal is held to here.
+const NESTED = [
+  'properties',
+  'patternProperties',
+  'additionalProperties',
+  'propertyNames',
+  'dependentRequired',
+  'dependentSchemas',
+  'minProperties',
+  'maxProperties',
+  'items',
+  'prefixItems',
+  'contains',
+  'uniqueItems',
+]
+
+/** Whether one part lists objects or lists, and another says what is in them. */
+function isDeepLiteral(parts: readonly Schema[], joined: Schema) {
+  return (
+    joined.enum?.some((literal) => isRecord(literal) || Array.isArray(literal)) === true &&
+    parts.some((part) => part.enum === undefined && NESTED.some((keyword) => keyword in part))
+  )
+}
+
 /** One schema for `parts`, which all hold for a value, `undefined` when it cannot be written. */
 export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Schema | undefined {
   const types = parts.map(typesOf).reduce(commonTypes)
   const joined = parts
     .map(({ type: _type, nullable: _nullable, ...part }): Schema => part)
     .reduce<Schema | undefined>((acc, part) => acc && both(acc, part, nest), {})
-  if (!joined || types?.length === 0) return undefined
+  if (!joined || types?.length === 0 || isDeepLiteral(parts, joined)) return undefined
   if (joined.enum === undefined && isHidden(parts, joined)) return undefined
   // A literal is checked without the format beside it, so the format of another part would be lost.
   const isFormatLost =
@@ -360,26 +404,54 @@ export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Sch
     isNull ||
     (parts.some(isNullable) && parts.every((part) => isNullable(part) || !isRefusingNull(part)))
   // A literal is all the generators check where there is one, so it answers to the rest here.
-  const { enum: listed, default: fallback, example, examples, ...rest } = joined
+  const {
+    enum: listed,
+    default: _default,
+    example: _example,
+    examples: _examples,
+    ...rest
+  } = joined
   const allowed = isNullKept && types ? [...types, 'null' as const] : types
-  const literals = listed?.filter(
-    (value) => isFitting(value, rest, allowed) && isOfFormat(value, rest.format),
-  )
+  const isValid = (value: unknown, schema: Schema = rest) =>
+    isFitting(value, schema, allowed) && isOfFormat(value, rest.format)
+  const literals = listed?.filter((value) => isValid(value))
   if (literals?.length === 0) return undefined
-  const isKept = (value: unknown) =>
+  // A value one part gives stays while it fits the others, and the last such value where several
+  // do.
+  const isListed = (value: unknown) => literals?.some((literal) => isSame(literal, value)) ?? true
+  // Elysia fills a default in with those of its properties, so one may lack what is required.
+  const { required: _required, ...open } = rest
+  const fallback = parts
+    .map((part) => part.default)
+    .findLast((value) => value !== undefined && isListed(value) && isValid(value, open))
+  // A string of a part that names its type and not the format is of no known format.
+  const isExample = (value: unknown, part: Schema) =>
     value !== undefined &&
-    isFitting(value, rest, allowed) &&
-    (literals?.some((literal) => isSame(literal, value)) ?? true)
-  const samples = Array.isArray(examples) ? examples.filter(isKept) : examples
-  const isShown = Array.isArray(samples) ? samples.length > 0 : samples !== undefined
-  const [type, ...others] = types ?? []
+    isListed(value) &&
+    isValid(value) &&
+    (typeof value !== 'string' ||
+      part.format === rest.format ||
+      isDate(rest.format) ||
+      typesOf(part) === undefined)
+  const example = parts.findLast((part) => isExample(part.example, part))?.example
+  const samples = parts
+    .map((part) =>
+      Array.isArray(part.examples)
+        ? part.examples.filter((value: unknown) => isExample(value, part))
+        : part.examples,
+    )
+    .findLast((list) => (Array.isArray(list) ? list.length > 0 : list !== undefined))
+  // Properties without a type are read as those of an object.
+  const isObject = joined.properties !== undefined || joined.additionalProperties !== undefined
+  const inferred = isObject && !literals ? 'object' : undefined
+  const [type = inferred, ...others] = types ?? []
   return {
     ...(type === undefined ? {} : { type: others.length > 0 ? [type, ...others] : type }),
     ...rest,
     ...(literals ? { enum: literals } : {}),
-    ...(isKept(fallback) ? { default: fallback } : {}),
-    ...(isKept(example) ? { example } : {}),
-    ...(isShown ? { examples: samples } : {}),
+    ...(fallback === undefined ? {} : { default: fallback }),
+    ...(example === undefined ? {} : { example }),
+    ...(samples === undefined ? {} : { examples: samples }),
     ...(isNullKept ? { nullable: true } : {}),
   }
 }
