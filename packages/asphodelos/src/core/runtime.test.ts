@@ -2096,11 +2096,14 @@ describe('a document that has more than the app was generated from', () => {
   const content = { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } } as const
   const responses = { '204': { description: 'OK' } }
   const id = { name: 'id', in: 'path', required: true, schema: { type: 'integer' } } as const
-  const documentOf = (paths: OpenAPI['paths']): OpenAPI => ({
+  const documentOf = (
+    paths: OpenAPI['paths'],
+    more?: { readonly [name: string]: Schema },
+  ): OpenAPI => ({
     openapi: '3.1.0',
     info: { title: 'items', version: '1.0.0' },
     paths,
-    components: { schemas: { Item: item } },
+    components: { schemas: more ?? { Item: item } },
   })
   const read = { get: { operationId: 'readItem', parameters: [id], responses } }
   const before = documentOf({ '/items/{id}': read })
@@ -2146,6 +2149,58 @@ describe('a document that has more than the app was generated from', () => {
     for (const file of ['src/index.ts', 'src/modules/items/index.ts']) {
       expect(await chainOf(dir, file)).toStrictEqual(await chainOf(fresh.dir, file))
     }
+  })
+
+  it('is answered with the checks that it has now, by the handlers that are there', async () => {
+    const contentOf = (name: string) =>
+      ({ 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } }) as const
+    const taking = (name: string) => ({
+      operationId: 'addItem',
+      requestBody: { required: true, content: contentOf(name) },
+      responses: { '200': { description: 'OK', content: contentOf(name) } },
+    })
+    const listed = { operationId: 'listItems', responses }
+    const old = documentOf({
+      '/items': { get: listed, post: taking('Item') },
+      '/items/{id}': read,
+    })
+    const limit = {
+      name: 'limit',
+      in: 'query',
+      required: true,
+      schema: { type: 'integer' },
+    } as const
+    const itemId = { ...id, name: 'itemId', schema: { type: 'string', maxLength: 2 } } as const
+    const now = documentOf(
+      {
+        '/items': { get: { ...listed, parameters: [limit] }, post: taking('Note') },
+        '/items/{itemId}': { get: { ...read.get, parameters: [itemId] } },
+      },
+      { Note: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } } },
+    )
+    const file = 'src/modules/items/index.ts'
+    /** The user has the item that is added for the answer. */
+    const handle = async ({ dir }: { readonly dir: string }) => {
+      const code = await readFile(path.join(dir, file), 'utf8')
+      await writeFile(path.join(dir, file), code.replace('({ body }) => {}', '({ body }) => body'))
+      return dir
+    }
+    const dir = await handle(await generate(old))
+    await generate(now, dir)
+    const fresh = await handle(await generate(now))
+    expect(await readFile(path.join(dir, file), 'utf8')).toBe(
+      await readFile(path.join(fresh, file), 'utf8'),
+    )
+    const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
+    const statusOf = async (request: Request) => (await app.handle(request)).status
+    const get = (url: string) => statusOf(new Request(`http://localhost${url}`))
+    expect(await get('/items')).toBe(422)
+    expect(await get('/items?limit=2')).toBe(200)
+    expect(await get('/items/ab')).toBe(200)
+    expect(await get('/items/123')).toBe(422)
+    expect(await statusOf(jsonRequest('/items', { title: 'x' }))).toBe(422)
+    const response = await app.handle(jsonRequest('/items', { text: 'x' }))
+    expect([response.status, await response.json()]).toStrictEqual([200, { text: 'x' }])
   })
 
   it('keeps the handlers and the guard that the user has in other files', async () => {

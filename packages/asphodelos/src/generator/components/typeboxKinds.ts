@@ -5,6 +5,7 @@ import {
   responseSchema,
   schemaRefKinds,
   stringifiedRefKinds,
+  SUFFIXES,
 } from '../../helper/schema.js'
 import { readonly } from '../../helper/typebox.js'
 import type { Components, Header, Media, Parameter, Reference } from '../../openapi/index.js'
@@ -41,7 +42,7 @@ function makeCode<T>(
 }
 
 export const responsesCode = makeCode<NonNullable<Components['responses']>[string]>(
-  'ResponseSchema',
+  SUFFIXES.responses,
   (s) =>
     Object.entries(s).map(([name, response]) => {
       const schema = responseSchema(response.content)
@@ -56,7 +57,7 @@ export function responsesRefKinds(section: Components['responses']) {
   )
 }
 
-export const parametersCode = makeCode<Parameter>('ParamsSchema', (s) =>
+export const parametersCode = makeCode<Parameter>(SUFFIXES.parameters, (s) =>
   Object.entries(s).map(([name, p]) => {
     if (!p.schema) {
       if (p.content) {
@@ -76,7 +77,7 @@ export function parametersRefKinds(section: { readonly [k: string]: Parameter } 
 }
 
 export const requestBodiesCode = makeCode<NonNullable<Components['requestBodies']>[string]>(
-  'RequestBodySchema',
+  SUFFIXES.requestBodies,
   (s) =>
     Object.entries(s).map(([name, body]) => {
       const schema = jsonSchema(body.content)
@@ -89,7 +90,7 @@ export function requestBodiesRefKinds(section: Components['requestBodies']) {
   return schemaRefKinds(Object.values(section ?? {}).map((body) => jsonSchema(body.content)))
 }
 
-export const headersCode = makeCode<Header | Reference>('HeaderSchema', (s) =>
+export const headersCode = makeCode<Header | Reference>(SUFFIXES.headers, (s) =>
   Object.entries(s).map(([name, header]) => {
     if (isReference(header) && header.$ref) {
       return [name, refIdent(header.$ref) ?? 't.Unknown()'] as const
@@ -121,7 +122,7 @@ export function headersRefKinds(section: { readonly [k: string]: Header | Refere
   ])
 }
 
-export const mediaTypesCode = makeCode<Media | Reference>('MediaTypeSchema', (s) =>
+export const mediaTypesCode = makeCode<Media | Reference>(SUFFIXES.mediaTypes, (s) =>
   Object.entries(s).map(([name, mt]) => {
     if (isReference(mt) && mt.$ref) return [name, refIdent(mt.$ref) ?? 't.Unknown()'] as const
     const schema = !isReference(mt) && 'schema' in mt ? mt.schema : undefined

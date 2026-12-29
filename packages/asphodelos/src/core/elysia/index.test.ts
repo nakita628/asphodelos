@@ -180,6 +180,26 @@ export type App = typeof app
     expect(r5).toBe(r1)
   })
 
+  // The single file of the components has their parameters too, which the user may register.
+  it('takes no component out that is of another section than the schemas', async () => {
+    const limit = { name: 'limit', in: 'query', schema: { type: 'integer' } } as const
+    const document = { ...TAGLESS_OPENAPI, components: { parameters: { Limit: limit } } }
+    const run = () =>
+      Effect.runPromise(
+        elysia(document as unknown as OpenAPI).pipe(Effect.provide(fileSystemLayer)),
+      )
+    await run()
+    const file = path.join(workdir, 'src/modules/healthz/index.ts')
+    const code = (await readFile(file, 'utf8'))
+      .replace('\n\n', "\nimport { LimitParamsSchema } from '../../components/schemas'\n\n")
+      .replace('new Elysia()', 'new Elysia().model({ LimitParams: LimitParamsSchema })')
+    await writeFile(file, code)
+    await run()
+    const merged = await readFile(file, 'utf8')
+    expect(merged).toContain("import { LimitParamsSchema } from '../../components/schemas'")
+    expect(merged).toContain('LimitParams: LimitParamsSchema')
+  })
+
   it('preserves user edits to the import.meta.main block (dropped console.log stays dropped)', async () => {
     const parsed = await Effect.runPromise(
       parseOpenAPI(openapiPath).pipe(Effect.provide(fileSystemLayer)),
