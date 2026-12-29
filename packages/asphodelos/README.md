@@ -908,6 +908,16 @@ are of a text, a number or a boolean: the two are written as one schema. Any oth
 it is declared, and a warning names the pattern that is left out for it. The values of other keys are
 not held to a pattern.
 
+A `multipleOf` is checked where a binary number holds it: a whole number, or a fraction of halves such
+as `0.25`. One such as `0.01` is left out with a warning. TypeBox compares the remainder with zero,
+which it is not even for `0.3` and `0.1`, so it would refuse valid numbers. A `not` with such a step in
+it is left out as a whole, and so is the `maxContains` beside a `contains` with one. An `enum` beside it
+is still held to it.
+
+`minLength` and `maxLength` count UTF-16 code units, as TypeBox does. JSON Schema counts characters: `🍄`
+is one, and has a length of 2 here. Where that matters, write the bounds as a `pattern`, which counts
+characters where it has a `\u{…}` or a `\p{…}`: `^[\u{0}-\u{10FFFF}]{1,20}$`.
+
 An `enum` is generated without the members that a keyword beside it refuses: of `enum: [1, 2, 3]` with
 `multipleOf: 2` only the `2` is left. A warning names the others, and says so where none is left and
 any value is refused. The `type` and the `format` are no such keywords. Documents have `type: string`
