@@ -10,7 +10,7 @@ function isImport(statement: Statement): statement is ImportDeclaration {
 
 /** An import without the names that an import new in the file binds, `''` where none is left. */
 function unclaimed(source: Source, declaration: ImportDeclaration, claimed: ReadonlySet<string>) {
-  const { specifiers, importKind } = declaration
+  const { specifiers, importKind, source: from, end } = declaration
   const surviving = specifiers.filter(({ local }) => !claimed.has(local.name))
   if (surviving.length === specifiers.length) return textOf(source.code, declaration)
   if (surviving.length === 0) return ''
@@ -21,7 +21,7 @@ function unclaimed(source: Source, declaration: ImportDeclaration, claimed: Read
     ...(named.length > 0 ? [`{${named.join(',')}}`] : []),
   ]
   const keyword = importKind === 'type' ? 'import type' : 'import'
-  return `${keyword} ${clauses.join(',')} from '${declaration.source.value}'`
+  return `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
 }
 
 /**

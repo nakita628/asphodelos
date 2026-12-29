@@ -75,7 +75,38 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components/schemas"\nconst z = 2\n`,
       ),
     ).toBe(
-      `import {helper} from '../components'\nimport { Pet } from "../components/schemas"\nconst z = 1\n`,
+      `import {helper} from "../components"\nimport { Pet } from "../components/schemas"\nconst z = 1\n`,
+    )
+  })
+
+  it.each<[string, string, string, string]>([
+    [
+      'takes a name out of an import of a module that both files import',
+      "import { b } from './users'\nimport { users } from './users'",
+      "import { users } from './users'\nimport { b } from './b'",
+      "\nimport { users } from './users'\nimport { b } from './b'",
+    ],
+    [
+      'leaves an import whose alias is another name',
+      "import { Pet as Own } from './own'",
+      "import { Pet } from './schemas'",
+      "import { Pet as Own } from './own'\nimport { Pet } from './schemas'",
+    ],
+    [
+      'leaves a name that the generated file takes from a module already imported',
+      "import { Pet } from './own'\nimport { Owner } from './schemas'",
+      "import { Owner, Pet } from './schemas'",
+      "import { Pet } from './own'\nimport { Owner } from './schemas'",
+    ],
+    [
+      'prunes the default import beside a namespace',
+      "import Pet, * as own from './own'",
+      "import { Pet } from './schemas'",
+      "import * as own from './own'\nimport { Pet } from './schemas'",
+    ],
+  ])('%s', (_, existing, generated, merged) => {
+    expect(mergeSource(`${existing}\nconst z = 1\n`, `${generated}\nconst z = 2\n`)).toBe(
+      `${merged}\nconst z = 1\n`,
     )
   })
 
@@ -86,7 +117,7 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components"\nconst z = 2\n`,
       ),
     ).toBe(
-      `import type {Owner} from '../types'\nimport { Pet } from "../components"\nconst z = 1\n`,
+      `import type {Owner} from "../types"\nimport { Pet } from "../components"\nconst z = 1\n`,
     )
   })
 })
