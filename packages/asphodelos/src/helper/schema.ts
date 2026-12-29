@@ -110,11 +110,7 @@ function pickBodyMedia(
   return undefined
 }
 
-/**
- * Exported for its unit tests; nothing outside this module imports it.
- *
- * @internal
- */
+/** The name of the component a schema refers to, `null` when it refers to none. */
 export function refSchemaName(s: Schema | undefined) {
   if (!s?.$ref) return null
   const m = /^#\/components\/schemas\/([^/]+)$/u.exec(s.$ref)

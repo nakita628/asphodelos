@@ -11,7 +11,7 @@ import { Elysia } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Schema } from '../openapi/index.js'
-import { elysia, schemas } from './index.js'
+import { applyTogether, elysia, schemas } from './index.js'
 
 /**
  * End-to-end coverage for the code asphodelos emits: every case below generates a real module
@@ -1192,6 +1192,167 @@ describe('response status range', () => {
   it('validates an explicitly declared status against its own schema', async () => {
     expect((await respond(201, { id: 1 })).status).toBe(201)
     expect((await respond(201, { name: 'Rex' })).status).toBe(422)
+  })
+})
+
+// The keywords a document writes with a reference. A scalar in a `t.Intersect` keeps the module
+// from loading, and an object there loses the decoded date and the undeclared keys Elysia drops.
+describe('keywords written with a reference', () => {
+  const to = (name: string) => ({ $ref: `#/components/schemas/${name}` as const })
+  const built = generateOnce(
+    applyTogether({
+      openapi: '3.1.0',
+      info: { title: 'refs', version: '1.0.0' },
+      paths: {
+        '/refs': {
+          post: {
+            operationId: 'refs',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      beside: { ...to('Count'), maximum: 5 },
+                      member: { allOf: [to('Count'), { maximum: 5 }] },
+                      described: { allOf: [to('When'), { description: 'a date' }] },
+                      tags: { ...to('Tags'), maxItems: 1 },
+                      pet: { ...to('Pet'), required: ['born'] },
+                      tagged: {
+                        allOf: [to('Pet')],
+                        properties: { tag: { type: 'string' } },
+                        required: ['tag'],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            responses: {
+              '200': {
+                description: 'OK',
+                content: { 'application/json': { schema: { ...to('Pet'), required: ['born'] } } },
+              },
+            },
+          },
+          get: {
+            operationId: 'query',
+            parameters: [
+              {
+                in: 'query',
+                name: 'pet',
+                schema: { ...to('Pet'), properties: { tag: { type: 'string' } } },
+              },
+              {
+                in: 'query',
+                name: 'page',
+                schema: { allOf: [{ type: 'integer' }, { minimum: 1 }, { default: 7 }] },
+              },
+            ],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/form': {
+          post: {
+            operationId: 'form',
+            requestBody: {
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { ...to('Upload'), properties: { tag: { type: 'string' } } },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Count: { type: 'integer', minimum: 0, maximum: 10 },
+          When: { type: 'string', format: 'date-time' },
+          Tags: { type: 'array', items: { type: 'string' } },
+          Pet: {
+            type: 'object',
+            required: ['name'],
+            properties: { name: { type: 'string' }, born: { type: 'string', format: 'date' } },
+          },
+          Upload: {
+            type: 'object',
+            properties: { n: { type: 'number' }, flag: { type: 'boolean' } },
+          },
+        },
+      },
+    }),
+  )
+
+  async function post(body: { readonly [key: string]: unknown }) {
+    const { dir } = await built()
+    const { RefsModel } = (await import(path.join(dir, 'src/modules/refs/model.ts'))) as {
+      RefsModel: { readonly refsBody: TSchema }
+    }
+    const seen: unknown[] = []
+    const app = new Elysia().post('/refs', ({ body: read }) => seen.push(read), {
+      body: RefsModel.refsBody,
+    })
+    const { status } = await app.handle(jsonRequest('/refs', body))
+    return { status, seen }
+  }
+
+  it.each<[string, unknown, unknown]>([
+    ['beside', 5, 6],
+    ['member', 5, 6],
+    ['described', '2020-01-01T00:00:00Z', 'soon'],
+    ['tags', ['a'], ['a', 'b']],
+    ['pet', { name: 'Rex', born: '2020-01-01' }, { name: 'Rex' }],
+    ['tagged', { name: 'Rex', tag: 'a' }, { name: 'Rex' }],
+  ])('%s holds a value to the component and the keywords', async (key, valid, invalid) => {
+    expect((await post({ [key]: valid })).status).toBe(200)
+    expect((await post({ [key]: invalid })).status).toBe(422)
+  })
+
+  it('still decodes a date and drops an undeclared key', async () => {
+    const pet = { name: 'Rex', born: '2020-01-01', extra: 1 }
+    const { seen } = await post({ pet, tagged: { ...pet, tag: 'a' } })
+    const read = { name: 'Rex', born: new Date('2020-01-01') }
+    expect(seen).toStrictEqual([{ pet: read, tagged: { ...read, tag: 'a' } }])
+  })
+
+  it('reads a query and a form body from text', async () => {
+    const { dir } = await built()
+    const { RefsModel } = (await import(path.join(dir, 'src/modules/refs/model.ts'))) as {
+      RefsModel: { readonly queryQuery: TSchema }
+    }
+    const { FormModel } = (await import(path.join(dir, 'src/modules/form/model.ts'))) as {
+      FormModel: { readonly formBody: TSchema }
+    }
+    const app = new Elysia()
+      .get('/refs', ({ query }) => query as never, { query: RefsModel.queryQuery })
+      .post('/form', ({ body }) => body as never, { body: FormModel.formBody })
+    const query = encodeURIComponent(JSON.stringify({ name: 'Rex', tag: 'a' }))
+    const asked = await app.handle(new Request(`http://localhost/refs?pet=${query}`))
+    expect(await asked.json()).toStrictEqual({ pet: { name: 'Rex', tag: 'a' }, page: 7 })
+    const sent = await app.handle(
+      new Request('http://localhost/form', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'n=3&flag=true&tag=a',
+      }),
+    )
+    expect(await sent.json()).toStrictEqual({ n: 3, flag: true, tag: 'a' })
+  })
+
+  it('accepts a response that fits', async () => {
+    const { dir } = await built()
+    const { RefsModel } = (await import(path.join(dir, 'src/modules/refs/model.ts'))) as {
+      RefsModel: { readonly refsResponse200: TSchema }
+    }
+    const respond = (value: unknown) =>
+      new Elysia()
+        .get('/refs', () => value as never, { response: { 200: RefsModel.refsResponse200 } })
+        .handle(new Request('http://localhost/refs'))
+    expect((await respond({ name: 'Rex', born: '2020-01-01' })).status).toBe(200)
+    expect((await respond({ name: 'Rex' })).status).toBe(422)
   })
 })
 

@@ -105,17 +105,17 @@ function resolveUniqueNames(keys: readonly string[]): ReadonlyMap<string, string
 
 // What a schema carries as data rather than as schemas: a `$ref` member in there is a value. An
 // `x-` extension is the user's own data too.
-const DATA_KEYS = new Set(['example', 'default', 'enum', 'const'])
+export const DATA_KEYS = new Set(['example', 'default', 'enum', 'const'])
 
 // The maps whose entries are a `$ref` or a value that is data: an example's `value`, a link's
 // `parameters` and `requestBody`, which are runtime expressions or literal values. Only an entry
 // that is itself a `$ref` is followed. A schema's `examples`, a list, is data as it stands.
-const DATA_MAPS = new Set(['examples', 'links'])
+export const DATA_MAPS = new Set(['examples', 'links'])
 
 // The members that map a name to an object — a schema's (`properties`), an operation's
 // (`responses`, `content`), the document's (`paths`, the sections of `components`): their keys are
 // names, whatever they spell — a property called `default` or `$ref` is a schema like any other.
-const NAMED_KEYS = new Set([
+export const NAMED_KEYS = new Set([
   'properties',
   'patternProperties',
   'dependentSchemas',

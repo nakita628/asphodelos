@@ -881,3 +881,69 @@ describe('makeJob — the parameters a path item declares for its operations', (
     )
   })
 })
+
+// Keywords written with a reference are joined with the component once, in the document, so no
+// generator is left with a wider schema than the others.
+describe('makeJob — the keywords written with a reference', () => {
+  const NARROWED = {
+    openapi: '3.1.0',
+    info: { title: 'Narrowed', version: '1.0.0' },
+    paths: {
+      '/counts': {
+        get: {
+          operationId: 'getCount',
+          parameters: [
+            {
+              in: 'query',
+              name: 'limit',
+              schema: { $ref: '#/components/schemas/Count', maximum: 20 },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'OK',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['count', 'color'],
+                    properties: {
+                      count: { $ref: '#/components/schemas/Count', maximum: 5 },
+                      color: { $ref: '#/components/schemas/Color', enum: ['red'] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Count: { type: 'integer', minimum: 0, maximum: 10 },
+        Color: { type: 'string', enum: ['red', 'green'] },
+      },
+    },
+  } as unknown as OpenAPI
+
+  it('every generator reads them joined with the component', async () => {
+    const run = await runJobs(
+      {
+        output: 'src/index.ts',
+        types: { output: 'src/types.ts' },
+        mock: { output: 'src/mock.ts' },
+      },
+      undefined,
+      '.',
+      NARROWED,
+    )
+    const model = run.read('src/modules/counts/model.ts')
+    expect(model).toContain('count: t.Integer({ minimum: 0, maximum: 5 })')
+    expect(model).toContain("color: t.Literal('red')")
+    // A looser bound beside the reference does not widen the component's.
+    expect(model).toContain('limit: t.Optional(t.Integer({ minimum: 0, maximum: 10 }))')
+    expect(run.read('src/types.ts')).toContain("{ count: number; color: 'red' }")
+    expect(run.read('src/mock.ts')).toContain('count: faker.number.int({ min: 0, max: 5 })')
+  })
+})
