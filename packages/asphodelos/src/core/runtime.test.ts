@@ -1405,6 +1405,9 @@ describe('objects in an allOf', () => {
           Puppy: {
             allOf: [to('Dog'), { type: 'object', properties: { mother: to('Dog') } }],
           },
+          Stray: {
+            allOf: [to('Pet'), { not: { required: ['born', 'owner'] } }],
+          },
         },
       },
     }),
@@ -1412,7 +1415,12 @@ describe('objects in an allOf', () => {
 
   const pet = { name: 'Rex', age: 3, born: '2020-01-01', owner: { first: 'A' } }
   const dog = { ...pet, bark: 'woof', owner: { first: 'A', last: 'B' } }
-  const values = { Pet: pet, Dog: dog, Puppy: { ...dog, mother: dog } } as const
+  const values = {
+    Pet: pet,
+    Dog: dog,
+    Puppy: { ...dog, mother: dog },
+    Stray: { name: 'Rex', age: 3, born: '2020-01-01' },
+  } as const
   type Name = keyof typeof values
 
   /** An app with a route per component, which answers with the body it reads. */
@@ -1422,7 +1430,7 @@ describe('objects in an allOf', () => {
       readonly [name in `${Name}Schema`]: TSchema
     }
     const app = new Elysia()
-    for (const name of ['Pet', 'Dog', 'Puppy'] as const) {
+    for (const name of ['Pet', 'Dog', 'Puppy', 'Stray'] as const) {
       const schema = found[`${name}Schema`]
       app.post(`/${name}`, ({ body }) => body as never, { body: schema, response: schema })
     }
@@ -1446,6 +1454,8 @@ describe('objects in an allOf', () => {
     ['Dog', 'born', 'soon'],
     ['Puppy', 'owner', { last: 'B' }],
     ['Puppy', 'mother', pet],
+    ['Stray', 'owner', { first: 'A' }],
+    ['Stray', 'age', 'three'],
   ])('refuses a %s whose %s is %p', async (name, key, wrong) => {
     const app = await echo()
     const { status } = await app.handle(jsonRequest(`/${name}`, { ...values[name], [key]: wrong }))

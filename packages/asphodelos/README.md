@@ -823,6 +823,12 @@ In a parameter or a form field, a number that is out of the bounds of one branch
 one that accepts it: for `oneOf: [{ type: integer, maximum: 10 }, { type: string }]`, `7` is a number
 and `42` a string. Where a branch is a list, an object or a date, such a number is still refused.
 
+A `not` holds beside the other keywords: `{ type: string, not: { const: root } }` is
+`t.Intersect([t.String(), t.Not(t.Literal('root'), { someOf: [], elysiaMeta: 'Not' })])`. Without the
+empty `someOf` Elysia reads the `not` as a list and throws, and without the meta type it closes the
+objects in it. An integer beside a `not` is a whole `t.Number`, which reads no text. Beside a date, a
+list, or a number in a parameter, which Elysia converts, the `not` is left out with a warning.
+
 Elysia takes one parameter name for a place in the paths. Where the document has several, as in
 `/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use one for all of them:
 the longest identifier, `params.userId`, unless a path has it further in as well.

@@ -186,6 +186,7 @@ const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown, nest: Nest) => unkno
   ['dependentRequired', (a, b) => bothMaps(a, b, bothLists)],
   ['dependentSchemas', bothMaps],
   ['propertyNames', (a, b, nest) => nest(a, b)],
+  ['not', (a, b) => ({ anyOf: [a, b] })],
   ['items', (a, b, nest) => nest(a, b)],
   ['additionalProperties', (a, b, nest) => a !== false && b !== false && nest(a, b)],
 ] satisfies [string, (a: unknown, b: unknown, nest: Nest) => unknown][])

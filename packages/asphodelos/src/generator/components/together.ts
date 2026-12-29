@@ -109,7 +109,7 @@ function membersOf(allOf: Schema['allOf']): readonly Schema[] {
 }
 
 function isUnion(schema: Schema) {
-  return [schema.oneOf, schema.anyOf, schema.not].some((value) => value !== undefined)
+  return schema.oneOf !== undefined || schema.anyOf !== undefined
 }
 
 /** Whether the generators read a schema by one keyword, past the others written beside it. */
