@@ -749,10 +749,9 @@ A `type` alone beside a `$ref` only repeats the component's and is not read. An
 declare.
 
 Keywords that cannot be generated as one schema with the component are left out with a warning:
-another string format or pattern, a pattern or a length with a date, new properties for a component
-with `additionalProperties: false`, any keyword with a component that is a `oneOf` or an `anyOf`,
-those beside a reference that a component makes to itself, and those that need a copy inside three
-others.
+another string format, a pattern or a length with a date, new properties for a component with
+`additionalProperties: false`, any keyword with a component that is a `oneOf` or an `anyOf`, those
+beside a reference that a component makes to itself, and those that need a copy inside three others.
 
 ### String Formats
 

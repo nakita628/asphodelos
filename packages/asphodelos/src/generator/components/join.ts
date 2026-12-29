@@ -1,4 +1,5 @@
 import { isRecord, isTypeArray } from '../../guard/index.js'
+import { joinPatterns } from '../../helper/pattern.js'
 import { normalizeBounds, stringPatternFrom } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
 
@@ -104,6 +105,21 @@ function bothFormats(a: unknown, b: unknown) {
   return widths.has(a) && widths.has(b) ? 'int32' : undefined
 }
 
+function bothPatterns(a: unknown, b: unknown) {
+  return typeof a === 'string' && typeof b === 'string' ? joinPatterns(a, b) : undefined
+}
+
+function commonDivisor(one: number, other: number): number {
+  return other === 0 ? one : commonDivisor(other, one % other)
+}
+
+/** The least common multiple of two steps, which may be fractions (`0.2`, `0.3`). */
+function bothSteps(a: number, b: number) {
+  const scale = 10 ** Math.max(...[a, b].map((step) => String(step).split('.')[1]?.length ?? 0))
+  const [one, other] = [Math.round(a * scale), Math.round(b * scale)]
+  return (one * other) / commonDivisor(one, other) / scale
+}
+
 /** Joins what two schemas say of one nested value, `undefined` when it cannot be one schema. */
 export type Nest = (a: unknown, b: unknown) => unknown
 
@@ -154,8 +170,10 @@ const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown, nest: Nest) => unkno
   ['maxLength', smaller],
   ['maxItems', smaller],
   ['maxProperties', smaller],
+  ['multipleOf', ofNumbers(bothSteps)],
   ['uniqueItems', () => true],
   ['format', bothFormats],
+  ['pattern', bothPatterns],
   ['enum', ofLists((a, b) => a.filter((value) => b.some((other) => isSame(value, other))))],
   ['required', bothLists],
   ['dependentRequired', (a, b) => bothMaps(a, b, bothLists)],
@@ -264,18 +282,14 @@ function isFitting(value: unknown, schema: Schema, types: readonly Type[] | unde
   return isTyped && isInBounds(value, schema)
 }
 
-// Enough of a string format to tell a literal that is not one.
-const FORMATS: ReadonlyMap<unknown, RegExp> = new Map([
+// What a date is written like, to tell a literal that is not one.
+const DATES: ReadonlyMap<unknown, RegExp> = new Map([
   ['date', /^\d{4}-\d{2}-\d{2}$/u],
   ['date-time', /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/iu],
-  ['time', /^\d{2}:\d{2}:\d{2}/u],
-  ['email', /@/u],
-  ['uuid', /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu],
-  ['uri', /^[a-z][a-z\d+.-]*:/iu],
 ])
 
 function isOfFormat(value: unknown, format: Schema['format']) {
-  return typeof value !== 'string' || FORMATS.get(format)?.test(value) !== false
+  return typeof value !== 'string' || DATES.get(format)?.test(value) !== false
 }
 
 /**
@@ -301,7 +315,7 @@ export function plain(written: Schema): Schema {
 }
 
 export function isDate(format: unknown) {
-  return format === 'date' || format === 'date-time'
+  return DATES.has(format)
 }
 
 // The checks that a schema is rendered without, for what it is rendered from: a `t.Date`, a
@@ -335,6 +349,13 @@ export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Sch
     .reduce<Schema | undefined>((acc, part) => acc && both(acc, part, nest), {})
   if (!joined || types?.length === 0) return undefined
   if (joined.enum === undefined && isHidden(parts, joined)) return undefined
+  // A literal is checked without the format beside it, so the format of another part would be lost.
+  const isFormatLost =
+    joined.format !== undefined &&
+    !isDate(joined.format) &&
+    joined.enum?.some(isString) === true &&
+    !parts.some((part) => part.enum !== undefined && part.format !== undefined)
+  if (isFormatLost) return undefined
   const isNullKept =
     isNull ||
     (parts.some(isNullable) && parts.every((part) => isNullable(part) || !isRefusingNull(part)))

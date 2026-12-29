@@ -81,6 +81,28 @@ describe('applyTogether', () => {
     expect(apply({ ...to('Color'), ...keywords }).schema?.enum).toStrictEqual(members)
   })
 
+  it('matches every pattern at once', () => {
+    const pattern =
+      apply(
+        { allOf: [to('Slug'), { pattern: '[0-9]' }, { pattern: 'b$' }] },
+        { Slug: { type: 'string', pattern: '^a' } },
+      ).schema?.pattern ?? ''
+    const matching = ['a1b', 'a\n1b', 'a1', 'ab', '1b'].map((v) => new RegExp(pattern, 'u').test(v))
+    expect(matching).toStrictEqual([true, true, false, false, false])
+  })
+
+  it.each([
+    [4, 6, 12],
+    [2, 6, 6],
+    [0.2, 0.3, 0.6],
+  ])('counts in steps of both %d and %d', (a, b, multipleOf) => {
+    const Rate: Schema = { type: 'number', multipleOf: a }
+    expect(apply({ ...to('Rate'), multipleOf: b }, { Rate }).schema).toStrictEqual({
+      type: 'number',
+      multipleOf,
+    })
+  })
+
   it('keeps the members of an enum that a format allows', () => {
     const dates: Schema = { enum: ['2020-01-01', 'soon'] }
     for (const day of [{ type: 'string', format: 'date' } satisfies Schema, to('Day')]) {
@@ -321,12 +343,13 @@ describe('applyTogether', () => {
         ],
       },
     ],
-    ['an enum and a format', { allOf: [to('Color'), { type: 'string', format: 'email' }] }],
+    ['an enum and a format', { allOf: [to('Host'), { type: 'string', format: 'ipv4' }] }],
     ['a not', { allOf: [to('Rate'), { not: { const: 5 } }] }],
     ['a not of a nullable integer', { allOf: [to('Maybe'), { not: { const: 0 } }] }],
     ['a union and a type', { allOf: [to('Either'), { type: 'string' }] }],
   ])('returns %s as it is', (_, schema) => {
     const { schema: joined, warnings } = apply(schema, {
+      Host: { type: 'string', enum: ['127.0.0.1', 'localhost'] },
       Rate: { type: 'number' },
       Maybe: { type: ['integer', 'null'] },
       Either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
@@ -588,8 +611,13 @@ describe('applyTogether', () => {
       minLength: 1,
       pattern: 'z$',
     })
-    const listed: Schema = { allOf: [to('Code'), { type: 'string', 'x-endsWith': 'z' }] }
-    expect(apply(listed, { Code }).schema).toBe(listed)
+    const { pattern = '' } =
+      apply({ allOf: [to('Code'), { type: 'string', 'x-endsWith': 'z' }] }, { Code }).schema ?? {}
+    expect(['Az', 'Ab', 'bz'].map((value) => new RegExp(pattern, 'u').test(value))).toStrictEqual([
+      true,
+      false,
+      false,
+    ])
   })
 
   // Enforced with a message, in a transform around the object.
@@ -612,7 +640,10 @@ describe('applyTogether', () => {
   // What has no one schema is left out, as it was before, and said so.
   it.each<[string, Schema, string]>([
     ['another format', { ...to('Email'), format: 'uuid' }, 'format written with Email'],
-    ['another pattern', { ...to('Slug'), pattern: 'b$' }, 'pattern written with Slug'],
+    // A back reference is counted within its own pattern.
+    ['a back reference', { ...to('Slug'), pattern: '(b)\\1' }, 'pattern written with Slug'],
+    // An enum is checked without the format beside it.
+    ['an enum of a format', { ...to('Email'), enum: ['a@b.c'] }, 'enum written with Email'],
     // A date is read without the checks of a string.
     ['a date', { ...to('Slug'), format: 'date' }, 'format written with Slug'],
     ['the length of a date', { ...to('Day'), maxLength: 9 }, 'maxLength written with Day'],
@@ -719,6 +750,28 @@ describe('applyTogether', () => {
         '[asphodelos] Either written with Owner, Either is left out: they cannot be generated as one schema',
       ],
     })
+  })
+
+  it.each<[string, readonly Schema[], string]>([
+    [
+      'keywords without a type',
+      [to('Id'), { minLength: 2 }, { maxLength: 4 }],
+      'minLength, maxLength written with Id',
+    ],
+    [
+      'a property that only the union gives a type',
+      [to('Kinds'), { type: 'object', properties: { name: { maxLength: 4 } } }],
+      'properties written with Kinds',
+    ],
+  ])('reports beside a union %s', (_, allOf, reported) => {
+    const { schema, warnings } = apply(
+      { allOf },
+      { Id: { oneOf: [{ type: 'string' }, { type: 'integer' }] }, Kinds: { anyOf: [to('Pet')] } },
+    )
+    expect(schema).toStrictEqual(allOf.length > 2 ? to('Id') : { allOf })
+    expect(warnings).toStrictEqual([
+      `[asphodelos] ${reported} is left out: they cannot be generated as one schema`,
+    ])
   })
 
   it('does not copy a component into itself', () => {

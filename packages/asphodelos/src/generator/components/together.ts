@@ -147,7 +147,10 @@ function isNarrowing(property: unknown): boolean {
 type Member = {
   readonly schema: Schema
   readonly parts: readonly Part[] | undefined
+  /** The properties the parts declare. */
   readonly names: readonly string[]
+  /** The properties that only a member of a union among the parts declares. */
+  readonly either: readonly string[]
 }
 
 function isEvery(member: Member, is: (part: Schema) => boolean) {
@@ -191,22 +194,18 @@ function isObject(member: Member) {
  * nothing.
  */
 function unchecked(member: Member, members: readonly Member[]): readonly string[] {
-  const written = ({ parts }: Member) => (parts ?? []).map(({ schema }) => schema)
-  const declared = (of: Member) =>
-    written(of).flatMap(({ properties }) => Object.entries(properties ?? {}))
-  const others = new Set(
-    members
-      .filter((other) => other !== member)
-      .flatMap(declared)
-      .map(([name]) => name),
-  )
-  const own = new Set(declared(member).map(([name]) => name))
-  const isLoose = declared(member).some(
-    ([name, property]) => others.has(name) && isNarrowing(property),
-  )
-  const isRequiring = written(member)
+  const written = (member.parts ?? []).map(({ schema }) => schema)
+  const others = members.filter((other) => other !== member)
+  const elsewhere = new Set([
+    ...others.flatMap(({ names }) => names),
+    ...others.flatMap(({ either }) => either),
+  ])
+  const isLoose = written
+    .flatMap(({ properties }) => Object.entries(properties ?? {}))
+    .some(([name, property]) => elsewhere.has(name) && isNarrowing(property))
+  const isRequiring = written
     .flatMap(requiredOf)
-    .some((name) => !own.has(name) && others.has(name))
+    .some((name) => !member.names.includes(name) && elsewhere.has(name))
   return [...(isLoose ? ['properties'] : []), ...(isRequiring ? ['required'] : [])]
 }
 
@@ -379,9 +378,13 @@ function gather(schema: Schema, schemas: Context['schemas']): Group | undefined 
   const isTyping = said.type === undefined && rest.type !== undefined && !hasComponent
   const keywords = isTyping ? { ...said, type: rest.type } : said
   const isOwn = isAsserting(keywords) || isTyping
+  const read = (of: Schema) => flatten(of, schemas, { from: [], isNull: false }, new Map())
   const written = [...listed, ...(isOwn ? [keywords] : [])].map((member): Member => {
-    const found = flatten(member, schemas, { from: [], isNull: false }, new Map())
-    return { schema: member, parts: found?.parts, names: found?.names ?? [] }
+    const found = read(member)
+    const either = (found?.parts ?? [])
+      .flatMap(({ schema: part }) => [part.oneOf ?? [], part.anyOf ?? []].flat())
+      .flatMap((branch) => read(branch)?.names ?? [])
+    return { schema: member, parts: found?.parts, names: found?.names ?? [], either }
   })
   if (written.length < 2) return undefined
   const asserting = written.filter(
@@ -455,7 +458,9 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
     !isNested &&
     !isRefused(others) &&
     isContrary(isBeside ? [first] : single, context)
-  const joined = isLosing ? undefined : copied
+  // Beside a union, keywords that render nothing by themselves are checked by nothing.
+  const isIdle = unions.length > 0 && copied !== undefined && isBare(copied)
+  const joined = isLosing || isIdle ? undefined : copied
   if (joined) for (const text of [...warnings, ...conflicts]) context.warnings.add(text)
   // The members that render anything stay where TypeBox can intersect them; one of them otherwise.
   const shown = isBeside
