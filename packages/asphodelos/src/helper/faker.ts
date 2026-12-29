@@ -1,4 +1,5 @@
 import type { Schema } from '../openapi/index.js'
+import { patternsOf } from './pattern.js'
 import { normalizeBounds } from './typebox.js'
 
 // True when the schema carries an explicit numeric bound. Such a constraint is
@@ -66,13 +67,40 @@ function fakerPattern(pattern: string) {
     .replaceAll(/\\([\s\S])/gu, (match: string, escaped: string) => (escaped === '/' ? '/' : match))
 }
 
+function isStart(pattern: string) {
+  return pattern.startsWith('^')
+}
+
+function isEnd(pattern: string) {
+  return /(?<!\\)(?:\\\\)*\$$/u.test(pattern)
+}
+
+/**
+ * The faker expression of a value that matches `pattern`. Patterns that hold together are sampled
+ * one after another, those that end a value last. One that describes the whole value is sampled
+ * alone, as nothing can be added to it, unless it ends in a repetition (`^[a-z-]+$`).
+ */
+function patternExpr(pattern: string) {
+  const patterns = patternsOf(pattern)
+  const whole = patterns.filter((part) => isStart(part) && isEnd(part)).slice(-1)
+  const isClosed = whole.some((part) => !/(?:[*+]|\{\d+,\})\$$/u.test(part))
+  const ordered = [
+    ...patterns.filter((part) => isStart(part) && !isEnd(part)),
+    ...patterns.filter((part) => !isStart(part) && !isEnd(part)),
+    ...whole,
+    ...patterns.filter((part) => isEnd(part) && !isStart(part)),
+  ]
+  const samples = (isClosed ? whole : ordered).map(
+    (part) => `faker.helpers.fromRegExp(${JSON.stringify(fakerPattern(part))})`,
+  )
+  return samples.length > 1 ? `[${samples.join(', ')}].join('')` : samples.join('')
+}
+
 // faker.string.alpha expression honoring minLength/maxLength. A pattern wins via
 // fromRegExp — the regex itself bounds the value, and expressing the length too
 // is the input spec's responsibility (single source of truth).
 export function stringFakerExpr(schema: Schema) {
-  if (schema.pattern !== undefined) {
-    return `faker.helpers.fromRegExp(${JSON.stringify(fakerPattern(schema.pattern))})`
-  }
+  if (schema.pattern !== undefined) return patternExpr(schema.pattern)
   const lower = schema.minLength ?? 5
   const max = schema.maxLength ?? Math.max(lower, 20)
   const min = Math.min(lower, max)
@@ -165,11 +193,6 @@ export function nonExistentPathValue(
   if (schema.format === 'uuid') {
     return { kind: 'literal', value: '00000000-0000-0000-0000-000000000000' }
   }
-  if (schema.pattern !== undefined) {
-    return {
-      kind: 'expr',
-      code: `faker.helpers.fromRegExp(${JSON.stringify(fakerPattern(schema.pattern))})`,
-    }
-  }
+  if (schema.pattern !== undefined) return { kind: 'expr', code: patternExpr(schema.pattern) }
   return { kind: 'literal', value: nonExistentStringLiteral(schema) }
 }

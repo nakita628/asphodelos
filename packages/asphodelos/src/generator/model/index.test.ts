@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import type { Schema } from '../../openapi/index.js'
 import { modelFile } from './index.js'
 
 describe('modelFile', () => {
@@ -100,5 +101,16 @@ describe('modelFile', () => {
         },
       ]),
     ).toContain(`import {Value} from '@sinclair/typebox/value'`)
+  })
+
+  it('imports Value when a schema checks another with it', () => {
+    const schema: Schema = {
+      type: 'object',
+      dependentSchemas: { a: { type: 'object', required: ['b'] } },
+      'x-dependentSchemas-message': 'a needs b',
+    }
+    expect(modelFile('items', [{ name: 'itemBody', schema }])).toContain(
+      `import {Value} from '@sinclair/typebox/value'`,
+    )
   })
 })

@@ -6,6 +6,7 @@ import { Effect, FileSystem } from 'effect'
 import { COMPONENT_KINDS, HOOK_KINDS } from '../config/index.js'
 import type { Config } from '../config/index.js'
 import {
+  applyTogether,
   callbacks,
   client,
   components,
@@ -194,9 +195,12 @@ function viewFrom(
 
 export function makeJob(document: OpenAPI, config: Config) {
   // The extension keys among the paths, responses and callbacks are dropped, every operation is
-  // given the parameters its path item declares for them all, and component keys that differ only
-  // in case are told apart, once, here, for every generator.
-  const openAPI = uniqueComponentKeys(inheritPathItemParameters(withoutExtensionKeys(document)))
+  // given the parameters its path item declares for them all, component keys that differ only in
+  // case are told apart, and the keywords written with a reference are applied together with it,
+  // once, here, for every generator.
+  const openAPI = applyTogether(
+    uniqueComponentKeys(inheritPathItemParameters(withoutExtensionKeys(document))),
+  )
   const { client: clientConfig, eden: edenConfig } = config
   const appOutput = config.output ?? 'src/index.ts'
   const baseDir = posix.normalize(posix.dirname(appOutput))

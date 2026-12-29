@@ -36,8 +36,9 @@ export const ${className}={} as const
 export type ${className}=typeof ${className}
 `
   }
-  // A delimited array decodes its elements with TypeBox's `Value`, a peer dependency of Elysia.
-  const valueImport = /\bValue\.Decode\(/u.test(entries)
+  // A delimited array decodes its elements, and a dependent schema is checked, with TypeBox's
+  // `Value`, a peer dependency of Elysia.
+  const valueImport = /\bValue\.(?:Check|Decode)\(/u.test(entries)
     ? `import {Value} from '@sinclair/typebox/value'\n`
     : ''
   return `import {t,type UnwrapSchema} from 'elysia'

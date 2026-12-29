@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import { joinPatterns } from '../../helper/pattern.js'
 import { mockName, schemaToFaker } from './index.js'
 
 describe('schemaToFaker — primitives', () => {
@@ -67,6 +68,20 @@ describe('schemaToFaker — pattern / enum / const', () => {
   it('pattern with a line terminator stays inside the string literal (no injection)', () => {
     expect(schemaToFaker({ type: 'string', pattern: 'abc/\ndrop=1;/x' })).toBe(
       'faker.helpers.fromRegExp("abc/\\ndrop=1;/x")',
+    )
+  })
+
+  it('patterns that hold together → a sample of each, the one that ends the value last', () => {
+    const pattern = joinPatterns(joinPatterns('b$', '[0-9]') ?? '', '^a') ?? ''
+    expect(schemaToFaker({ type: 'string', pattern })).toBe(
+      `[faker.helpers.fromRegExp("a"), faker.helpers.fromRegExp("[0-9]"), faker.helpers.fromRegExp("b")].join('')`,
+    )
+    expect(
+      schemaToFaker({ type: 'string', pattern: joinPatterns('^[a-z-]+$', '^pet-') ?? '' }),
+    ).toBe(`[faker.helpers.fromRegExp("pet-"), faker.helpers.fromRegExp("[a-z-]+")].join('')`)
+    // Nothing can be added to a value that one of them describes from start to end.
+    expect(schemaToFaker({ type: 'string', pattern: joinPatterns('b', '^[a-c]{9}$') ?? '' })).toBe(
+      'faker.helpers.fromRegExp("[a-c]{9}")',
     )
   })
 
