@@ -127,27 +127,24 @@ describe('operationsByResource', () => {
     expect(result.get('orders')?.length).toBe(1)
   })
 
-  it('warns once about an ignored header definition, and not about any other header', () => {
+  it('warns about an ignored header definition once, with the first operation that declares it', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const headers = (...names: readonly string[]) =>
+      names.map((name) => ({ name, in: 'header' as const, required: true }))
+    const responses = { '204': { description: 'ok' } }
     try {
       operationsByResource({
         openapi: '3.1.0',
         info: { title: 'T', version: '0' },
         paths: {
-          '/secure': {
-            get: {
-              operationId: 'secure',
-              parameters: [
-                { name: 'Authorization', in: 'header', required: true, schema: { type: 'string' } },
-                { name: 'X-Region', in: 'header', required: true, schema: { type: 'string' } },
-              ],
-              responses: { '204': { description: 'ok' } },
-            },
-          },
+          '/a': { get: { parameters: headers('Authorization', 'X-Region'), responses } },
+          '/b': { post: { parameters: headers('authorization', 'Accept'), responses } },
         },
       })
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(String(warn.mock.calls[0]?.[0])).toContain("GET /secure: the 'Authorization' header")
+      expect(warn.mock.calls.map(([message]: readonly unknown[]) => message)).toStrictEqual([
+        "[asphodelos] the 'Authorization' header parameter (first on GET /a) is ignored, as OpenAPI specifies: it is neither validated nor typed. Read the header from request.headers",
+        "[asphodelos] the 'Accept' header parameter (first on POST /b) is ignored, as OpenAPI specifies: it is neither validated nor typed. Read the header from request.headers",
+      ])
     } finally {
       warn.mockRestore()
     }

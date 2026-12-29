@@ -217,27 +217,27 @@ function resolveResponse(response: Responses | Reference, components: Components
   return response
 }
 
-const warnedIgnoredParameters = new Set<string>()
-
 /**
- * Warns, once per operation and name, about a header definition OpenAPI says to ignore. A
- * required `Authorization` header in particular is no longer validated: the security scheme has
- * to be enforced by the app itself.
+ * Warns about a header definition OpenAPI says to ignore, once per header with the first operation
+ * that declares it: a document tends to declare `Authorization` on every operation. A required one
+ * is no longer checked, and Elysia leaves it out of `headers` beside a declared header, so the
+ * warning says where the handler reads it.
  */
 function warnIgnoredParameters(
   method: string,
   path: string,
   operation: Operation,
   components: Components | undefined,
+  warned: Set<string>,
 ) {
   for (const p of operation.parameters ?? []) {
     const parameter = resolveParameter(p, components)
     if (!parameter || !isIgnoredParameter(parameter)) continue
-    const key = `${method} ${path} ${parameter.name.toLowerCase()}`
-    if (warnedIgnoredParameters.has(key)) continue
-    warnedIgnoredParameters.add(key)
+    const name = parameter.name.toLowerCase()
+    if (warned.has(name)) continue
+    warned.add(name)
     console.warn(
-      `[asphodelos] ${method.toUpperCase()} ${path}: the '${parameter.name}' header parameter is ignored, as OpenAPI specifies; it is not validated or typed. Describe it with the media types or a security scheme instead.`,
+      `[asphodelos] the '${parameter.name}' header parameter (first on ${method.toUpperCase()} ${path}) is ignored, as OpenAPI specifies: it is neither validated nor typed. Read the header from request.headers`,
     )
   }
 }
@@ -498,6 +498,7 @@ function walk(
   pathItem: PathItem,
   api: OpenAPI,
   canonical: ReadonlyMap<string, string>,
+  warned: Set<string>,
 ) {
   const resolved = resolvePathItem(pathItem, api)
   const { path: normalizedPath, renames } = normalizePath(path, canonical)
@@ -505,7 +506,7 @@ function walk(
     const operation = resolved[method]
     if (!operation) return []
     const merged = withPathItemParameters(operation, resolved.parameters ?? [], api.components)
-    warnIgnoredParameters(method, path, merged, api.components)
+    warnIgnoredParameters(method, path, merged, api.components, warned)
     const resolvedOperation = renameOperationParams(
       resolveOperation(merged, api.components),
       renames,
@@ -533,10 +534,12 @@ export function operationsByResource(api: OpenAPI) {
     bucket.push(item)
     grouped.set(resource, bucket)
   }
+  const warned = new Set<string>()
   for (const [path, pathItem] of Object.entries(api.paths ?? {})) {
     if (!pathItem || !isElysiaRoutePath(path)) continue
-    for (const [resource, route] of walk(path, resourceName(path), pathItem, api, canonical)) {
-      collect(resource, route)
+    const resource = resourceName(path)
+    for (const [key, route] of walk(path, resource, pathItem, api, canonical, warned)) {
+      collect(key, route)
     }
   }
   for (const [event, pathItem] of Object.entries(api.webhooks ?? {})) {
@@ -547,6 +550,7 @@ export function operationsByResource(api: OpenAPI) {
       pathItem,
       api,
       canonical,
+      warned,
     )) {
       collect(resource, route)
     }

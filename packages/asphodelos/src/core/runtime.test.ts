@@ -1267,6 +1267,29 @@ describe('header / cookie / query parameter wiring', () => {
     expect(source).not.toMatch(/accept|content-type|authorization/u)
     expect((await check(VALID)).status).toBe(200)
   })
+
+  // What the README tells the reader of an ignored header: Elysia keeps only the declared ones in
+  // `headers`, and the request still holds them all.
+  it('leaves an ignored header readable from the request, not from headers', async () => {
+    const { dir } = await built()
+    const { CheckModel } = (await import(path.join(dir, 'src/modules/check/model.ts'))) as {
+      CheckModel: { readonly checkHeaders: TSchema }
+    }
+    const app = new Elysia().get(
+      '/check',
+      ({ headers, request }) => ({
+        declared: Object.keys(headers as object),
+        authorization: request.headers.get('authorization'),
+      }),
+      { headers: CheckModel.checkHeaders },
+    )
+    const headers = { 'x-api-key': 'long-enough-key', authorization: 'Bearer token' }
+    const res = await app.handle(new Request('http://localhost/check', { headers }))
+    expect(await res.json()).toStrictEqual({
+      declared: ['x-api-key'],
+      authorization: 'Bearer token',
+    })
+  })
 })
 
 // ── Recursive component schemas ──────────────────────────────────────────────────────────────
