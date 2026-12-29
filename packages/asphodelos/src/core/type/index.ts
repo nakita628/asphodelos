@@ -15,6 +15,7 @@ import { elysiaRouted, expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, renameOperationParams, routedPaths } from '../../helper/path-params.js'
 import {
   collectSchemaRefs,
+  isBodiless,
   isIgnoredParameter,
   parameterSchema,
   pickBodyMedia,
@@ -180,20 +181,15 @@ function pathToKeys(pathStr: string) {
     .filter((s) => s.length > 0)
 }
 
-/** The schema of a response's content, through a `$ref` to a component response. */
-function contentSchemaOf(resp: Responses, components: OpenAPI['components']): Schema | undefined {
-  if (isStringRef(resp) && resp.$ref) {
-    const name = resp.$ref.split('/').pop()
-    const resolved = name ? components?.responses?.[decodeURIComponent(name)] : undefined
-    return resolved ? contentSchemaOf(resolved, components) : undefined
-  }
-  return responseSchema(resp.content)
-}
-
-function responseContentTs(resp: Responses, components: OpenAPI['components']) {
-  const schema = contentSchemaOf(resp, components)
-  if (!schema) return 'unknown'
-  return schemaToTs(schema)
+/** A response, through a `$ref` to a component one. */
+function resolveResponse(
+  resp: Responses,
+  components: OpenAPI['components'],
+): Responses | undefined {
+  if (!isStringRef(resp) || !resp.$ref) return resp
+  const name = resp.$ref.split('/').pop()
+  const resolved = name ? components?.responses?.[decodeURIComponent(name)] : undefined
+  return resolved && resolveResponse(resolved, components)
 }
 
 function isMedia(entry: Media | Reference | undefined): entry is Media {
@@ -257,18 +253,27 @@ function paramsTs(
 
 const VALIDATION_ERROR_TS = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
 
-function makeResponseTs(operation: Operation, components: OpenAPI['components']) {
+function makeResponseTs(
+  operation: Operation,
+  method: string,
+  components: OpenAPI['components'],
+) {
+  const schemaOf = ({ status, resp }: { readonly status: string; readonly resp: Responses }) =>
+    responseSchema(resolveResponse(resp, components)?.content, {
+      components,
+      isBodiless: isBodiless(method, status),
+    })
   // A `2XX` range is one entry per status in it, as the generated route declares it; a range with
   // no content, which the route does not validate, has no status to type.
   const declared = expandStatusRanges(
     Object.entries(operation.responses ?? {})
       .filter(([status]) => status !== 'default')
       .map(([status, resp]) => ({ status, resp })),
-    ({ resp }) => contentSchemaOf(resp, components) !== undefined,
+    (entry) => schemaOf(entry) !== undefined,
   ).filter(({ status }) => !/^[1-5]XX$/iu.test(status))
-  const entries = declared.map(({ status, resp }) => {
-    const ts = responseContentTs(resp, components)
-    return `${status}: ${ts}`
+  const entries = declared.map((entry) => {
+    const schema = schemaOf(entry)
+    return `${entry.status}: ${schema ? schemaToTs(schema) : 'unknown'}`
   })
   if (!declared.some(({ status }) => status === '422')) {
     entries.push(`422: ${VALIDATION_ERROR_TS}`)
@@ -276,14 +281,18 @@ function makeResponseTs(operation: Operation, components: OpenAPI['components'])
   return `{ ${entries.join('; ')} }`
 }
 
-function makeOperationTs(operation: Operation, components: OpenAPI['components']) {
+function makeOperationTs(
+  operation: Operation,
+  method: string,
+  components: OpenAPI['components'],
+) {
   const params = operation.parameters ?? []
   const body = requestBodyTs(operation.requestBody, components)
   const pathParams = paramsTs(params, 'path', components)
   const queryParams = paramsTs(params, 'query', components)
   const headerParams = paramsTs(params, 'header', components)
   const headers = headerParams === '{}' ? 'unknown' : headerParams
-  const response = makeResponseTs(operation, components)
+  const response = makeResponseTs(operation, method, components)
   return `{ body: ${body}; params: ${pathParams}; query: ${queryParams === '{}' ? 'unknown' : queryParams}; headers: ${headers}; response: ${response} }`
 }
 
@@ -309,7 +318,7 @@ function makeRoutes(openAPI: OpenAPI, prefix?: string) {
         (parameter) => resolveParameter(parameter, components) ?? [],
       )
       const named = renameOperationParams({ ...operation, parameters: declared }, renames)
-      out.push(nestRoute(keys, method, makeOperationTs(named, components)))
+      out.push(nestRoute(keys, method, makeOperationTs(named, method, components)))
     }
   }
   return out

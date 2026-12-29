@@ -113,12 +113,13 @@ function responseBody(
   response: Responses | undefined,
   example: unknown,
   fakerOptions: FakerOptions,
+  components: Components | undefined,
 ): ResponseBody {
   const content = response?.content
   if (!content) return { kind: 'empty', expr: '' }
   // Error responses are commonly declared as problem+json, and would otherwise mock to an empty
   // body.
-  const jsonType = jsonMediaType(content)
+  const jsonType = jsonMediaType(content, components)
   const json = jsonType ? content[jsonType] : undefined
   if (jsonType && json) {
     if (example !== undefined) {
@@ -151,7 +152,7 @@ function defaultExample(
   if (!useExamples || !content) return undefined
   // Error responses are commonly declared as problem+json, and would otherwise mock to an empty
   // body.
-  const jsonType = jsonMediaType(content)
+  const jsonType = jsonMediaType(content, components)
   return jsonType
     ? mediaExample(content[jsonType], components)
     : mediaExample(content['text/plain'], components)
@@ -412,7 +413,7 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
         const content = response.content
         // Error responses are commonly declared as problem+json, and would otherwise mock to an empty
         // body.
-        const jsonType = jsonMediaType(content)
+        const jsonType = jsonMediaType(content, components)
         return {
           key: normalizeKey(rawKey),
           response,
@@ -439,7 +440,7 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
         const status = /^\d{3}$/u.test(entry.key)
           ? entry.key
           : `prefer.status ?? ${/^[1-5]XX$/u.test(entry.key) ? `${entry.key.slice(0, 1)}00` : '200'}`
-        return indent(returnStatement(status, responseBody(entry.response, example, fakerOptions)))
+        return indent(returnStatement(status, responseBody(entry.response, example, fakerOptions, components)))
       }
       // Every named-example branch comes before the plain per-response branches, so a request
       // naming an example is never caught by its response's default answer. An entry that is
@@ -464,6 +465,7 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
         success.response,
         defaultExample(success.response, components, useExamples !== false),
         fakerOptions,
+        components,
       )
       const auth = authGuard(resolved, spec, resolved.responses)
       const notFound = notFoundGuard(resolved, components, resolved.responses)

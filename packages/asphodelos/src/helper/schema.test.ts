@@ -5,6 +5,7 @@ import {
   bodyInfo,
   collectSchemaRefs,
   inlineScalarRefs,
+  isBodiless,
   isIgnoredParameter,
   jsonMediaType,
   jsonSchema,
@@ -136,6 +137,7 @@ describe('responseSchema', () => {
     // They name no other type, so the schema is that of the value.
     ['any type', { '*/*': { schema: list } }, list],
     ['any application type', { 'application/*': { schema: list } }, list],
+    ['any type beside a named one', { '*/*': { schema: list }, 'image/png': {} }, {}],
     ['a text', { 'text/plain; charset=utf-8': { schema: text } }, text],
     [
       'texts that say the same',
@@ -158,6 +160,24 @@ describe('responseSchema', () => {
     ['a $ref', { 'text/plain': { $ref: '#/components/mediaTypes/Text' } }, {}],
   ])('of %s', (_, content, schema) => {
     expect(responseSchema(content)).toStrictEqual(schema)
+  })
+
+  it('of a file that is a component or a branch', () => {
+    const file = { type: 'string', format: 'binary' } as const
+    const components = { schemas: { File: file, Either: { oneOf: [text, file] } } }
+    for (const name of ['File', 'Either']) {
+      const content = { '*/*': { schema: { $ref: `#/components/schemas/${name}` } } } as const
+      expect(responseSchema(content, { components })).toStrictEqual({})
+    }
+  })
+
+  it('of an answer that never has a body', () => {
+    const content = { 'text/plain': { schema: text } }
+    expect(responseSchema(content, { isBodiless: true })).toStrictEqual({})
+    expect(responseSchema(undefined, { isBodiless: true })).toBeUndefined()
+    expect(isBodiless('head', '200')).toBe(true)
+    expect(['100', '204', '205', '304'].every((status) => isBodiless('get', status))).toBe(true)
+    expect(isBodiless('get', '200')).toBe(false)
   })
 })
 

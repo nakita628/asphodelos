@@ -1140,6 +1140,10 @@ describe('a response with other content than JSON', () => {
       '/files/list': { get: { operationId: 'list', ...okOf({ '*/*': { schema: list } }) } },
       '/files/json': { get: { operationId: 'json', ...okOf({ 'application/json': {} }) } },
       '/files/none': { get: { operationId: 'none', responses: { '200': { description: 'OK' } } } },
+      // It never has the body that the document gives it.
+      '/files/head': {
+        head: { operationId: 'head', ...okOf({ 'text/plain': { schema: { type: 'string' } } }) },
+      },
     },
   })
 
@@ -1153,6 +1157,7 @@ describe('a response with other content than JSON', () => {
     ['json', { a: 1 }, 200],
     ['none', 'a', 422],
     ['none', undefined, 200],
+    ['head', undefined, 200],
   ])('of `%s` gives %p a %d', async (name, value, status) => {
     const { dir } = await built()
     const { files }: { readonly files: Elysia } = await import(
