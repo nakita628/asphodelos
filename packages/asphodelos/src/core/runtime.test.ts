@@ -1251,6 +1251,34 @@ describe('a schema that is false', () => {
   })
 })
 
+describe('a required property that is not declared', () => {
+  const built = generateOnce(
+    withPlainSchemas(
+      checkDocument([
+        {
+          key: 'counts',
+          schema: { type: 'object', required: ['id'], additionalProperties: { type: 'integer' } },
+        },
+        { key: 'anything', schema: { type: 'object', required: ['id'] } },
+        { key: 'none', schema: { type: 'object', required: ['id'], additionalProperties: false } },
+      ]),
+    ),
+  )
+
+  it.each<[string, unknown, number]>([
+    ['counts', {}, 422],
+    ['counts', { n: 2 }, 422],
+    ['counts', { id: 'x' }, 422],
+    ['counts', { id: 0 }, 200],
+    ['anything', {}, 422],
+    ['anything', { id: null }, 200],
+    ['none', { id: 1 }, 422],
+  ])('of %s in %j is answered with %i', async (key, body, status) => {
+    const app = await (await built()).mount('check')
+    expect((await app.handle(jsonRequest(`/check/${key}`, body))).status).toBe(status)
+  })
+})
+
 // Elysia removes the keys that a schema says nothing of, from a body and from a response.
 describe('keys an object does not declare', () => {
   const sent = { id: 'a', other: { deep: [1, 'b'] } }

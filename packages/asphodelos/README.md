@@ -845,6 +845,11 @@ and `42` a string. Where a branch is a list, an object or a date, such a number 
 The schema `false`, which fits no value, is generated as `t.Never(…)`: a body, a parameter, a property
 or an item that has it is refused. `true` is `t.Unknown()`.
 
+A property that an object requires has to be there, also one that it does not declare, which takes
+the schema of its `additionalProperties` or of a `patternProperties` that matches it. Where nothing
+says what the value is, it is generated as `t.Not(t.Undefined(), …)`, any value but none, as a
+`t.Unknown()` passes without one.
+
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.
 What is written beside a `not` is not checked. As members of one `allOf` both are, and an object there

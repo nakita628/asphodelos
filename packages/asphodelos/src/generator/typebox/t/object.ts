@@ -47,12 +47,17 @@ function restCtxFor(parentCtx: TypeboxCtx, additional: Schema): TypeboxCtx {
   return { ...childCtxFor(parentCtx, additional), isRest: true }
 }
 
+// Any value but none. Elysia fills in `undefined` for a property that is not there, and TypeBox takes
+// that for a `t.Unknown`. The options keep Elysia from reading the `not` as a list, which throws.
+const PRESENT = 't.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})'
+
 export function object(schema: Schema, context: TypeboxCtx = {}) {
   const properties = schema.properties ?? {}
   const required = new Set(schema.required)
   const propEntries = Object.entries(properties).map(([key, propSchema]) => {
-    const inner = typebox(propSchema, childCtxFor(context, propSchema, key))
     const isRequired = required.has(key)
+    const written = typebox(propSchema, childCtxFor(context, propSchema, key))
+    const inner = isRequired && written === 't.Unknown()' ? PRESENT : written
     const isReadOnly = propSchema.readOnly === true
     const wrapped = isReadOnly
       ? isRequired
