@@ -1272,16 +1272,20 @@ describe('a request body that may be left out', () => {
     text: { type: 'integer', default: '7' },
     sort: { allOf: [{ $ref: '#/components/schemas/Sort' }], description: 'the order' },
   }
-  const json = (schema: object, more: object = { required: false }) => ({
-    ...more,
+  const json = (schema: object) => ({
+    required: false,
     content: { 'application/json': { schema } },
   })
   const bodies = {
-    sent: json(item, { required: true }),
-    unsaid: json(item, {}),
+    sent: { ...json(item), required: true },
+    unsaid: { content: json(item).content },
     item: json(item),
     whole: json({ $ref: '#/components/schemas/Item' }),
-    filled: json({ ...item, required: ['title', 'size'], properties: { title, size, ...defaults } }),
+    filled: json({
+      ...item,
+      required: ['title', 'size'],
+      properties: { title, size, ...defaults },
+    }),
     page: json(page),
     list: json({ type: 'array', items: size }),
     either: json({ ...item, type: ['object', 'array'], properties: { title, size }, items: size }),
