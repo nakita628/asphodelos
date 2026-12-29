@@ -492,7 +492,7 @@ you type — and the CLI checks the rest when it runs:
 - Imports between generated files are worked out from where they are written; see
   [Imports Between Generated Files](#imports-between-generated-files). `package` names are
   module specifiers.
-- `prefix` must start with `/`.
+- `prefix` must start with `/`, and have a `:` only where a segment starts, as in `/:tenant`.
 - `eden` and the hooks import the generated client, so they need the `client` block.
 - The hooks (`swr`, `tanstack-query`, …) are always one file; `split` is no longer an option
   there, and neither is the `test` generator, `eden.docs`, or `import` and `client` on a section.

@@ -223,8 +223,11 @@ describe('isElysiaRoutePath', () => {
 describe('readParams', () => {
   it.each<[string, readonly string[], readonly string[], boolean]>([
     ['/projects/{project}/documents:search', ['project'], ['search'], true],
-    ['/logs:raw/files:by:name', [], ['raw'], true],
-    ['/documents:search?beta', [], [], true],
+    ['/logs:raw/files:v1.run', [], ['raw', 'v1.run'], true],
+    // No name that the code Elysia compiles from the model can have.
+    ['/logs:by:name/files:raw?beta/items:toString', [], [], true],
+    ['/users/{id:int}/{page}', ['page'], [], true],
+    ['/keys/{name}/versions:name', ['name'], [], true],
     ['/v{version}/users/:id', ['version', 'id'], [], false],
     ['/users/{id?}', [], [], true],
     ['/users/{user-id?}', [], [], true],
@@ -295,9 +298,8 @@ describe('colonProblems', () => {
     ])
   })
 
-  // Elysia adds a route with a parameter twice, as written and as a URL escapes it, so such a name
-  // clashes with itself.
-  // Bun's own router fills in the parameters in order, and would hand the `id` over as `batch`.
+  // Bun's own router fills in the parameters in order, and would hand the `id` over as `batch`. It
+  // matches no path with a text before a parameter in its segment, nor one with a wildcard.
   it('names a path with a parameter after such a text', () => {
     const reason =
       "has 'batch' after a colon, which Elysia reads as a parameter, and cannot route before a path parameter"
@@ -306,6 +308,8 @@ describe('colonProblems', () => {
         '/documents:batch/{id}': ['get'],
         '/users/{id}/documents:batch/pages/:page': ['get'],
         '/items:batch/v{version}': ['get'],
+        '/v{version}/items:batch/{id}': ['get'],
+        '/files:raw/{bucket}/*': ['get'],
         '/users/:id/files/{file}': ['get'],
       }),
     ).toStrictEqual([
@@ -314,6 +318,8 @@ describe('colonProblems', () => {
     ])
   })
 
+  // Elysia adds a route with a parameter twice, as written and as a URL escapes it, so such a name
+  // clashes with itself.
   it('names a path whose text after a colon a URL escapes', () => {
     expect(
       problems({ '/beans:type=Cache/{action}': ['get'], '/jmx:type:cache': ['get'] }),

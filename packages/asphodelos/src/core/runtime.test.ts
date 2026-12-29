@@ -1572,20 +1572,25 @@ describe('a path parameter that the document does not declare', () => {
       '/projects/backups:nightly/files:all': { post: { operationId: 'copyFiles', responses } },
       '/projects/files:raw/*': { put: { operationId: 'putFile', responses } },
       '/projects/hooks/:token': { put: { operationId: 'putHook', responses } },
+      '/projects/events/invoice:payment.failed': { put: { operationId: 'putEvent', responses } },
+      '/projects/all/{constructor}/results:toString': {
+        get: { operationId: 'results', responses },
+      },
+      '/projects/keys/{id:int}/values:latest': { get: { operationId: 'getValue', responses } },
     },
   } as unknown as OpenAPI)
 
   it.each<[string, string, boolean]>([
     ['app.handle', '', false],
     ['app.listen', '', true],
-    ['app.handle under a prefix', '/v:version', false],
-    ['app.listen under a prefix', '/v:version', true],
+    ['app.handle under a prefix', '/:tenant', false],
+    ['app.listen under a prefix', '/:tenant', true],
   ])(
     'is taken as it is, and in static text as this text, by %s',
     async (_, prefix, isListening) => {
       const app = new Elysia({ prefix }).use((await (await built()).mount('projects')) as never)
       if (isListening) app.listen(0)
-      const at = `${app.server?.url.origin ?? 'http://localhost'}${prefix.replace(':version', '1')}`
+      const at = `${app.server?.url.origin ?? 'http://localhost'}${prefix.replace(':tenant', 'acme')}`
       const statusOf = async (method: string, url: string) => {
         const request = new Request(`${at}${url}`, { method })
         return (await (isListening ? fetch(request) : app.handle(request))).status
@@ -1604,6 +1609,10 @@ describe('a path parameter that the document does not declare', () => {
         expect(await statusOf('POST', '/projects/backups:all/files:nightly')).toBe(422)
         expect(await statusOf('PUT', '/projects/files:raw/a/b')).toBe(200)
         expect(await statusOf('PUT', '/projects/hooks/a')).toBe(200)
+        expect(await statusOf('PUT', '/projects/events/invoice:payment.failed')).toBe(200)
+        expect(await statusOf('PUT', '/projects/events/invoice:payment.paid')).toBe(422)
+        expect(await statusOf('GET', '/projects/all/5/results:toString')).toBe(200)
+        expect(await statusOf('GET', '/projects/keys/1/values:latest')).toBe(200)
       } finally {
         await app.server?.stop(true)
       }

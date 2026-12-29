@@ -196,22 +196,31 @@ function elysiaParams(path: string) {
   })
 }
 
+/** Whether the code that Elysia compiles from a model can have a property of this name. */
+function isNameable(name: string) {
+  return /^[\w .-]+$/u.test(name) && !(name in {})
+}
+
 /**
  * The parameters that Elysia reads in a path: the `names` of those that are always there, and as
  * `texts` the names that it takes from static text, `search` of `/documents:search`. It can have
- * more, and `isOpen` then: beside a text, as a prefix of the app may have one too, and where one is
- * optional or a wildcard. The code that Elysia compiles from a model takes no name with a `:` or a
- * `?`, so such a text is not told.
+ * more, and `isOpen` then: beside a text, as a prefix of the app may have a parameter too, and where
+ * one is optional, a wildcard or has a name that no model can have.
  */
 export function readParams(path: string) {
   const params = elysiaParams(path)
-  const texts = params.filter(({ isText }) => isText).map(({ name }) => name)
+  const named = params.filter(({ name }) => isNameable(name))
+  const isPlain = params.every(({ isText, isOptional }) => !isText && !isOptional)
+  const names = named
+    .filter(({ isText, isOptional }) => !isText && !isOptional)
+    .map(({ name }) => name)
   return {
-    names: params
-      .filter(({ isText, isOptional }) => !isText && !isOptional)
+    names,
+    // Of a parameter and a text with one name it hands over the parameter.
+    texts: named
+      .filter(({ name, isText }) => isText && !names.includes(name))
       .map(({ name }) => name),
-    texts: texts.filter((name) => /^[\w-]+$/u.test(name)),
-    isOpen: texts.length > 0 || params.some(({ isOptional }) => isOptional) || path.includes('*'),
+    isOpen: !isPlain || named.length < params.length || path.includes('*'),
   }
 }
 
@@ -238,7 +247,11 @@ export function colonProblems(
   const params = routes.flatMap(({ path, methods }) =>
     elysiaParams(normalizePath(path, canonical).path).flatMap(
       ({ place, name, param, isText }, index, read) => {
-        const isBefore = isText && read.slice(index + 1).some((next) => next.place.endsWith('/:'))
+        const isBefore =
+          isText &&
+          // Bun leaves a path with a text before a parameter, or with a wildcard, to Elysia.
+          !/[^/]\{|\*/u.test(path) &&
+          read.slice(index + 1).some((next) => next.place.endsWith('/:'))
         return methods.map((method) => ({
           path,
           place: `${method} ${place}`,

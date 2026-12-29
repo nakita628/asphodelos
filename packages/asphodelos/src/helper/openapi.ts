@@ -336,7 +336,8 @@ function pathParams(path: string, { parameters = [] }: Operation, components?: C
   const strings = missing.map((name): [string, Schema] => [name, { type: 'string' }])
   const literals = texts
     .filter(isMissing)
-    .map((name): [string, Schema] => [name, { enum: ['', `:${name}`] }])
+    // Not an `enum`: Elysia gives one a default, and compiles code for the defaults then.
+    .map((name): [string, Schema] => [name, { anyOf: [{ const: '' }, { const: `:${name}` }] }])
   const schema: Schema = {
     type: 'object',
     ...declared?.schema,
