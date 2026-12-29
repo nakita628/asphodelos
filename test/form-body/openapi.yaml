@@ -47,6 +47,7 @@ paths:
                 level_or_all: { oneOf: [{ type: integer, enum: [1, 2] }, { type: boolean }] }
                 ranges: { oneOf: [{ type: number, maximum: 1 }, { type: number, minimum: 10 }] }
                 number_or_commit: { anyOf: [{ type: number }, { type: string }] }
+                maybe_or_commit: { anyOf: [{ type: [number, 'null'] }, { type: string }] }
       responses:
         '200': { description: OK }
   /multipart:
@@ -66,6 +67,18 @@ paths:
                 ratio: { type: number }
                 active: { type: boolean }
                 ids: { type: array, items: { type: integer } }
+                # An object is one JSON document, and so is a list of them.
+                rows:
+                  type: array
+                  items:
+                    type: object
+                    properties: { code: { anyOf: [{ type: number }, { type: string }] } }
+                meta:
+                  type: object
+                  properties:
+                    inner:
+                      type: object
+                      properties: { code: { anyOf: [{ type: number }, { type: string }] } }
       responses:
         '200': { description: OK }
   /component:

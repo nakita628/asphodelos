@@ -96,6 +96,16 @@ describe('union', () => {
       )
     })
 
+    it('reads a nullable number, which lists `null` among its types, in the same way', () => {
+      const orNull = (code: string) => `t.Union([${code},`
+      expect(
+        union([{ type: ['integer', 'null'], maximum: 9 }, { type: 'string' }], undefined, query),
+      ).toContain(orNull(orLater('t.Integer({maximum:9})', 't.String()', ['integer', 'integer'])))
+      expect(union([{ type: ['number', 'null'] }, { type: 'string' }], undefined, form)).toContain(
+        orNull(orLater('t.Numeric({})', 't.String()')),
+      )
+    })
+
     it('reads each branch as a field of a form is read', () => {
       const literals: Schema = { enum: [1, 2] }
       expect(union([{ type: 'number' }, { type: 'boolean' }], undefined, form)).toBe(
@@ -131,7 +141,11 @@ describe('union', () => {
       expect(
         typebox({ type: 'object', additionalProperties: code }, { mediaType: form.mediaType }),
       ).toContain('t.Union([t.Number({maximum:1}),t.String()])')
-      expect(typebox({ type: 'object', properties: { code } }, form)).toContain(
+      const part: Schema = { type: 'object', properties: { code } }
+      for (const field of [part, { type: 'object', properties: { part } } as const]) {
+        expect(typebox(field, form)).toContain('t.Union([t.Number({maximum:1}),t.String()])')
+      }
+      expect(typebox({ type: 'array', items: part }, form)).toContain(
         't.Union([t.Number({maximum:1}),t.String()])',
       )
     })

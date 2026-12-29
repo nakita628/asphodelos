@@ -1,4 +1,5 @@
 import { isTypeArray } from '../../../guard/index.js'
+import { schemaType } from '../../../helper/schema.js'
 import { commonOpts, errorCallback, options } from '../../../helper/typebox.js'
 import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
@@ -56,7 +57,8 @@ function isNumeric(schema: Schema) {
  * as TypeBox does not do for the branches of an additional property.
  */
 function isSpelled(context: TypeboxCtx) {
-  return isTextInput(context) && context.elysiaKind !== 'json-string' && context.isRest !== true
+  const { elysiaKind, isJsonPart, isRest } = context
+  return isTextInput(context) && elysiaKind !== 'json-string' && !isJsonPart && !isRest
 }
 
 /** The context of a branch, with the `later` ones for a number that its bounds refuse. */
@@ -74,16 +76,16 @@ export function orLater(
   context: TypeboxCtx,
   number: (context: TypeboxCtx) => string,
 ) {
+  const type = schemaType(schema) === 'integer' ? 'integer' : 'number'
   // A text such as `5e97891`, a commit, spells a number that is not finite, which has no value.
   const isBounded =
-    schema.type === 'number' ||
+    type === 'number' ||
     schema.format === 'int32' ||
     BOUNDS.some((key) => schema[key] !== undefined)
   const later = (context.later ?? []).flatMap(choicesOf).filter(isNumeric)
   if (!isBounded || later.length === 0) return number(context)
   // Inside a transform nothing but the schema reads the text.
   const inner: TypeboxCtx = { ...context, later: undefined, readsText: true }
-  const type = schema.type === 'integer' ? 'integer' : 'number'
   const text = `t.String({format:"${type === 'integer' ? type : 'numeric'}",default:0})`
   const rest = 'for(const branch of later){try{return Value.Decode(branch,v)}catch{}}'
   const read = `try{return Value.Decode(own,v)}catch(error){${rest}throw (error as{error?:unknown}).error??error}`

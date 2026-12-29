@@ -245,6 +245,7 @@ describe('combinators: the text is read once', () => {
     ['ranges', 'x', ['ranges']],
     // Elysia names no parameter for a number that is out of its bounds.
     ['ranges', '5', ['']],
+    ['null_or_ranges', '1.5', ['']],
   ])('%s rejects %j', async (name, value, issues) => {
     await rejects(`/combinators?${name}=${value}`, issues)
   })

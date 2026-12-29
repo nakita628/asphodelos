@@ -425,6 +425,8 @@ describe('combinators: the text is read once', () => {
     ['number_or_name', '7', { valueType: 'number', valueText: '7' }],
     ['number_or_name', '42', { valueType: 'string', valueText: '42' }],
     ['number_or_name', 'abc', { valueType: 'string', valueText: 'abc' }],
+    ['null_or_ranges', '12.5', { valueType: 'number', valueText: '12.5' }],
+    ['null_or_ranges', 'null', { valueType: 'null', valueText: 'null' }],
     ['ranges_or_null', '12', { valueType: 'number', valueText: '12' }],
     ['ranges_or_null', 'null', { valueType: 'null', valueText: 'null' }],
   ])('%s accepts %j', async (name, value, echo) => {

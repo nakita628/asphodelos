@@ -51,6 +51,8 @@ export type TypeboxCtx = {
    * `null` is then read from its spelling, where a JSON body would carry the value itself.
    */
   readonly text?: true
+  /** The value is a part of one JSON document that arrives as text, a field of a multipart form. */
+  readonly isJsonPart?: true
   /** The value is an additional property. */
   readonly isRest?: true
   /** On a branch of a union that arrives as text, the branches after it. */

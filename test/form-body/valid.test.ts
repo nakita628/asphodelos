@@ -92,6 +92,8 @@ describe('urlencoded: every kind of field is read from text', () => {
     ['number_or_commit', '5', { valueType: 'number', valueText: '5' }],
     // Read as a number, it is infinite.
     ['number_or_commit', '5e97891', { valueType: 'string', valueText: '5e97891' }],
+    ['maybe_or_commit', '5e97891', { valueType: 'string', valueText: '5e97891' }],
+    ['maybe_or_commit', 'null', { valueType: 'null', valueText: 'null' }],
   ])('%s reads %s', async (name, value, echo) => {
     const { status, body } = await post('/urlencoded', `${name}=${value}`, URLENCODED)
     expect(status).toBe(200)
@@ -187,7 +189,9 @@ describe('urlencoded: arrays', () => {
 describe('multipart: a file beside fields read from text', () => {
   const file = () => new File(['x'], 'a.txt')
 
-  it('file arrives as a file', async () => {
+  // An object that was not sent stays out, though the body has numbers, whose default Elysia
+  // looks for.
+  it('file arrives as a file, and nothing else', async () => {
     const { status, body } = await post('/multipart', form([['file', file()]]))
     expect(status).toBe(200)
     expect(body).toStrictEqual({ file: { valueType: 'File', valueText: 'a.txt' } })
@@ -218,6 +222,27 @@ describe('multipart: a file beside fields read from text', () => {
     ['active', 'true', { valueType: 'boolean', valueText: 'true' }],
     ['active', 'false', { valueType: 'boolean', valueText: 'false' }],
   ])('%s arrives as %s beside the file', async (name, value, echo) => {
+    const { status, body } = await post(
+      '/multipart',
+      form([
+        ['file', file()],
+        [name, value],
+      ]),
+    )
+    expect(status).toBe(200)
+    expect(body).toStrictEqual({ file: { valueType: 'File', valueText: 'a.txt' }, [name]: echo })
+  })
+
+  // The values of a JSON document carry their types, however deep they are in it.
+  it.each([
+    ['rows', '[{"code":"007"}]', [{ valueType: 'object', valueText: '{"code":"007"}' }]],
+    ['rows', '[{"code":7}]', [{ valueType: 'object', valueText: '{"code":7}' }]],
+    [
+      'meta',
+      '{"inner":{"code":"007"}}',
+      { valueType: 'object', valueText: '{"inner":{"code":"007"}}' },
+    ],
+  ])('%s arrives as the document %s', async (name, value, echo) => {
     const { status, body } = await post(
       '/multipart',
       form([
