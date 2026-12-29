@@ -243,8 +243,33 @@ function placeCall(source: Source, calls: Calls, key: string, found: Calls, last
 }
 
 /**
+ * The names that `generated` imports and the existing file has for something else: one that it
+ * declares itself, or that a module to mount shares with another import, `status` of `elysia`.
+ */
+function takenNames(existing: Source, generated: Source, calls: Calls): ReadonlySet<string> {
+  const imported = importsOf(existing)
+  const declared = new Set(expressionsOf(existing).map(({ name }) => name))
+  const mounted = new Set(
+    [...calls.values()].flatMap(({ link }) => (link.name === 'use' ? namesIn(link.args) : [])),
+  )
+  const names = [...importsOf(generated)].filter(([name, from]) => {
+    const other = imported.get(name)
+    return declared.has(name) || (mounted.has(name) && other !== undefined && other !== from)
+  })
+  return new Set(names.map(([name]) => name))
+}
+
+/** A call as a warning names it: `GET /items`, or `.use(items)`. */
+function nameOf(link: Link | undefined) {
+  const route = routeOf(link)
+  if (route) return `${route.method.toUpperCase()} ${route.text}`
+  return `.use(${namesIn(link?.args).join('.')})`
+}
+
+/**
  * The calls that only the generated file has, as changes of the existing one: a new route, a new
- * module, and the components they name. `names` are what these calls read.
+ * module, and the components they name. `read` are the names that these calls read, and `taken` those
+ * that the file has for something else, for which nothing is added.
  *
  * Elysia answers with the last registration of a route, so a stub would take the place of a handler
  * that the file has where it cannot be told. No route is added then, with a warning: to a file that
@@ -252,37 +277,49 @@ function placeCall(source: Source, calls: Calls, key: string, found: Calls, last
  */
 export function editChains(existing: Source, generated: Source, file: string) {
   const declared = expressionsOf(existing)
-  const places = declared.flatMap(({ node }) => startsIn(node).flatMap((one) => placesIn(one)))
-  const found = callsIn(existing, places)
+  const placesOf = (expressions: typeof declared) =>
+    expressions.flatMap(({ node }) => startsIn(node).flatMap((one) => placesIn(one)))
+  const [places, written] = [placesOf(declared), placesOf(expressionsOf(generated))]
+  const [found, calls] = [callsIn(existing, places), callsIn(generated, written)]
+  const taken = takenNames(existing, generated, calls)
+  const generatedNames = new Set(expressionsOf(generated).map(({ name }) => name))
+  const own = declared.find(({ name }) => name !== undefined && generatedNames.has(name))
+  const [start] = own ? startsIn(own.node) : []
+  if (!start) return { edits: [], read: new Set<string>(), taken }
+  const chain = chainOf(start)
   const routes = places.flatMap(({ link }) => routeOf(link) ?? [])
-  const additions = expressionsOf(generated).flatMap(({ name, node }) => {
-    const own = declared.find((one) => name !== undefined && one.name === name)
-    const [start] = own ? startsIn(own.node) : []
-    if (!start) return []
-    const chain = chainOf(start)
-    const written = startsIn(node).flatMap((one) => placesIn(one))
-    const calls = callsIn(generated, written)
-    const isEmpty = chain.root.type === 'NewExpression' && chain.links.length === 0
-    const isUnclear =
-      written.some(({ link }) => routeOf(link) !== undefined) &&
-      (routes.length === 0 ? !isEmpty : routes.some(({ text }) => text === undefined))
-    const last = { at: endOfChain(chain), prefix: prefixOf(chain.root) }
-    const missing = [...calls.keys()].filter((key) => !found.has(key))
-    const added = missing.map((key) =>
-      isUnclear ? undefined : placeCall(generated, calls, key, found, last),
-    )
-    const left = missing.filter((_, index) => added[index] === undefined)
-    if (left.length > 0) {
-      const names = left.flatMap((key) => routeOf(calls.get(key)?.link) ?? [])
-      console.warn(
-        `[asphodelos] ${names.map(({ method, text }) => `${method.toUpperCase()} ${text}`).join(', ')} cannot be added to ${file}, as it does not show where its routes are`,
-      )
-    }
-    const models = isUnclear ? [] : placeModels(generated, written, places, chain)
-    return [models, added.flatMap((addition) => addition ?? [])].flat()
-  })
+  const isEmpty = chain.root.type === 'NewExpression' && chain.links.length === 0
+  const isUnclear =
+    written.some(({ link }) => routeOf(link) !== undefined) &&
+    (routes.length === 0 ? !isEmpty : routes.some(({ text }) => text === undefined))
+  const last = { at: endOfChain(chain), prefix: prefixOf(chain.root) }
+  const models = isUnclear ? [] : placeModels(generated, written, places, chain)
+  const takenIn = (names: readonly string[]) => names.filter((name) => taken.has(name))
+  const outcomes = [...calls.keys()]
+    .filter((key) => !found.has(key))
+    .map((key) => {
+      const link = calls.get(key)?.link
+      const others = takenIn([...namesIn(link?.args), ...models.flatMap(({ names }) => names)])
+      const addition =
+        isUnclear || others.length > 0 ? undefined : placeCall(generated, calls, key, found, last)
+      const reason =
+        others.length > 0
+          ? `has ${[...new Set(others)].join(', ')} for something else`
+          : 'does not show where its routes are'
+      return { name: nameOf(link), addition, reason }
+    })
+  const left = outcomes.filter(({ addition }) => addition === undefined)
+  for (const [reason, calledBy] of Map.groupBy(left, (outcome) => outcome.reason)) {
+    const names = calledBy.map(({ name }) => name).join(', ')
+    console.warn(`[asphodelos] ${names} cannot be added to ${file}, as it ${reason}`)
+  }
+  const additions = [
+    ...models.filter(({ names }) => takenIn(names).length === 0),
+    ...outcomes.flatMap(({ addition }) => addition ?? []),
+  ]
   return {
     edits: additions.map(({ at, text }): Edit => ({ start: at, end: at, text })),
-    names: new Set(additions.flatMap(({ names }) => names)),
+    read: new Set(additions.flatMap(({ names }) => names)),
+    taken,
   }
 }

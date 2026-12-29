@@ -181,3 +181,50 @@ export const app=new Elysia().use(items).use(other).use(tags)
     )
   })
 })
+
+describe('mergeSource — a name that the file has for something else', () => {
+  function warningsOf(existing: string, generated: string) {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(mergeSource(existing, generated, 'index.ts')).toBe(existing)
+      return warn.mock.calls.map(([message]: readonly unknown[]) => message)
+    } finally {
+      warn.mockRestore()
+    }
+  }
+
+  it('does not mount a module of that name, and says so', () => {
+    const existing = `import { Elysia, status } from 'elysia'
+import { items } from './modules/items'
+
+export const app = new Elysia().onBeforeHandle(() => status(401)).use(items)
+`
+    const generated = `import {Elysia} from 'elysia'
+import {items} from './modules/items'
+import {status} from './modules/status'
+
+export const app=new Elysia().use(items).use(status)
+`
+    expect(warningsOf(existing, generated)).toStrictEqual([
+      '[asphodelos] .use(status) cannot be added to index.ts, as it has status for something else',
+    ])
+  })
+
+  it('does not register a component of that name, and says so', () => {
+    const existing = `import { Elysia, t } from 'elysia'
+import { ItemsModel } from './model'
+
+const TagSchema = t.String()
+export const items = new Elysia().get('/items', list, { query: t.Object({ tag: TagSchema }) })
+`
+    const generated = `import {Elysia} from 'elysia'
+import {TagSchema} from '../../components/schemas'
+import {ItemsModel} from './model'
+
+export const items=new Elysia().model({Tag:TagSchema}).get("/items",()=>{},{}).post("/items",()=>{},{body:'Tag'})
+`
+    expect(warningsOf(existing, generated)).toStrictEqual([
+      '[asphodelos] POST /items cannot be added to index.ts, as it has TagSchema for something else',
+    ])
+  })
+})

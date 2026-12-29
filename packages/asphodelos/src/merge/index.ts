@@ -45,11 +45,12 @@ function isExtendable({ importKind, specifiers }: ImportDeclaration) {
  * The changes of the imports. A module that only the generated file imports is added below them, and
  * the names it binds are taken out of the others. For a module both import the existing file's
  * imports win, all that it has of it, with the names added that calls new in the file read (`read`).
+ * A name that the file has for something else (`taken`) is not imported.
  */
 function editImports(
   existing: Source,
   generated: Source,
-  read: ReadonlySet<string>,
+  { read, taken }: { readonly read: ReadonlySet<string>; readonly taken: ReadonlySet<string> },
 ): readonly Edit[] {
   const { program } = existing
   const own = program.body.filter(isImport)
@@ -59,7 +60,8 @@ function editImports(
     const { source, specifiers } = declaration
     const imports = own.filter((one) => one.source.value === source.value)
     const isLacking = ({ local }: ImportDeclarationSpecifier) =>
-      imports.length === 0 || (read.has(local.name) && !bound.has(local.name))
+      !taken.has(local.name) &&
+      (imports.length === 0 || (read.has(local.name) && !bound.has(local.name)))
     const names = specifiers.filter(isLacking)
     return names.length > 0 ? [{ declaration, names, target: imports.find(isExtendable) }] : []
   })
@@ -133,7 +135,7 @@ export function mergeSource(existing: string, generated: string, file = 'the exi
   if (source.errors.length > 0) return existing
   if (source.program.body.length === 0) return `${existing}${generated}`
   const other = parseSource(generated)
-  const { edits, names } = editChains(source, other, file)
+  const { edits, ...names } = editChains(source, other, file)
   return withEdits(existing, [
     ...editImports(source, other, names),
     ...editStatements(source, other),
