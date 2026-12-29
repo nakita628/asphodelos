@@ -49,6 +49,12 @@ paths:
                 # A `oneOf` is a union, as an `anyOf` is: a value of both branches is accepted.
                 overlap: { oneOf: [{ type: string, minLength: 2 }, { type: string, maxLength: 4 }] }
                 idOrName: { oneOf: [{ type: string }, { type: integer }] }
+                extended:
+                  oneOf:
+                    - { type: object, required: [a], properties: { a: { type: string } } }
+                    - type: object
+                      required: [a]
+                      properties: { a: { type: string }, b: { type: number } }
                 # `date-time` and `date` are read into a `Date`; `time` stays an RFC 3339 string.
                 moment: { type: string, format: date-time }
                 day: { type: string, format: date }
