@@ -175,7 +175,7 @@ describe('withPlainSchemas', () => {
       },
     })
     expect(names(reference('Color'))).toStrictEqual({ propertyNames: reference('Color') })
-    // Pydantic writes the names of a map by a number like this.
+    // Python tools write a map by an enum of numbers like this.
     expect(names(reference('Level'))).toStrictEqual({
       propertyNames: { type: 'string', enum: ['1', '2'] },
     })

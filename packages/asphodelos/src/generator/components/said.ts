@@ -44,8 +44,8 @@ function textOf(value: unknown) {
 }
 
 /**
- * What is said of a name, which is a text whatever the type is: a number is there as it is spelled,
- * as Pydantic writes the names of a `dict[IntEnum, …]`.
+ * What is said of a name, which is a text whatever the type is: a number is there as it is spelled.
+ * Python tools write a map by an `IntEnum` with the numbers.
  */
 const ofText: Said = (schema, read) => {
   const { type: _type, nullable: _nullable, format, enum: members, const: only, ...others } = schema
