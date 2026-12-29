@@ -4,8 +4,15 @@ import type { Schema } from '../../../openapi/index.js'
 import { object } from './object.js'
 
 describe('object', () => {
-  it('emits empty object', () => {
-    expect(object({ type: 'object' })).toBe('t.Object({})')
+  it('keeps every property of an object that declares none', () => {
+    // Elysia removes what a `t.Object` does not declare, unless the schema says something of it.
+    expect(object({ type: 'object' })).toBe('t.Object({},{additionalProperties:t.Unknown()})')
+    expect(object({ type: 'object', properties: {}, additionalProperties: true })).toBe(
+      't.Object({},{additionalProperties:t.Unknown()})',
+    )
+    expect(object({ type: 'object', additionalProperties: false })).toBe(
+      't.Object({},{additionalProperties:false})',
+    )
   })
 
   it('emits object with required scalar property', () => {
@@ -60,8 +67,7 @@ describe('object', () => {
     ).toBe('t.Object({"name":t.String()},{additionalProperties:false})')
   })
 
-  it('additionalProperties=true is ignored (default Elysia behavior)', () => {
-    // `additionalProperties: true` matches typebox default — no opts emitted.
+  it('keeps the undeclared keys that additionalProperties=true allows', () => {
     expect(
       object({
         type: 'object',
@@ -69,7 +75,7 @@ describe('object', () => {
         properties: { name: { type: 'string' } },
         additionalProperties: true,
       }),
-    ).toBe('t.Object({"name":t.Optional(t.String())})')
+    ).toBe('t.Object({"name":t.Optional(t.String())},{additionalProperties:t.Unknown()})')
   })
 
   it('types the undeclared keys by an additionalProperties schema beside the declared properties', () => {
@@ -106,7 +112,9 @@ describe('object', () => {
     // never appears in the emitted body — there is no synthesized
     // `t.Unknown()` or error. Pinned so a future "warn on dangling
     // required" change is intentional.
-    expect(object({ type: 'object', required: ['ghost'] })).toBe('t.Object({})')
+    expect(object({ type: 'object', required: ['ghost'] })).toBe(
+      't.Object({},{additionalProperties:t.Unknown()})',
+    )
   })
 
   it('emits t.Record with extra opts (minProperties etc.) when present', () => {

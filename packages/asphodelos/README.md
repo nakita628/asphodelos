@@ -815,9 +815,11 @@ compiles the `pattern` of a `t.String` without it. Its static type is still `str
 `sanitize` option reaches only a plain `t.String`, so it leaves such a value as it is. A pattern that
 JavaScript does not compile, such as one with Java's `\p{Print}`, is left off with a warning.
 
-Elysia removes undeclared keys before validating (`normalize`, on by default), so an
-`additionalProperties: false` object never sees an extra key and drops it instead of rejecting it.
-Create the app with `new Elysia({ normalize: false })` to have such a key rejected.
+Elysia removes undeclared keys before validating (`normalize`, on by default). An object keeps them
+where the document allows them by `additionalProperties`, `true` or a schema, and where it declares
+no property at all, as `{ type: object }`. An `additionalProperties: false` object never sees an
+extra key and drops it instead of rejecting it. Create the app with `new Elysia({ normalize: false })`
+to have such a key rejected.
 
 A `oneOf` is generated as `t.Union`, as an `anyOf` is, so a value is not refused for matching more
 than one of its branches. A check for exactly one would refuse valid values: by default the
