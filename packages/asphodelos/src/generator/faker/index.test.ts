@@ -71,6 +71,16 @@ describe('schemaToFaker — pattern / enum / const', () => {
     )
   })
 
+  it('a Unicode property → characters that have it, as faker knows none', () => {
+    const sample = (pattern: string) => schemaToFaker({ type: 'string', pattern })
+    expect(sample(String.raw`^[\p{L}\p{M}\p{N}_-]+$`)).toBe(
+      'faker.helpers.fromRegExp("[A-Za-z0-9_-]+")',
+    )
+    expect(sample(String.raw`\p{Lu}[\]\p{Ll}]{2}\p{Katakana}`)).toBe(
+      String.raw`faker.helpers.fromRegExp("[A-Z][\\]a-z]{2}\\p{Katakana}")`,
+    )
+  })
+
   it('patterns that hold together → a sample of each, the one that ends the value last', () => {
     const pattern = joinPatterns(joinPatterns('b$', '[0-9]') ?? '', '^a') ?? ''
     expect(schemaToFaker({ type: 'string', pattern })).toBe(

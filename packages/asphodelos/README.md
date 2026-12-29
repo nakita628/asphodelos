@@ -761,11 +761,15 @@ a `pattern`, the regular expression Zod checks them with (combined with the sche
 when it has one):
 
 `uuidv1`–`uuidv8`, `guid`, `hex`, `base64`, `base64url`, `nanoid`, `cuid2`, `ulid`, `ksuid`, `xid`,
-`cidrv4`, `cidrv6`, `mac`, `e164`, `httpUrl`.
+`cidrv4`, `cidrv6`, `mac`, `e164`, `emoji`, `httpUrl`.
 
 `password` is a UI hint and is dropped. Any other format — `creditCard`, `iban` and `currencyCode`
-need a checksum or a list, `emoji` a Unicode property escape TypeBox does not compile — is left off
-the schema with a warning, so the string is not validated against it.
+need a checksum or a list — is left off the schema with a warning, so the string is not validated
+against it.
+
+A `pattern` with `\p{…}`, `\P{…}` or `\u{…}` is generated as a `t.RegExp` with the `u` flag, which
+those need; TypeBox compiles the `pattern` of a `t.String` without it. A pattern that JavaScript does
+not compile, such as one with Java's `\p{Alnum}`, is left off with a warning.
 
 Elysia removes undeclared keys before validating (`normalize`, on by default), so an
 `additionalProperties: false` object never sees an extra key and drops it instead of rejecting it.

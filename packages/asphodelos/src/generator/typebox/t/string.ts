@@ -1,3 +1,4 @@
+import { isCompiling, isUnicodePattern, regExpCode } from '../../../helper/pattern.js'
 import {
   commonOpts,
   errorCallback,
@@ -63,8 +64,7 @@ const IPV6 = `(?:${[
  * The string formats Elysia does not register but a regular expression decides, as the same
  * patterns Zod checks them with (hono-takibi generates those). They are emitted as `pattern`, so
  * the value is validated rather than passed through. A format that needs a checksum or a list —
- * `creditCard`, `iban`, `currencyCode` — or the Unicode property escapes TypeBox does not compile
- * (`emoji`) has none, and is still left off with a warning.
+ * `creditCard`, `iban`, `currencyCode` — has none, and is still left off with a warning.
  */
 const FORMAT_PATTERNS: { readonly [format: string]: string } = {
   ...Object.fromEntries(
@@ -84,6 +84,7 @@ const FORMAT_PATTERNS: { readonly [format: string]: string } = {
   cidrv6: `^${IPV6}\\/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9])$`,
   mac: '^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$',
   e164: '^\\+[0-9]{6,14}[0-9]$',
+  emoji: '^(?:\\p{Extended_Pictographic}|\\p{Emoji_Component})+$',
   httpUrl:
     '^https?:\\/\\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}(?::[0-9]{1,5})?(?:[/?#][^\\s]*)?$',
 }
@@ -109,8 +110,28 @@ function validatedFormat(format: string | undefined) {
 function patternOf(schema: Schema) {
   const pattern = stringPatternFrom(schema)
   const formatPattern = schema.format === undefined ? undefined : FORMAT_PATTERNS[schema.format]
-  if (formatPattern === undefined) return pattern
-  return pattern === undefined ? formatPattern : bothPatterns(formatPattern, pattern)
+  const both =
+    formatPattern === undefined || pattern === undefined
+      ? (pattern ?? formatPattern)
+      : bothPatterns(formatPattern, pattern)
+  if (both === undefined || isCompiling(both)) return both
+  console.warn(
+    `[asphodelos] pattern '${both}' is no regular expression of JavaScript; the string is emitted without it`,
+  )
+  return undefined
+}
+
+/**
+ * A string with a pattern that needs the `u` flag. TypeBox compiles the `pattern` of a `t.String`
+ * without it, where a `t.RegExp` keeps the flags it is given. By its `type`, Elysia still documents
+ * and sanitizes it as a string.
+ */
+function unicodeString(pattern: string, format: string | undefined, opts: string) {
+  const args = [regExpCode(pattern), ...(opts ? [opts] : [])].join(',')
+  const checked = `t.Unsafe<string>({...t.RegExp(${args}),type:"string",pattern:${JSON.stringify(pattern)}})`
+  return format === undefined
+    ? checked
+    : `t.Intersect([t.String({format:${JSON.stringify(format)}}),${checked}])`
 }
 
 export function string(schema: Schema, context: TypeboxCtx = {}) {
@@ -132,13 +153,17 @@ export function string(schema: Schema, context: TypeboxCtx = {}) {
       ...commonOpts(schema),
     ])})`
   }
-  const opts = options([
-    ['format', validatedFormat(schema.format)],
-    ['pattern', patternOf(schema)],
+  const format = validatedFormat(schema.format)
+  const pattern = patternOf(schema)
+  const others = [
     ['minLength', schema.minLength],
     ['maxLength', schema.maxLength],
     ...filterDefined([errorCallback(schema, 'string')]),
     ...commonOpts(schema),
-  ])
+  ] as const
+  if (pattern !== undefined && isUnicodePattern(pattern)) {
+    return stringTransformWrap(unicodeString(pattern, format, options(others)), schema)
+  }
+  const opts = options([['format', format], ['pattern', pattern], ...others])
   return stringTransformWrap(`t.String(${opts})`, schema)
 }

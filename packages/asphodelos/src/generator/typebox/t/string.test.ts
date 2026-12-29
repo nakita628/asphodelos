@@ -1,6 +1,6 @@
 // The sample ULID, KSUID and cuid2 values are random identifiers, not words; zzff is a hex test.
 // cspell:ignore NDEKTSV RRFFQ ujsszw VWDT VWDTS xxat zmbrgj zzff
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 
 import { string } from './string.js'
 
@@ -157,6 +157,7 @@ describe('string formats checked by pattern', () => {
     ['cidrv6', '2001:db8::/32', '2001:db8::'],
     ['mac', '00:1a:2b:3c:4d:5e', '00-1a-2b-3c-4d-5e'],
     ['e164', '+14155552671', '14155552671'],
+    ['emoji', '👩‍🚀', 'a'],
     ['httpUrl', 'https://example.com/a?b=c', 'ftp://example.com'],
   ] as const)('%s accepts %j and rejects %j', (format, accepted, rejected) => {
     const emitted = string({ type: 'string', format })
@@ -179,10 +180,39 @@ describe('string formats checked by pattern', () => {
     ])
   })
 
-  it.each(['creditCard', 'iban', 'currencyCode', 'emoji'])(
+  it.each(['creditCard', 'iban', 'currencyCode'])(
     'leaves %s off the schema, which no pattern decides',
     (format) => {
       expect(string({ type: 'string', format })).toBe('t.String()')
     },
   )
+})
+
+describe('a pattern that needs the u flag', () => {
+  const regExp = String.raw`t.RegExp(new RegExp("^\\p{L}+$","u")`
+  const rest = String.raw`type:"string",pattern:"^\\p{L}+$"})`
+
+  it('is written as a regular expression with it, which Elysia still reads as a string', () => {
+    const pattern = String.raw`^\p{L}+$`
+    expect(string({ type: 'string', pattern })).toBe(`t.Unsafe<string>({...${regExp}),${rest}`)
+    expect(string({ type: 'string', pattern, maxLength: 3 })).toBe(
+      `t.Unsafe<string>({...${regExp},{maxLength:3}),${rest}`,
+    )
+    expect(string({ type: 'string', pattern, format: 'uri' })).toBe(
+      `t.Intersect([t.String({format:"uri"}),t.Unsafe<string>({...${regExp}),${rest}])`,
+    )
+  })
+
+  it.each([
+    ['that names no property JavaScript knows', String.raw`^\p{Alnum}+$`],
+    ['that is none in JavaScript', '(?i)abc'],
+  ])('is left off with a warning when it is one %s', (_, pattern) => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(string({ type: 'string', pattern, minLength: 1 })).toBe('t.String({minLength:1})')
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

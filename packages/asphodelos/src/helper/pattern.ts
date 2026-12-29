@@ -1,3 +1,23 @@
+/** Whether only the `u` flag gives a pattern its meaning: without it, `\p{L}` is the text `p{L}`. */
+export function isUnicodePattern(pattern: string) {
+  return /(?<!\\)(?:\\\\)*\\(?:[pP]|u)\{/u.test(pattern)
+}
+
+/** Whether a pattern compiles with the flags it is generated with. */
+export function isCompiling(pattern: string) {
+  try {
+    return new RegExp(pattern, isUnicodePattern(pattern) ? 'u' : '') instanceof RegExp
+  } catch {
+    return false
+  }
+}
+
+/** The code of the regular expression a pattern stands for. */
+export function regExpCode(pattern: string) {
+  const flags = isUnicodePattern(pattern) && isCompiling(pattern) ? ',"u"' : ''
+  return `new RegExp(${JSON.stringify(pattern)}${flags})`
+}
+
 // Where each pattern of a joined one opens: a lookahead of its own, for a match anywhere.
 const OPEN = '(?=[\\s\\S]*?(?:'
 
@@ -17,5 +37,7 @@ export function patternsOf(pattern: string): readonly string[] {
 export function joinPatterns(a: string, b: string) {
   const patterns = [...new Set([...patternsOf(a), ...patternsOf(b)])]
   if (patterns.some((pattern) => /\\[1-9k]|\(\?<[^=!]/u.test(pattern))) return undefined
-  return `^${patterns.map((pattern) => `${OPEN}${pattern}))`).join('')}`
+  const joined = `^${patterns.map((pattern) => `${OPEN}${pattern}))`).join('')}`
+  // One of them may need the `u` flag, and the other not compile with it.
+  return isCompiling(joined) ? joined : undefined
 }

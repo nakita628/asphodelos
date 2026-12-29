@@ -95,6 +95,9 @@ describe('formats: rejected values', () => {
     // An RFC 3339 time carries its offset.
     ['clock', '"12:34:56"'],
     ['bytes', '"**"'],
+    // Without the `u` flag, the text of the property escape would match.
+    ['word', '"p{L}"'],
+    ['word', '"Mochiya"'],
   ])('%s rejects %s', async (name, json) => {
     await rejects('/types', `{"${name}":${json}}`, [name])
   })

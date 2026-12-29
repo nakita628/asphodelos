@@ -53,6 +53,36 @@ export function numericFakerExpr(schema: Schema, isInt: boolean) {
   return `faker.number.float({ min: ${lo}, max: ${hi}, fractionDigits: 2 })`
 }
 
+// The characters each Unicode property is sampled with, as faker knows none: enough of them for a
+// value that has the property. A combining mark is none by itself.
+const SAMPLED: ReadonlyMap<string, string> = new Map(
+  [
+    { names: ['L', 'Letter', 'Alphabetic', 'Alpha'], characters: 'A-Za-z' },
+    { names: ['Lu', 'Uppercase_Letter', 'Uppercase'], characters: 'A-Z' },
+    { names: ['Ll', 'Lowercase_Letter', 'Lowercase'], characters: 'a-z' },
+    { names: ['N', 'Number', 'Nd', 'Decimal_Number'], characters: '0-9' },
+    { names: ['Z', 'Separator', 'Zs', 'Space_Separator', 'White_Space'], characters: ' ' },
+    { names: ['P', 'Punctuation', 'Po', 'Other_Punctuation'], characters: '.,!' },
+    { names: ['S', 'Symbol', 'Sm', 'Math_Symbol'], characters: '+=' },
+    { names: ['C', 'Other', 'Cc', 'Control'], characters: '\\u0000' },
+    { names: ['M', 'Mark', 'Mn', 'Nonspacing_Mark'], characters: '' },
+  ].flatMap(({ names, characters }) => names.map((name) => [name, characters] as const)),
+)
+
+/** `pattern` with characters for its Unicode properties, in a class of their own outside of one. */
+function withSampledProperties(pattern: string) {
+  return pattern.replaceAll(
+    /\[(?:\\[\s\S]|[^\]\\])*\]|\\p\{([^}]*)\}/gu,
+    (part: string, name: string | undefined) => {
+      if (name !== undefined) return SAMPLED.has(name) ? `[${SAMPLED.get(name)}]` : part
+      return part.replaceAll(
+        /\\p\{([^}]*)\}/gu,
+        (property: string, inner: string) => SAMPLED.get(inner) ?? property,
+      )
+    },
+  )
+}
+
 /**
  * Rewrites a `pattern` into the string `faker.helpers.fromRegExp` samples.
  *
@@ -61,7 +91,7 @@ export function numericFakerExpr(schema: Schema, isInt: boolean) {
  * here instead, together with the no-op `\/` escape that faker would copy verbatim as well.
  */
 function fakerPattern(pattern: string) {
-  return pattern
+  return withSampledProperties(pattern)
     .replace(/^\^+/u, '')
     .replace(/(?<!\\)(?:\\\\)*\$+$/u, (anchor) => anchor.replaceAll('$', ''))
     .replaceAll(/\\([\s\S])/gu, (match: string, escaped: string) => (escaped === '/' ? '/' : match))

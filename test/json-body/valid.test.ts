@@ -154,6 +154,7 @@ describe('formats: strings with a format', () => {
     ['clock', '"12:34:56Z"', { valueType: 'string', valueText: '12:34:56Z' }],
     ['clock', '"12:34:56+09:00"', { valueType: 'string', valueText: '12:34:56+09:00' }],
     ['bytes', '"aGVsbG8="', { valueType: 'string', valueText: 'aGVsbG8=' }],
+    ['word', '"もち"', { valueType: 'string', valueText: 'もち' }],
   ])('%s accepts %s', async (name, json, echo) => {
     const { status, body } = await post('/types', `{"${name}":${json}}`)
     expect(status).toBe(200)
