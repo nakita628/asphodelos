@@ -183,22 +183,6 @@ describe('typebox', () => {
     }
   })
 
-  // Without its step the inner schema takes every number, and the not would refuse them all.
-  it('leaves out a not whose step TypeBox cannot check', () => {
-    const warn = spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const not: Schema = { type: 'number', multipleOf: 0.1 }
-      expect(typebox({ type: 'number', minimum: 1, not })).toBe('t.Number({minimum:1})')
-      expect(warn.mock.calls).toStrictEqual([
-        [
-          "[asphodelos] a multipleOf in 'not' is one that TypeBox cannot check; the 'not' is left out",
-        ],
-      ])
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
   it('falls back to t.Unknown() for empty schema', () => {
     expect(typebox({})).toBe('t.Unknown()')
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test'
 
-import { hasInexactStep, withExactStep } from './step.js'
+import { withExactStep } from './step.js'
 
 describe('withExactStep', () => {
   it.each([1, 3, 10, 0.5, 0.25, 0.75, 2.5, 0.125, 1e21])('keeps a step of %d', (multipleOf) => {
@@ -26,11 +26,4 @@ describe('withExactStep', () => {
       }
     },
   )
-})
-
-describe('hasInexactStep', () => {
-  it('finds a step in a part of a schema, and no property of that name', () => {
-    expect(hasInexactStep({ items: { anyOf: [{ multipleOf: 0.1 }] } })).toBe(true)
-    expect(hasInexactStep({ properties: { multipleOf: { multipleOf: 0.5 } } })).toBe(false)
-  })
 })

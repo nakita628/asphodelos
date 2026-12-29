@@ -1,8 +1,7 @@
-import { isRecord } from '../guard/index.js'
 import type { Schema } from '../openapi/index.js'
 
 /** Whether a binary number holds a step exactly: `3` and `0.25` it does, `0.1` it does not. */
-function isExact(step: number) {
+export function isExact(step: number) {
   const [digits = '', exponent = '0'] = String(step).split('e')
   const [whole = '', fraction = ''] = digits.split('.')
   const places = fraction.length - Number(exponent)
@@ -26,12 +25,4 @@ export function withExactStep(schema: Schema): Schema {
     )
   }
   return others
-}
-
-/** Whether a schema or a part of it has a step that TypeBox cannot check. */
-export function hasInexactStep(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(hasInexactStep)
-  if (!isRecord(value)) return false
-  const { multipleOf: step } = value
-  return (typeof step === 'number' && !isExact(step)) || Object.values(value).some(hasInexactStep)
 }

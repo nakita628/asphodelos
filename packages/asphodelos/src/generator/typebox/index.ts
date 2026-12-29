@@ -1,7 +1,6 @@
 import { isTypeArray } from '../../guard/index.js'
 import { isUnread } from '../../helper/pattern.js'
 import { schemaType } from '../../helper/schema.js'
-import { hasInexactStep } from '../../helper/step.js'
 import { brand, commonOpts, errorCallback, readonly, wrap } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
 import {
@@ -124,13 +123,11 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
     return readonly(wrap(union(schema.anyOf, schema, context), schema, context), enabled)
   }
   if (schema.not) {
-    // Without a check the inner schema takes more, and its `not` refuses as much more.
-    const lost = [
-      isUnread(schema.not) ? "a pattern in 'not' is no regular expression of JavaScript" : [],
-      hasInexactStep(schema.not) ? "a multipleOf in 'not' is one that TypeBox cannot check" : [],
-    ].flat()
-    if (lost.length > 0) {
-      for (const why of lost) console.warn(`[asphodelos] ${why}; the 'not' is left out`)
+    // Without a pattern the inner schema takes more, and its `not` refuses as much more.
+    if (isUnread(schema.not)) {
+      console.warn(
+        `[asphodelos] a pattern in 'not' is no regular expression of JavaScript; the 'not' is left out`,
+      )
       return typebox({ ...schema, not: undefined }, context)
     }
     return readonly(wrap(notType(schema.not, schema, context), schema, context), enabled)

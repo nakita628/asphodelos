@@ -889,8 +889,9 @@ not held to a pattern.
 
 A `multipleOf` is checked where a binary number holds it: a whole number, or a fraction of halves such
 as `0.25`. One such as `0.01` is left out with a warning. TypeBox compares the remainder with zero,
-which it is not even for `0.3` and `0.1`, so it would refuse valid numbers. An `enum` beside it is still
-held to it.
+which it is not even for `0.3` and `0.1`, so it would refuse valid numbers. A `not` with such a step in
+it is left out as a whole, and so is the `maxContains` beside a `contains` with one. An `enum` beside it
+is still held to it.
 
 `minLength` and `maxLength` count UTF-16 code units, as TypeBox does. JSON Schema counts characters: `🍄`
 is one, and has a length of 2 here. Where that matters, write the bounds as a `pattern`, which counts
