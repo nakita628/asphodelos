@@ -42,41 +42,91 @@ function mediaEssence(type: string) {
   return (type.split(';')[0] ?? '').trim().toLowerCase()
 }
 
+type Content =
+  | { readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined }
+  | undefined
+
+// What a string is written as that stands for bytes.
+const BYTES: ReadonlySet<string | undefined> = new Set(['binary', 'byte'])
+
+/** Whether a schema or a part of it stands for bytes, so that what a handler has may be no text. */
+function isBytes(schema: Schema, components?: Components, seen: readonly Schema[] = []): boolean {
+  const { format, contentEncoding, contentMediaType, oneOf = [], anyOf = [], allOf = [] } = schema
+  if (seen.includes(schema)) return false
+  if (BYTES.has(format) || contentEncoding !== undefined || contentMediaType !== undefined) {
+    return true
+  }
+  const target = components?.schemas?.[refSchemaName(schema) ?? '']
+  const parts = [target ? [target] : [], oneOf, anyOf, allOf].flat()
+  return parts.some((part) => isBytes(part, components, [...seen, schema]))
+}
+
 /**
  * The JSON media types of a content map, best first: `application/json`, then any structured
- * `+json` suffix (`application/problem+json`, `application/vnd.api+json`). A key is compared
+ * `+json` suffix (`application/problem+json`, `application/vnd.api+json`). A range that names no type
+ * (`*\/*`) is one where it is alone, as its schema is that of the value then. A key is compared
  * without its parameters, so `application/json; charset=utf-8` still ranks as `application/json`.
  */
-function jsonMediaTypes(content: { readonly [k: string]: unknown } | undefined) {
+function jsonMediaTypes(content: Content, components?: Components) {
   const types = Object.keys(content ?? {})
+  const isAlone = types.every((type) => /^(?:\*|application)\/\*$/u.test(mediaEssence(type)))
+  const ranges = types.filter((type) => {
+    const schema = content?.[type]?.schema
+    return schema && !isBytes(schema, components)
+  })
   return [
     ...types.filter((type) => mediaEssence(type) === 'application/json'),
     ...types.filter((type) => /^application\/[\w.-]+\+json$/u.test(mediaEssence(type))),
+    ...(isAlone ? ranges : []),
   ]
 }
 
 /** The best JSON media type of a content map; see `jsonMediaTypes` for the order. */
-export function jsonMediaType(content: { readonly [k: string]: unknown } | undefined) {
-  return jsonMediaTypes(content)[0]
+export function jsonMediaType(content: Content, components?: Components) {
+  return jsonMediaTypes(content, components)[0]
 }
 
 /**
  * The schema of a response's JSON content: that of the best JSON media type that declares one. A
- * response declared only as a `+json` subtype carries JSON as much as `application/json` does, so
- * it is validated by its schema rather than as void.
+ * response declared only as a `+json` subtype carries JSON as much as `application/json` does.
  */
-export function jsonResponseSchema(
-  content:
-    | {
-        readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
-      }
-    | undefined,
-) {
-  for (const mediaType of jsonMediaTypes(content)) {
+function jsonResponseSchema(content: Content, components?: Components) {
+  for (const mediaType of jsonMediaTypes(content, components)) {
     const schema = content?.[mediaType]?.schema
     if (schema) return schema
   }
   return undefined
+}
+
+/** What tells how the content of a response is read: the components, and whether it is ever sent. */
+type Reading = { readonly components?: Components | undefined; readonly isBodiless?: boolean }
+
+/** Whether an answer never has a body, so that a handler may return nothing for the content it has. */
+export function isBodiless(method: string, status: string) {
+  return method === 'head' || /^(?:1\d\d|204|205|304)$/u.test(status)
+}
+
+/**
+ * The schema of what a handler returns for a response, `undefined` for one without content: that of
+ * its JSON, or the string that it is where all of its content is such a text. For what is left, a file,
+ * XML or JSON without a schema, it is `{}`, as the document does not tell what a handler has of it.
+ */
+export function responseSchema(
+  content: Content,
+  { components, isBodiless: isUnsent = false }: Reading = {},
+): Schema | undefined {
+  const entries = Object.entries(content ?? {})
+  const [first] = entries
+  if (!first) return undefined
+  if (isUnsent) return {}
+  const texts = entries.flatMap(([type, media]) => {
+    const isText = /^text\/(?!event-stream$)/u.test(mediaEssence(type))
+    const schema = media?.schema
+    return isText && schema?.type === 'string' && !isBytes(schema) ? [schema] : []
+  })
+  const versions = new Set(texts.map((text) => JSON.stringify(text)))
+  const text = texts.length === entries.length && versions.size === 1 ? texts[0] : undefined
+  return jsonResponseSchema(content, components) ?? text ?? {}
 }
 
 const BODY_MEDIA_PRIORITY = [
@@ -254,8 +304,8 @@ export function bodyInfo(operation: Operation, components?: Components) {
   return { inline, context: { mediaType } }
 }
 
-export function responseInfo(response: Responses) {
-  const schema = jsonResponseSchema(response.content)
+export function responseInfo(response: Responses, reading: Reading = {}) {
+  const schema = responseSchema(response.content, reading)
   // Where no value fits there is none to answer with.
   if (!schema || schema.enum?.length === 0) return { void: true }
   const ref = wholeRefName(schema)

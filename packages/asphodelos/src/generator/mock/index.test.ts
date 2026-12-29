@@ -226,6 +226,33 @@ if (import.meta.main) {
 `)
   })
 
+  it('returns the example of a text that a range is beside', () => {
+    const schema = { type: 'string' } as const
+    const content = { 'text/plain': { schema, example: 'pong' }, '*/*': { schema } }
+    const paths = { '/ping': { get: { responses: { '200': { description: 'ok', content } } } } }
+    const spec: OpenAPI = { openapi: '3.1.0', info: { title: 'T', version: '1' }, paths }
+    expect(makeMock(spec)).toContain('return "pong"')
+  })
+
+  // A range is no type that a response can have.
+  it('returns the value of any type without naming one', () => {
+    const schema = { type: 'array', items: { type: 'boolean' } } as const
+    const spec: OpenAPI = {
+      openapi: '3.1.0',
+      info: { title: 'T', version: '1' },
+      paths: {
+        '/flags': {
+          get: { responses: { '200': { description: 'ok', content: { '*/*': { schema } } } } },
+        },
+      },
+    }
+    const code = makeMock(spec)
+    expect(code).toContain(
+      'return (Array.from({ length: faker.number.int({ min: 1, max: 5 }) }, () => (faker.datatype.boolean())))',
+    )
+    expect(code).not.toContain('*/*')
+  })
+
   it('serves a `default`-only response as 200', () => {
     const spec: OpenAPI = {
       openapi: '3.1.0',
