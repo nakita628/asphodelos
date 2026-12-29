@@ -41,6 +41,33 @@ describe('canonicalParamNames', () => {
     expect(canon.get('filter/{}')).toBe('permissionId')
   })
 
+  // Elysia throws where a path has one name twice.
+  it.each<[string, readonly string[], readonly string[]]>([
+    [
+      'the longest name to the place further in that has it',
+      ['/teams/{year}/{page}', '/teams/{page}'],
+      ['/teams/{year}/{page}', '/teams/{year}'],
+    ],
+    [
+      'an identifier to it as well',
+      ['/folders/{folder-id}/{id}', '/folders/{id}'],
+      ['/folders/{folder-id}/{id}', '/folders/{folder-id}'],
+    ],
+    [
+      'only what a place further in is named with',
+      ['/x/{id}/{user}', '/x/{user}', '/x/{id}/{user_name}/y'],
+      ['/x/{user}/{user_name}', '/x/{user}', '/x/{user}/{user_name}/y'],
+    ],
+    [
+      'every name it has, for one with a number',
+      ['/flags/{env}/{flag}', '/flags/{flag}/targets/{env}'],
+      ['/flags/{flag2}/{flag}', '/flags/{flag2}/targets/{env}'],
+    ],
+  ])('leaves %s', (_, paths, routed) => {
+    const canon = canonicalParamNames(paths)
+    expect(paths.map((path) => normalizePath(path, canon).path)).toStrictEqual([...routed])
+  })
+
   it('names a position whose spellings are no identifiers too', () => {
     const canon = canonicalParamNames(['/analyses/{project-id}', '/analyses/{analysis-id}/x'])
     expect(canon.get('analyses/{}')).toBe('analysis-id')

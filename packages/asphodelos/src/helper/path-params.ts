@@ -1,49 +1,81 @@
 import { isReference } from '../guard/index.js'
 import type { Operation } from '../openapi/index.js'
 
+function paramToken(segment: string) {
+  return /^\{(.+)\}$/u.exec(segment)?.[1] ?? null
+}
+
+/** The places that have a parameter in a path, outermost first: `users/{}`, `users/{}/posts/{}`. */
+function placesOf(path: string) {
+  const segments = path.split('/').filter(Boolean)
+  const spelled = segments.map((segment) => (paramToken(segment) === null ? segment : '{}'))
+  return segments.flatMap((segment, index) => {
+    const name = paramToken(segment)
+    return name === null ? [] : [{ place: spelled.slice(0, index + 1).join('/'), name }]
+  })
+}
+
+function depthOf(place: string) {
+  return place.split('/').length
+}
+
 function isIdentifier(name: string) {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(name)
 }
 
-function paramToken(segment: string) {
-  return /^\{(.+)\}$/u.exec(segment)?.[1] ?? null
+/**
+ * The most specific of several spellings: the longest, and the first in the alphabet of those. An
+ * identifier, which a handler reads as `params.id`, goes before a name that is none.
+ */
+function mostSpecific(names: readonly string[]) {
+  const identifiers = names.filter(isIdentifier)
+  return (identifiers.length > 0 ? identifiers : names).reduce((a, b) =>
+    b.length > a.length || (b.length === a.length && b < a) ? b : a,
+  )
+}
+
+/** `name` with a number after it that sets it apart from the names in `taken`. */
+function setApart(name: string, taken: ReadonlySet<string>, count = 2): string {
+  const numbered = `${name}${count}`
+  return taken.has(numbered) ? setApart(name, taken, count + 1) : numbered
 }
 
 // Elysia takes one parameter name for a place in the paths, and Eden treaty keys its path-tree type
 // on that name: two routes that spell a dynamic segment differently (e.g. `/audiences/{id}` vs
 // `/audiences/{audience_id}/contacts`) keep the server from starting, and collapse
 // `app.audiences(...)` to a union whose branches expose disjoint children. Pick one canonical name
-// per position so the server registers a single node.
+// per place so the server registers a single node. No path may get a name twice, so a place leaves
+// a name to a later one that has it: `/teams/{year}/{page}` beside `/teams/{page}` is
+// `/teams/{year}`. The places further in are named first, as they often have only one spelling.
 export function canonicalParamNames(paths: readonly string[]): ReadonlyMap<string, string> {
-  const namesByPosition = new Map<string, Set<string>>()
+  const spellings = new Map<string, Set<string>>()
+  const later = new Map<string, Set<string>>()
   for (const path of paths) {
-    const norm: string[] = []
-    for (const segment of path.split('/').filter(Boolean)) {
-      const token = paramToken(segment)
-      if (token === null) {
-        norm.push(segment)
-        continue
-      }
-      const key = [...norm, '{}'].join('/')
-      const names = namesByPosition.get(key) ?? new Set<string>()
-      names.add(token)
-      namesByPosition.set(key, names)
-      norm.push('{}')
+    const places = placesOf(path)
+    for (const [index, { place, name }] of places.entries()) {
+      spellings.set(place, (spellings.get(place) ?? new Set()).add(name))
+      const further = later.get(place) ?? new Set()
+      for (const other of places.slice(index + 1)) further.add(other.place)
+      later.set(place, further)
     }
   }
-  const canonical = new Map<string, string>()
-  for (const [key, names] of namesByPosition) {
-    if (names.size < 2) continue
-    // Prefer an identifier, which needs no quotes, then the most specific spelling (longest); break
-    // ties lexicographically.
-    const identifiers = [...names].filter(isIdentifier)
-    const spellings = identifiers.length > 0 ? identifiers : [...names]
-    const representative = spellings.reduce((a, b) =>
-      b.length > a.length || (b.length === a.length && b < a) ? b : a,
+  const chosen = new Map<string, string>()
+  for (const place of [...spellings.keys()].toSorted((a, b) => depthOf(b) - depthOf(a))) {
+    const names = [...(spellings.get(place) ?? [])]
+    const taken = new Set([...(later.get(place) ?? [])].map((other) => chosen.get(other) ?? ''))
+    const free = names.filter((name) => !taken.has(name))
+    chosen.set(
+      place,
+      free.length > 0
+        ? mostSpecific(free)
+        : setApart(mostSpecific(names), new Set([...taken, ...names])),
     )
-    canonical.set(key, representative)
   }
-  return canonical
+  return new Map(
+    [...chosen].filter(([place, name]) =>
+      [...(spellings.get(place) ?? [])].some((n) => n !== name),
+    ),
+  )
 }
 
 // Rewrites a path's dynamic segments to their canonical names and reports the
