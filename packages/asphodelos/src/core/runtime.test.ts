@@ -1405,6 +1405,25 @@ describe('objects in an allOf', () => {
           Puppy: {
             allOf: [to('Dog'), { type: 'object', properties: { mother: to('Dog') } }],
           },
+          Guest: {
+            allOf: [
+              to('Pet'),
+              {
+                oneOf: [
+                  {
+                    type: 'object',
+                    required: ['leaves'],
+                    properties: { leaves: { type: 'string', format: 'date' } },
+                  },
+                  {
+                    type: 'object',
+                    required: ['stays'],
+                    properties: { stays: { type: 'boolean' } },
+                  },
+                ],
+              },
+            ],
+          },
         },
       },
     }),
@@ -1412,7 +1431,12 @@ describe('objects in an allOf', () => {
 
   const pet = { name: 'Rex', age: 3, born: '2020-01-01', owner: { first: 'A' } }
   const dog = { ...pet, bark: 'woof', owner: { first: 'A', last: 'B' } }
-  const values = { Pet: pet, Dog: dog, Puppy: { ...dog, mother: dog } } as const
+  const values = {
+    Pet: pet,
+    Dog: dog,
+    Puppy: { ...dog, mother: dog },
+    Guest: { ...pet, leaves: '2020-01-01' },
+  } as const
   type Name = keyof typeof values
 
   /** An app with a route per component, which answers with the body it reads. */
@@ -1422,7 +1446,7 @@ describe('objects in an allOf', () => {
       readonly [name in `${Name}Schema`]: TSchema
     }
     const app = new Elysia()
-    for (const name of ['Pet', 'Dog', 'Puppy'] as const) {
+    for (const name of ['Pet', 'Dog', 'Puppy', 'Guest'] as const) {
       const schema = found[`${name}Schema`]
       app.post(`/${name}`, ({ body }) => body as never, { body: schema, response: schema })
     }
@@ -1446,6 +1470,8 @@ describe('objects in an allOf', () => {
     ['Dog', 'born', 'soon'],
     ['Puppy', 'owner', { last: 'B' }],
     ['Puppy', 'mother', pet],
+    ['Guest', 'leaves', undefined],
+    ['Guest', 'age', 'three'],
   ])('refuses a %s whose %s is %p', async (name, key, wrong) => {
     const app = await echo()
     const { status } = await app.handle(jsonRequest(`/${name}`, { ...values[name], [key]: wrong }))

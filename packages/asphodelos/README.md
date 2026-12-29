@@ -763,8 +763,12 @@ describes a component (its title, description, examples and `x-error-message`) s
 component when another schema adds properties to it. Keys that the object does not declare are
 removed, as from any object, also where it is nested in another one. An object that extends a map
 takes the keys of the map, but its static type names only the declared properties, as that of any
-object with `additionalProperties` does. A union an `allOf` lists stays in an intersection with the
-rest.
+object with `additionalProperties` does.
+
+A `oneOf` or an `anyOf` among the members becomes a union of such objects, one for each branch, as
+`t.Union([t.Object({ id: …, opened: … }), t.Object({ id: …, closed: … })])`. A branch that
+contradicts the other members, by its type for one, is no part of it. With more than 64 branches the
+union stays in an intersection with the rest.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords
@@ -772,8 +776,8 @@ declare.
 
 Keywords that cannot be generated as one schema with the component are left out with a warning:
 another string format, a pattern or a length with a date, new properties for a component with
-`additionalProperties: false`, any keyword with a component that is a `oneOf` or an `anyOf`, those
-beside a reference that a component makes to itself, and those that need a copy inside three others.
+`additionalProperties: false`, those beside a reference that a component makes to itself, and those
+that need a copy inside three others.
 
 ### String Formats
 
