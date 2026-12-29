@@ -710,8 +710,8 @@ component itself stays typed for the JSON bodies that share it.
 Wherever a value arrives as text — a query, path, header or cookie parameter, or a form field — a
 `number` or `boolean` `enum` or `const` accepts the spelling of each member beside the member and
 reads it into the literal (`?level=2` reaches the handler as `2`, typed `1 | 2 | 3`), and a nullable
-`integer`, `number` or `boolean`, or a union of those, reads the word `null` as `null`. A nullable
-`string` keeps the word as text. An array header or cookie is one comma-separated value, read by `t.ArrayQuery()`.
+`integer`, `number` or `boolean` reads the word `null` as `null`. A nullable `string` keeps the word
+as text. An array header or cookie is one comma-separated value, read by `t.ArrayQuery()`.
 
 A parameter declared with `content` instead of `schema` takes the schema of its one document; an
 `application/json` document is read as one JSON value (`t.ObjectString()` / `t.ArrayString()`). A
@@ -765,12 +765,11 @@ removed, as from any object, also where it is nested in another one. An object t
 takes the keys of the map, but its static type names only the declared properties, as that of any
 object with `additionalProperties` does.
 
-A `oneOf` or an `anyOf` among the members becomes a union of such objects, one for each branch, as
-`t.Union([t.Object({ id: …, opened: … }), t.Object({ id: …, closed: … })])`. A branch that
-contradicts the other members, by its type for one, is no part of it. Elysia drops the keys that the
-first branch to accept a value does not declare, so a branch that nothing tells from a later one, as
-a required property would, declares the properties of that one as `t.Unknown()`. A union with more
-than 64 branches, or with one that cannot be joined, stays in an intersection with the rest.
+A `oneOf` or an `anyOf` among the members stays in an intersection with the rest,
+`t.Intersect([BaseSchema, t.Union([OpenedSchema, ClosedSchema])], { elysiaMeta: 'Intersect' })`. The
+meta type keeps Elysia from closing each object in it at the top of a body or a response, where one
+would refuse the properties of another. Such a value keeps the keys that no member declares, which
+Elysia removes from an object, and a date that only some of the branches declare stays a string.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords
@@ -778,8 +777,8 @@ declare.
 
 Keywords that cannot be generated as one schema with the component are left out with a warning:
 another string format, a pattern or a length with a date, new properties for a component with
-`additionalProperties: false`, those beside a reference that a component makes to itself, and those
-that need a copy inside three others.
+`additionalProperties: false`, any keyword with a component that is a `oneOf` or an `anyOf`, those
+beside a reference that a component makes to itself, and those that need a copy inside three others.
 
 ### String Formats
 

@@ -63,7 +63,7 @@ describe('typebox', () => {
       typebox({
         allOf: [{ $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/B' }],
       }),
-    ).toBe('t.Intersect([ASchema,BSchema])')
+    ).toBe('t.Intersect([ASchema,BSchema],{elysiaMeta:"Intersect"})')
   })
 
   it('dispatches oneOf and anyOf to t.Union', () => {
@@ -123,16 +123,6 @@ describe('typebox', () => {
       )
       expect(typebox({ type: 'boolean', nullable: true }, { text: true })).toBe(
         't.Transform(t.Union([t.Literal("null"),t.Union([t.Boolean(),t.Null()])])).Decode((v)=>(v==="null"?null:v)).Encode((v)=>v)',
-      )
-    })
-
-    it('reads the word null for a nullable union of those, and not for one with a string', () => {
-      const flag = { type: 'boolean' } as const
-      expect(typebox({ anyOf: [{ type: 'number' }, flag], nullable: true }, { text: true })).toBe(
-        't.Transform(t.Union([t.Literal("null"),t.Union([t.Union([t.Number(),t.Boolean()]),t.Null()])])).Decode((v)=>(v==="null"?null:v)).Encode((v)=>v)',
-      )
-      expect(typebox({ anyOf: [flag, { type: 'string' }], nullable: true }, { text: true })).toBe(
-        't.Union([t.Union([t.Boolean(),t.String()]),t.Null()])',
       )
     })
 
@@ -2008,7 +1998,7 @@ describe('typebox: x-allOf-message', () => {
           'x-allOf-message': 'must satisfy all schemas',
         }),
       ).toBe(
-        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "must satisfy all schemas";return undefined},"x-allOf-message":"must satisfy all schemas"})`,
+        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{elysiaMeta:"Intersect",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "must satisfy all schemas";return undefined},"x-allOf-message":"must satisfy all schemas"})`,
       )
     })
 
@@ -2046,7 +2036,7 @@ describe('typebox: x-allOf-message', () => {
           'x-allOf-message': 'すべてのスキーマを満たしてください',
         }),
       ).toBe(
-        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "すべてのスキーマを満たしてください";return undefined},"x-allOf-message":"すべてのスキーマを満たしてください"})`,
+        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{elysiaMeta:"Intersect",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "すべてのスキーマを満たしてください";return undefined},"x-allOf-message":"すべてのスキーマを満たしてください"})`,
       )
     })
 
@@ -2818,7 +2808,9 @@ describe('typebox: complex combinations', () => {
           { type: 'object', required: ['b'], properties: { b: { type: 'number' } } },
         ],
       }),
-    ).toBe('t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.Number()})])')
+    ).toBe(
+      't.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.Number()})],{elysiaMeta:"Intersect"})',
+    )
   })
 
   it('round-trip: oneOf with type:null emits t.Union with t.Null at the tail', () => {

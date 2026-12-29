@@ -3,10 +3,11 @@ import { describe, expect, it } from 'bun:test'
 import { intersect } from './intersect.js'
 
 describe('intersect', () => {
+  // The meta type keeps Elysia from closing the objects in it, whatever it says.
   it('emits t.Intersect for two schemas', () => {
     expect(
       intersect([{ $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/B' }]),
-    ).toBe('t.Intersect([ASchema,BSchema])')
+    ).toBe('t.Intersect([ASchema,BSchema],{elysiaMeta:"Intersect"})')
   })
 
   it('keeps t.Intersect for members that are objects or references', () => {
@@ -33,7 +34,7 @@ describe('intersect', () => {
         'x-allOf-message': 'must satisfy all',
       }),
     ).toBe(
-      't.Intersect([ASchema,BSchema],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "must satisfy all";return undefined},"x-allOf-message":"must satisfy all"})',
+      't.Intersect([ASchema,BSchema],{elysiaMeta:"Intersect",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "must satisfy all";return undefined},"x-allOf-message":"must satisfy all"})',
     )
   })
 })

@@ -7,7 +7,7 @@ import path from 'node:path'
 
 import type { TSchema } from '@sinclair/typebox'
 import { Effect } from 'effect'
-import { Elysia } from 'elysia'
+import { Elysia, t } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Schema } from '../openapi/index.js'
@@ -1405,25 +1405,6 @@ describe('objects in an allOf', () => {
           Puppy: {
             allOf: [to('Dog'), { type: 'object', properties: { mother: to('Dog') } }],
           },
-          Guest: {
-            allOf: [
-              to('Pet'),
-              {
-                oneOf: [
-                  {
-                    type: 'object',
-                    required: ['leaves'],
-                    properties: { leaves: { type: 'string', format: 'date' } },
-                  },
-                  {
-                    type: 'object',
-                    required: ['stays'],
-                    properties: { stays: { type: 'boolean' } },
-                  },
-                ],
-              },
-            ],
-          },
         },
       },
     }),
@@ -1431,12 +1412,7 @@ describe('objects in an allOf', () => {
 
   const pet = { name: 'Rex', age: 3, born: '2020-01-01', owner: { first: 'A' } }
   const dog = { ...pet, bark: 'woof', owner: { first: 'A', last: 'B' } }
-  const values = {
-    Pet: pet,
-    Dog: dog,
-    Puppy: { ...dog, mother: dog },
-    Guest: { ...pet, leaves: '2020-01-01' },
-  } as const
+  const values = { Pet: pet, Dog: dog, Puppy: { ...dog, mother: dog } } as const
   type Name = keyof typeof values
 
   /** An app with a route per component, which answers with the body it reads. */
@@ -1446,7 +1422,7 @@ describe('objects in an allOf', () => {
       readonly [name in `${Name}Schema`]: TSchema
     }
     const app = new Elysia()
-    for (const name of ['Pet', 'Dog', 'Puppy', 'Guest'] as const) {
+    for (const name of ['Pet', 'Dog', 'Puppy'] as const) {
       const schema = found[`${name}Schema`]
       app.post(`/${name}`, ({ body }) => body as never, { body: schema, response: schema })
     }
@@ -1470,12 +1446,79 @@ describe('objects in an allOf', () => {
     ['Dog', 'born', 'soon'],
     ['Puppy', 'owner', { last: 'B' }],
     ['Puppy', 'mother', pet],
-    ['Guest', 'leaves', undefined],
-    ['Guest', 'age', 'three'],
   ])('refuses a %s whose %s is %p', async (name, key, wrong) => {
     const app = await echo()
     const { status } = await app.handle(jsonRequest(`/${name}`, { ...values[name], [key]: wrong }))
     expect(status).toBe(422)
+  })
+})
+
+// Elysia closes each object of an intersection at the top of a body or a response, so that one of
+// them refuses the properties of another.
+describe('a union in an allOf', () => {
+  const kind = (name: string): Schema => ({
+    type: 'object',
+    required: [name],
+    properties: { [name]: { type: 'string' } },
+  })
+  const built = generateOnce(
+    applyTogether({
+      openapi: '3.1.0',
+      info: { title: 'events', version: '1.0.0' },
+      paths: {
+        '/events': { get: { operationId: 'events', responses: { '204': { description: 'OK' } } } },
+      },
+      components: {
+        schemas: {
+          Base: {
+            type: 'object',
+            required: ['id', 'on'],
+            properties: { id: { type: 'integer' }, on: { type: 'string', format: 'date' } },
+          },
+          Opened: kind('opened'),
+          Event: {
+            allOf: [
+              { $ref: '#/components/schemas/Base' },
+              { anyOf: [{ $ref: '#/components/schemas/Opened' }, kind('closed')] },
+            ],
+          },
+        },
+      },
+    }),
+  )
+
+  const places: readonly [string, (event: TSchema) => TSchema, (event: unknown) => unknown][] = [
+    ['itself', (event) => event, (event) => event],
+    ['in a list', (event) => t.Array(event), (event) => [event]],
+    ['in a union', (event) => t.Union([t.Object({ other: t.String() }), event]), (event) => event],
+    ['in a property', (event) => t.Object({ event }), (event) => ({ event })],
+  ]
+
+  it.each(places)('is read and written %s', async (_, around, hold) => {
+    const { dir } = await built()
+    const found: { readonly EventSchema: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = around(found.EventSchema)
+    const app = new Elysia().post('/', ({ body }) => body as never, {
+      body: schema,
+      response: schema,
+    })
+    const event = { id: 1, on: '2020-01-01' }
+    const read = { id: 1, on: '2020-01-01T00:00:00.000Z' }
+    for (const more of [{ opened: 'a' }, { closed: 'b' }, { opened: 'a', closed: 'b' }]) {
+      const response = await app.handle(jsonRequest('/', hold({ ...event, ...more })))
+      expect(await response.json()).toStrictEqual(hold({ ...read, ...more }))
+      expect(response.status).toBe(200)
+    }
+    for (const wrong of [
+      event,
+      { opened: 'a' },
+      { ...event, opened: 5 },
+      { id: 'x', closed: 'b' },
+    ]) {
+      expect((await app.handle(jsonRequest('/', hold(wrong)))).status).toBe(422)
+    }
   })
 })
 

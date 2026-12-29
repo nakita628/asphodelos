@@ -419,9 +419,6 @@ describe('combinators: the text is read once', () => {
     ['oneof', 'all', { valueType: 'string', valueText: 'all' }],
     ['anyof', '5', { valueType: 'number', valueText: '5' }],
     ['anyof', 'true', { valueType: 'boolean', valueText: 'true' }],
-    ['allof_ranges', '2', { valueType: 'number', valueText: '2' }],
-    ['allof_ranges', '9', { valueType: 'number', valueText: '9' }],
-    ['allof_ranges', 'null', { valueType: 'null', valueText: 'null' }],
     // The first branch that accepts the number gives the value, not the first that reads one.
     ['ranges', '0', { valueType: 'number', valueText: '0' }],
     ['ranges', '12', { valueType: 'number', valueText: '12' }],

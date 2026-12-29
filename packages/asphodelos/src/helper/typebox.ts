@@ -491,15 +491,6 @@ export function stringTransformWrap(expr: string, schema: Schema) {
   return `t.Transform(${expr}).Decode((v)=>{${body};return v}).Encode((v)=>v)`
 }
 
-/** Whether a schema is a number or a boolean, or a union of such, and so never a text. */
-function isNeverText(schema: Schema): boolean {
-  const type = Array.isArray(schema.type)
-    ? schema.type.find((kind) => kind !== 'null')
-    : schema.type
-  if (type !== undefined) return type === 'integer' || type === 'number' || type === 'boolean'
-  return (schema.oneOf ?? schema.anyOf)?.every(isNeverText) ?? false
-}
-
 /**
  * Adds `null` to a nullable schema. Where the value arrives as text and is not a string, the word
  * `null` is read as the value: a query, a header or a form field has no other way to spell it. A
@@ -510,7 +501,13 @@ export function wrap(expr: string, schema: Schema, context: TypeboxCtx = {}) {
     schema.nullable === true || (Array.isArray(schema.type) && schema.type.includes('null'))
   if (!nullable) return expr
   const union = `t.Union([${expr},t.Null()])`
-  if (context.text !== true || !isNeverText(schema)) return union
+  const primary = Array.isArray(schema.type)
+    ? schema.type.find((kind) => kind !== 'null')
+    : schema.type
+  const readsNull =
+    context.text === true &&
+    (primary === 'integer' || primary === 'number' || primary === 'boolean')
+  if (!readsNull) return union
   return `t.Transform(t.Union([t.Literal("null"),${union}])).Decode((v)=>(v==="null"?null:v)).Encode((v)=>v)`
 }
 

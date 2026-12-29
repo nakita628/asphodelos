@@ -529,16 +529,16 @@ describe('applyTogether', () => {
   it('refers to it beside a union as well', () => {
     const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
     const oneOf = [object({ cash: { type: 'boolean' } }), object({ card: { type: 'string' } })]
-    const beside = [to('Base'), object({ total: { type: 'number' } })]
+    const allOf = [to('Base'), object({ total: { type: 'number' } }), { oneOf }]
     const { schema, warnings } = apply(
-      { allOf: [...beside, { oneOf }] },
+      { allOf },
       {
         Address: object({ floor: { ...to('Count'), maximum: 5 } }),
         Customer: object({ address: { ...to('Address'), required: ['floor'] } }),
         Base: object({ customer: { ...to('Customer'), required: ['address'] } }),
       },
     )
-    expect(schema).toStrictEqual({ oneOf: oneOf.map((kind) => ({ allOf: [...beside, kind] })) })
+    expect(schema).toStrictEqual({ allOf })
     expect(warnings).toStrictEqual([])
   })
 
@@ -584,250 +584,48 @@ describe('applyTogether', () => {
     ['an enum and a format', { allOf: [to('Host'), { type: 'string', format: 'ipv4' }] }],
     ['a not', { allOf: [to('Rate'), { not: { const: 5 } }] }],
     ['a not of a nullable integer', { allOf: [to('Maybe'), { not: { const: 0 } }] }],
+    ['a union and a type', { allOf: [to('Either'), { type: 'string' }] }],
   ])('returns %s as it is', (_, schema) => {
     const { schema: joined, warnings } = apply(schema, {
       Host: { type: 'string', enum: ['127.0.0.1', 'localhost'] },
       Rate: { type: 'number' },
       Maybe: { type: ['integer', 'null'] },
+      Either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
     })
     expect(joined).toBe(schema)
     expect(warnings).toStrictEqual([])
   })
 
-  // At the top of a body or a response Elysia closes each object of an intersection, and so refuses
-  // the properties of a union beside it.
-  describe('a union in an allOf', () => {
-    const object = (properties: Schema['properties'], more: Schema = {}): Schema => ({
-      type: 'object',
-      properties,
-      ...more,
+  it('keeps what is joined where it cannot be intersected with a union', () => {
+    const union: Schema = { anyOf: [{ type: 'integer' }, { type: 'string' }] }
+    const { schema, warnings } = apply({
+      description: 'x',
+      allOf: [to('Count'), { maximum: 5 }, union],
     })
+    expect(schema).toStrictEqual({ type: 'integer', minimum: 0, maximum: 5, description: 'x' })
+    expect(warnings).toStrictEqual([
+      '[asphodelos] anyOf written with Count is left out: they cannot be generated as one schema',
+    ])
+  })
 
-    it('is a union of its branches, each joined with the members beside it', () => {
-      const oneOf = [{ required: ['a'], properties: { a: {} } }, { type: 'object' } as const]
-      const tagged = object({ tag: {} }, { required: ['tag', 'born'] })
-      const allOf = [to('Pet'), { oneOf, title: 'Kinds' }, tagged]
-      const { schema, warnings } = apply({ description: 'x', allOf })
-      const { properties = {} } = SCHEMAS.Pet ?? {}
-      expect(schema).toStrictEqual({
-        oneOf: [
-          object({ ...properties, a: {}, tag: {} }, { required: ['name', 'a', 'tag', 'born'] }),
-          object({ ...properties, tag: {} }, { required: ['name', 'tag', 'born'] }),
-        ],
-        title: 'Kinds',
-        description: 'x',
-      })
-      expect(warnings).toStrictEqual([])
-    })
-
-    it('is joined through the component it is written in', () => {
-      const Kinds: Schema = {
-        description: 'any kind',
-        anyOf: [to('Pet'), object({ a: { type: 'string' } })],
-      }
-      const { schema } = apply({ ...to('Kinds'), required: ['a'] }, { Kinds })
-      expect(schema?.anyOf?.map(({ required }) => required?.toSorted())).toStrictEqual([
-        ['a', 'name'],
-        ['a'],
-      ])
-      expect(schema?.description).toBe('any kind')
-      // Alone it stays a reference.
-      expect(apply({ allOf: [to('Kinds'), { description: 'mine' }] }, { Kinds }).schema).toEqual({
-        ...to('Kinds'),
-        description: 'mine',
-      })
-    })
-
-    it('gives a type to the keywords and the properties written without one', () => {
-      const Id: Schema = { oneOf: [{ type: 'string' }, { type: 'array', items: {} }] }
-      const lengths = apply({ allOf: [to('Id'), { minLength: 2 }, { maxLength: 4 }] }, { Id })
-      expect(lengths.schema?.oneOf?.[0]).toStrictEqual({
-        type: 'string',
-        minLength: 2,
-        maxLength: 4,
-      })
-      const Kinds: Schema = { anyOf: [to('Pet'), to('Owner')] }
-      const named = apply({ allOf: [to('Kinds'), object({ name: { maxLength: 4 } })] }, { Kinds })
-      expect(named.schema?.anyOf?.[0]?.properties?.name).toStrictEqual({
-        type: 'string',
-        maxLength: 4,
-      })
-      expect([...lengths.warnings, ...named.warnings]).toStrictEqual([])
-    })
-
-    it('is combined with every branch of another', () => {
-      const names = (...unions: readonly Schema[]) =>
-        (apply({ allOf: unions }).schema?.oneOf ?? []).map((branch) =>
-          Object.keys(branch.properties ?? {}).join('+'),
-        )
-      const [one, two, three, four] = ['a', 'b', 'c', 'd'].map((name) =>
-        object({ [name]: {} }, { required: [name] }),
-      )
-      const a = { oneOf: [one ?? {}, two ?? {}] }
-      const c = { anyOf: [three ?? {}, four ?? {}] }
-      expect(names(a, c)).toStrictEqual(['a+c', 'a+d', 'b+c', 'b+d'])
-      expect(names(object({ x: {} }), a, c)).toStrictEqual(['x+a+c', 'x+a+d', 'x+b+c', 'x+b+d'])
-      // One schema may hold two.
-      expect(names(object({ x: {} }), { ...a, ...c })).toHaveLength(4)
-    })
-
-    // As beside an `allOf`, an `additionalProperties` starts past what is declared beside it.
-    it('is closed by what is written beside it, past the properties of its branches', () => {
-      const oneOf = [object({ a: {} }), object({ b: {} })]
-      const closed = { additionalProperties: false }
-      const keys = (schema: Schema) =>
-        apply(schema).schema?.oneOf?.map(({ properties, additionalProperties }) => [
-          Object.keys(properties ?? {}).join('+'),
-          additionalProperties,
-        ])
-      const named = [
-        ['name+born+a', false],
-        ['name+born+b', false],
-      ]
-      expect(keys({ allOf: [to('Pet'), { oneOf }], ...closed })).toStrictEqual(named)
-      expect(keys({ allOf: [to('Pet')], oneOf, ...closed })).toStrictEqual(named)
-      expect(keys({ allOf: [{ oneOf, ...closed }, { minProperties: 1 }] })).toStrictEqual([
-        ['a', false],
-        ['b', false],
-      ])
-    })
-
-    // Written without what one branch says, the union would take what none of them does.
-    it.each<[string, readonly Schema[]]>([
-      [
-        'a branch cannot be joined',
-        [{ type: 'string', pattern: '^a' }, { anyOf: [{ format: 'date' }, { minLength: 3 }] }],
+  it('joins the members beside a union and intersects them with it', () => {
+    const union: Schema = {
+      oneOf: [{ required: ['a'], properties: { a: {} } }, { type: 'object' }],
+    }
+    const tagged: Schema = { type: 'object', properties: { tag: {} }, required: ['tag', 'born'] }
+    const { schema, warnings } = apply({ description: 'x', allOf: [to('Pet'), union, tagged] })
+    expect(schema).toStrictEqual({
+      description: 'x',
+      allOf: [
+        {
+          type: 'object',
+          required: ['name', 'tag', 'born'],
+          properties: { ...SCHEMAS.Pet?.properties, tag: {} },
+        },
+        union,
       ],
-      [
-        'a branch is a verbatim transform',
-        [to('Pet'), { oneOf: [{ 'x-transform': 't.Any()' }, object({ a: {} })] }],
-      ],
-      [
-        'the schema beside it is no component',
-        [
-          { $ref: '#/components/schemas/Pet/properties/name' },
-          { anyOf: [{ minLength: 1 }, { pattern: '^a' }] },
-        ],
-      ],
-    ])('stays beside the rest where %s', (_, allOf) => {
-      expect(apply({ allOf }).schema).toStrictEqual({ allOf })
     })
-
-    // Elysia reads a value with the first branch that takes it, and drops what that one does not
-    // declare.
-    it('declares the properties of a later branch that nothing tells from the first', () => {
-      const [a, b] = ['a', 'b'].map((name) => object({ [name]: { type: 'string' } }))
-      const { schema } = apply({ allOf: [to('Pet'), { anyOf: [a ?? {}, b ?? {}] }] })
-      expect(schema?.anyOf?.map(({ properties }) => properties)).toStrictEqual([
-        { ...SCHEMAS.Pet?.properties, a: { type: 'string' }, b: {} },
-        { ...SCHEMAS.Pet?.properties, b: { type: 'string' } },
-      ])
-      const told = (first: Schema) =>
-        apply({ allOf: [to('Pet'), { oneOf: [first, object({ kind: { const: 'b' }, b: {} })] }] })
-          .schema?.oneOf?.[0]?.properties
-      expect(told(object({ a: {} }, { required: ['a'] }))).not.toHaveProperty('b')
-      expect(told(object({ kind: { const: 'a' } }, { required: ['kind'] }))).not.toHaveProperty('b')
-      expect(told(object({ kind: { type: 'string' } }, { required: ['kind'] }))).toHaveProperty('b')
-    })
-
-    // `Base` lists its kinds, and each of them extends `Base`.
-    it('says nothing in a component that it lists', () => {
-      const names = Array.from({ length: 40 }, (_, index) => `Kind${index}`)
-      const base = object({ kind: { type: 'string' } }, { required: ['kind'] })
-      const extending = (name: string): Schema => ({
-        allOf: [to('Base'), object({ [name]: { type: 'integer' } })],
-      })
-      const Base: Schema = { ...base, oneOf: ['It', ...names].map(to) }
-      const kinds = Object.fromEntries(names.map((name) => [name, extending(name)]))
-      const kind = (name: string, required: readonly string[]) =>
-        object({ ...base.properties, [name]: { type: 'integer' } }, { required })
-      expect(apply(extending('a'), { Base, ...kinds })).toStrictEqual({
-        schema: kind('a', ['kind']),
-        warnings: [],
-      })
-      // From outside it is one of them.
-      const listed = { ...Base, oneOf: names.map(to) }
-      const { schema } = apply({ ...to('Base'), required: ['id'] }, { Base: listed, ...kinds })
-      expect(schema?.oneOf).toHaveLength(40)
-      expect(schema?.oneOf?.[3]).toStrictEqual(kind('Kind3', ['kind', 'id']))
-    })
-
-    it('keeps the default beside a reference that is its only branch', () => {
-      const allOf: readonly Schema[] = [
-        { type: 'string' },
-        { oneOf: [to('Color'), { type: 'integer' }] },
-      ]
-      expect(apply({ allOf, default: 'red' }).schema).toStrictEqual({
-        ...SCHEMAS.Color,
-        default: 'red',
-      })
-      expect(apply({ allOf, 'x-error-message': 'bad' }).schema).toStrictEqual({
-        ...SCHEMAS.Color,
-        'x-error-message': 'bad',
-      })
-    })
-
-    it('loses the branches that contradict the members beside it', () => {
-      const anyOf: readonly Schema[] = [{ type: 'integer' }, { type: 'string' }]
-      expect(apply({ description: 'x', allOf: [to('Count'), { maximum: 5 }, { anyOf }] })).toEqual({
-        schema: { type: 'integer', minimum: 0, maximum: 5, description: 'x' },
-        warnings: [],
-      })
-      expect(
-        apply({ allOf: [{ enum: ['a', 'b'] }, { anyOf: [{ const: 'c' }, { enum: ['b', 'c'] }] }] })
-          .schema,
-      ).toStrictEqual({ enum: ['b'] })
-      // Without any left, the intersection says that there is no value.
-      const allOf: readonly Schema[] = [{ type: 'boolean' }, { anyOf }]
-      expect(apply({ allOf }).schema).toStrictEqual({ allOf })
-    })
-
-    it('takes null where all of it does', () => {
-      const oneOf = [object({ a: {} }), object({ b: {} })]
-      const Kinds: Schema = { nullable: true, oneOf }
-      const Base: Schema = { ...object({ id: {} }), nullable: true }
-      const nullable = (...allOf: readonly Schema[]) =>
-        apply({ allOf }, { Kinds, Base }).schema?.nullable
-      expect(nullable(to('Base'), to('Kinds'))).toBe(true)
-      expect(nullable(to('Base'), { oneOf: [...oneOf, { type: 'null' }] })).toBe(true)
-      expect(nullable({ properties: { id: {} } }, to('Kinds'))).toBe(true)
-      expect(nullable(to('Base'), { oneOf })).toBeUndefined()
-      expect(nullable(to('Pet'), to('Kinds'))).toBeUndefined()
-      // Each union says so in its own way, or says nothing of it.
-      const other = object({ d: {} })
-      expect(nullable(to('Kinds'), { oneOf: [other, { type: 'null' }] })).toBe(true)
-      expect(nullable(to('Kinds'), { anyOf: [{ required: ['c'] }, { required: ['d'] }] })).toBe(
-        true,
-      )
-      expect(
-        nullable({ oneOf: [{ oneOf }, other] }, { oneOf: [other, { type: 'null' }] }),
-      ).toBeUndefined()
-    })
-
-    it('has only a default that a branch accepts with the rest', () => {
-      const allOf = [to('Count'), { oneOf: [{ maximum: 3 }, { minimum: 7 }] }]
-      expect(apply({ allOf, default: 5 }).schema).toHaveProperty('default', 5)
-      expect(apply({ allOf: [...allOf, { default: 2 }] }).schema).toHaveProperty('default', 2)
-    })
-
-    it('refers to itself again where it is met inside a branch', () => {
-      const Tree: Schema = {
-        oneOf: [object({ left: { allOf: [to('Pet'), to('Tree')] } }), object({ leaf: {} })],
-      }
-      const { schema, warnings } = apply({ allOf: [to('Pet'), to('Tree')] }, { Tree })
-      expect(schema?.oneOf).toHaveLength(2)
-      expect(schema?.oneOf?.[0]?.properties?.left).toStrictEqual({
-        allOf: [to('Pet'), to('Tree')],
-      })
-      expect(warnings).toStrictEqual([])
-    })
-
-    it('stays beside the rest where that would give too many branches', () => {
-      const oneOf = Array.from({ length: 9 }, (_, index) => object({ [`p${index}`]: {} }))
-      const allOf = [to('Pet'), { oneOf }, { anyOf: oneOf }]
-      expect(apply({ allOf }).schema).toStrictEqual({ allOf })
-      expect(apply({ allOf: allOf.slice(0, 2) }).schema?.oneOf).toHaveLength(9)
-    })
+    expect(warnings).toStrictEqual([])
   })
 
   it('keeps what a member with nothing to check says of the schema', () => {
@@ -851,11 +649,7 @@ describe('applyTogether', () => {
     expect(apply({ allOf: [...members, { default: 7 }] }).schema).toStrictEqual(joined)
     const Either: Schema = { oneOf: [{ type: 'string' }, { type: 'integer' }] }
     const union: Schema = { allOf: [to('Either'), { description: 'any' }], default: 'x' }
-    expect(apply(union, { Either }).schema).toStrictEqual({
-      ...Either,
-      description: 'any',
-      default: 'x',
-    })
+    expect(apply(union, { Either }).schema).toBe(union)
   })
 
   it.each<[string, Schema, Schema]>([
@@ -1103,6 +897,7 @@ describe('applyTogether', () => {
     // A date is read without the checks of a string.
     ['a date', { ...to('Slug'), format: 'date' }, 'format written with Slug'],
     ['the length of a date', { ...to('Day'), maxLength: 9 }, 'maxLength written with Day'],
+    ['a union', { ...to('Either'), maxLength: 3 }, 'maxLength written with Either'],
     [
       'a closed object',
       { ...to('Closed'), properties: { b: {} } },
@@ -1121,6 +916,7 @@ describe('applyTogether', () => {
       Email: { type: 'string', format: 'email' },
       Slug: { type: 'string', pattern: '^a' },
       Day: { type: 'string', format: 'date' },
+      Either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
       Closed: { type: 'object', properties: { a: {} }, additionalProperties: false },
       Custom: { type: 'string', 'x-transform': 't.String()' },
     })
@@ -1188,7 +984,7 @@ describe('applyTogether', () => {
   })
 
   // An intersection of objects does not load in a query, and beside a `$ref` there was none.
-  it('joins a component with the allOf beside it', () => {
+  it('joins a component with the allOf beside it, or leaves that out', () => {
     const schemas: { readonly [name: string]: Schema } = {
       Paging: { type: 'object', properties: { page: { type: 'integer' } } },
       Either: { oneOf: [to('Pet'), to('Owner')] },
@@ -1198,12 +994,34 @@ describe('applyTogether', () => {
         apply({ ...to('Owner'), allOf: [to('Paging')] }, schemas).schema?.properties ?? {},
       ),
     ).toStrictEqual(['pet', 'page'])
-    const { schema, warnings } = apply({ ...to('Owner'), allOf: [to('Either')] }, schemas)
-    expect(schema?.oneOf?.map(({ properties }) => Object.keys(properties ?? {}))).toStrictEqual([
-      ['pet', 'name', 'born'],
-      ['pet'],
+    expect(apply({ ...to('Owner'), allOf: [to('Either')] }, schemas)).toStrictEqual({
+      schema: to('Owner'),
+      warnings: [
+        '[asphodelos] Either written with Owner, Either is left out: they cannot be generated as one schema',
+      ],
+    })
+  })
+
+  it.each<[string, readonly Schema[], string]>([
+    [
+      'keywords without a type',
+      [to('Id'), { minLength: 2 }, { maxLength: 4 }],
+      'minLength, maxLength written with Id',
+    ],
+    [
+      'a property that only the union gives a type',
+      [to('Kinds'), { type: 'object', properties: { name: { maxLength: 4 } } }],
+      'properties written with Kinds',
+    ],
+  ])('reports beside a union %s', (_, allOf, reported) => {
+    const { schema, warnings } = apply(
+      { allOf },
+      { Id: { oneOf: [{ type: 'string' }, { type: 'integer' }] }, Kinds: { anyOf: [to('Pet')] } },
+    )
+    expect(schema).toStrictEqual(allOf.length > 2 ? to('Id') : { allOf })
+    expect(warnings).toStrictEqual([
+      `[asphodelos] ${reported} is left out: they cannot be generated as one schema`,
     ])
-    expect(warnings).toStrictEqual([])
   })
 
   it('does not copy a component into itself', () => {
