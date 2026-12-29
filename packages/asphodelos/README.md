@@ -767,8 +767,10 @@ object with `additionalProperties` does.
 
 A `oneOf` or an `anyOf` among the members becomes a union of such objects, one for each branch, as
 `t.Union([t.Object({ id: …, opened: … }), t.Object({ id: …, closed: … })])`. A branch that
-contradicts the other members, by its type for one, is no part of it. With more than 64 branches the
-union stays in an intersection with the rest.
+contradicts the other members, by its type for one, is no part of it. Elysia drops the keys that the
+first branch to accept a value does not declare, so a branch that nothing tells from a later one, as
+a required property would, declares the properties of that one as `t.Unknown()`. A union with more
+than 64 branches, or with one that cannot be joined, stays in an intersection with the rest.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

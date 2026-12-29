@@ -660,8 +660,11 @@ describe('applyTogether', () => {
         (apply({ allOf: unions }).schema?.oneOf ?? []).map((branch) =>
           Object.keys(branch.properties ?? {}).join('+'),
         )
-      const a = { oneOf: [object({ a: {} }), object({ b: {} })] }
-      const c = { anyOf: [object({ c: {} }), object({ d: {} })] }
+      const [one, two, three, four] = ['a', 'b', 'c', 'd'].map((name) =>
+        object({ [name]: {} }, { required: [name] }),
+      )
+      const a = { oneOf: [one ?? {}, two ?? {}] }
+      const c = { anyOf: [three ?? {}, four ?? {}] }
       expect(names(a, c)).toStrictEqual(['a+c', 'a+d', 'b+c', 'b+d'])
       expect(names(object({ x: {} }), a, c)).toStrictEqual(['x+a+c', 'x+a+d', 'x+b+c', 'x+b+d'])
       // One schema may hold two.
@@ -689,10 +692,76 @@ describe('applyTogether', () => {
       ])
     })
 
-    it('is written once where its branches differ only in what cannot be written', () => {
-      const pointer: Schema = { $ref: '#/components/schemas/Pet/properties/name' }
-      const anyOf: readonly Schema[] = [{ minLength: 1 }, { pattern: '^a' }]
-      expect(apply({ allOf: [pointer, { anyOf }] }).schema).toStrictEqual(pointer)
+    // Written without what one branch says, the union would take what none of them does.
+    it.each<[string, readonly Schema[]]>([
+      [
+        'a branch cannot be joined',
+        [{ type: 'string', pattern: '^a' }, { anyOf: [{ format: 'date' }, { minLength: 3 }] }],
+      ],
+      [
+        'a branch is a verbatim transform',
+        [to('Pet'), { oneOf: [{ 'x-transform': 't.Any()' }, object({ a: {} })] }],
+      ],
+      [
+        'the schema beside it is no component',
+        [
+          { $ref: '#/components/schemas/Pet/properties/name' },
+          { anyOf: [{ minLength: 1 }, { pattern: '^a' }] },
+        ],
+      ],
+    ])('stays beside the rest where %s', (_, allOf) => {
+      expect(apply({ allOf }).schema).toStrictEqual({ allOf })
+    })
+
+    // Elysia reads a value with the first branch that takes it, and drops what that one does not
+    // declare.
+    it('declares the properties of a later branch that nothing tells from the first', () => {
+      const [a, b] = ['a', 'b'].map((name) => object({ [name]: { type: 'string' } }))
+      const { schema } = apply({ allOf: [to('Pet'), { anyOf: [a ?? {}, b ?? {}] }] })
+      expect(schema?.anyOf?.map(({ properties }) => properties)).toStrictEqual([
+        { ...SCHEMAS.Pet?.properties, a: { type: 'string' }, b: {} },
+        { ...SCHEMAS.Pet?.properties, b: { type: 'string' } },
+      ])
+      const told = (first: Schema) =>
+        apply({ allOf: [to('Pet'), { oneOf: [first, object({ kind: { const: 'b' }, b: {} })] }] })
+          .schema?.oneOf?.[0]?.properties
+      expect(told(object({ a: {} }, { required: ['a'] }))).not.toHaveProperty('b')
+      expect(told(object({ kind: { const: 'a' } }, { required: ['kind'] }))).not.toHaveProperty('b')
+      expect(told(object({ kind: { type: 'string' } }, { required: ['kind'] }))).toHaveProperty('b')
+    })
+
+    // `Base` lists its kinds, and each of them extends `Base`.
+    it('says nothing in a component that it lists', () => {
+      const names = Array.from({ length: 40 }, (_, index) => `Kind${index}`)
+      const base = object({ kind: { type: 'string' } }, { required: ['kind'] })
+      const extending = (name: string): Schema => ({
+        allOf: [to('Base'), object({ [name]: { type: 'integer' } })],
+      })
+      const Base: Schema = { ...base, oneOf: ['It', ...names].map(to) }
+      const kinds = Object.fromEntries(names.map((name) => [name, extending(name)]))
+      const kind = (name: string, required: readonly string[]) =>
+        object({ ...base.properties, [name]: { type: 'integer' } }, { required })
+      expect(apply(extending('a'), { Base, ...kinds })).toStrictEqual({
+        schema: kind('a', ['kind']),
+        warnings: [],
+      })
+      // From outside it is one of them.
+      const listed = { ...Base, oneOf: names.map(to) }
+      const { schema } = apply({ ...to('Base'), required: ['id'] }, { Base: listed, ...kinds })
+      expect(schema?.oneOf).toHaveLength(40)
+      expect(schema?.oneOf?.[3]).toStrictEqual(kind('Kind3', ['kind', 'id']))
+    })
+
+    it('keeps the default beside a reference that is its only branch', () => {
+      const allOf: readonly Schema[] = [
+        { type: 'string' },
+        { oneOf: [to('Color'), { type: 'integer' }] },
+      ]
+      expect(apply({ allOf, default: 'red' }).schema).toHaveProperty('default', 'red')
+      expect(apply({ allOf, 'x-error-message': 'bad' }).schema).toStrictEqual({
+        allOf: [to('Color')],
+        'x-error-message': 'bad',
+      })
     })
 
     it('loses the branches that contradict the members beside it', () => {
@@ -721,6 +790,15 @@ describe('applyTogether', () => {
       expect(nullable({ properties: { id: {} } }, to('Kinds'))).toBe(true)
       expect(nullable(to('Base'), { oneOf })).toBeUndefined()
       expect(nullable(to('Pet'), to('Kinds'))).toBeUndefined()
+      // Each union says so in its own way, or says nothing of it.
+      const other = object({ d: {} })
+      expect(nullable(to('Kinds'), { oneOf: [other, { type: 'null' }] })).toBe(true)
+      expect(nullable(to('Kinds'), { anyOf: [{ required: ['c'] }, { required: ['d'] }] })).toBe(
+        true,
+      )
+      expect(
+        nullable({ oneOf: [{ oneOf }, other] }, { oneOf: [other, { type: 'null' }] }),
+      ).toBeUndefined()
     })
 
     it('has only a default that a branch accepts with the rest', () => {
