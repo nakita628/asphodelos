@@ -125,9 +125,7 @@ export function schemaToTs(schema: Schema | undefined): string {
   }
   const wrap = (inner: string) => (isNullable(schema) ? `(${inner} | null)` : inner)
   if ('const' in schema && schema.const !== undefined) return wrap(literalToTs(schema.const))
-  if (schema.enum && schema.enum.length > 0) {
-    return wrap(schema.enum.map(literalToTs).join(' | '))
-  }
+  if (schema.enum) return wrap(schema.enum.map(literalToTs).join(' | ') || 'never')
   if (schema.oneOf) return wrap(schema.oneOf.map(schemaToTs).join(' | ') || 'unknown')
   if (schema.anyOf) return wrap(schema.anyOf.map(schemaToTs).join(' | ') || 'unknown')
   if (schema.allOf) return wrap(schema.allOf.map(memberToTs).join(' & ') || 'unknown')

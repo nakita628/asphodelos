@@ -4,6 +4,9 @@ import { joinPatterns } from '../../helper/pattern.js'
 import type { Schema } from '../../openapi/index.js'
 import { collectSchemaRefs, makeMockFunctions, mockName, schemaToFaker } from './index.js'
 
+/** A schema that no value fits. */
+const NONE: Schema = { enum: [] }
+
 describe('schemaToFaker — primitives', () => {
   it('string (no constraints) → bounded alpha', () => {
     expect(schemaToFaker({ type: 'string' })).toBe(
@@ -194,6 +197,38 @@ describe('schemaToFaker — composites', () => {
     ],
   ])('allOf without an object mocks %s', (_, allOf, expected) => {
     expect(schemaToFaker({ allOf })).toBe(expected)
+  })
+
+  it.each<[string, Schema, string]>([
+    ['the items of a list', { type: 'array', items: NONE }, '[]'],
+    ['a choice as the items', { type: 'array', items: { oneOf: [NONE] } }, '[]'],
+    [
+      'a property',
+      { type: 'object', properties: { a: { type: 'boolean' }, email: NONE }, required: ['a'] },
+      '{ a: faker.datatype.boolean(), email: undefined }',
+    ],
+    [
+      'one of a choice',
+      { oneOf: [{ type: 'boolean' }, NONE] },
+      'faker.helpers.arrayElement([faker.datatype.boolean()])',
+    ],
+  ])('leaves out %s that no value fits', (_, schema, expected) => {
+    expect(schemaToFaker(schema)).toBe(expected)
+  })
+
+  it('fills an object up to as many properties as it has to have', () => {
+    const required = {
+      type: 'object',
+      properties: { a: { type: 'boolean' } },
+      required: ['a'],
+    } as const
+    const additionalProperties = { type: 'boolean' } as const
+    expect(schemaToFaker({ ...required, minProperties: 3, additionalProperties })).toBe(
+      '{ a: faker.datatype.boolean(), ...Object.fromEntries(Array.from({ length: 2 }, () => [faker.string.alpha(8), faker.datatype.boolean()] satisfies [string, unknown])) }',
+    )
+    const own = '{ a: faker.datatype.boolean() }'
+    expect(schemaToFaker({ ...required, minProperties: 1 })).toBe(own)
+    expect(schemaToFaker({ ...required, minProperties: 3, additionalProperties: false })).toBe(own)
   })
 
   it('oneOf → arrayElement of variants', () => {

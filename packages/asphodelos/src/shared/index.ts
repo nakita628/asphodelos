@@ -26,6 +26,8 @@ import {
   securitySchemes,
   types,
   uniqueComponentKeys,
+  withPlainSchemas,
+  withRequiredNames,
 } from '../core/index.js'
 import { GenerateError } from '../error/index.js'
 import { readdir, unlink } from '../fsp/index.js'
@@ -196,10 +198,14 @@ function viewFrom(
 export function makeJob(document: OpenAPI, config: Config) {
   // The extension keys among the paths, responses and callbacks are dropped, every operation is
   // given the parameters its path item declares for them all, component keys that differ only in
-  // case are told apart, and the keywords written with a reference are applied together with it,
-  // once, here, for every generator.
-  const openAPI = applyTogether(
-    uniqueComponentKeys(inheritPathItemParameters(withoutExtensionKeys(document))),
+  // case are told apart, the keywords written with a reference are applied together with it, and the
+  // names that an object requires are declared, once, here, for every generator.
+  const openAPI = withRequiredNames(
+    applyTogether(
+      uniqueComponentKeys(
+        withPlainSchemas(inheritPathItemParameters(withoutExtensionKeys(document))),
+      ),
+    ),
   )
   const { client: clientConfig, eden: edenConfig } = config
   const appOutput = config.output ?? 'src/index.ts'

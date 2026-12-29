@@ -31,6 +31,11 @@ describe('schemaToTs', () => {
     expect(schemaToTs({ type: 'null' })).toBe('null')
   })
 
+  it('returns never for a schema that no value fits', () => {
+    expect(schemaToTs({ enum: [] })).toBe('never')
+    expect(schemaToTs({ type: 'array', items: { enum: [] } })).toBe('never[]')
+  })
+
   it('returns unknown for an undefined schema', () => {
     expect(schemaToTs(undefined)).toBe('unknown')
   })

@@ -11,7 +11,7 @@ import { Elysia, t } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Schema } from '../openapi/index.js'
-import { applyTogether, elysia, schemas } from './index.js'
+import { applyTogether, elysia, schemas, withPlainSchemas, withRequiredNames } from './index.js'
 
 /**
  * End-to-end coverage for the code asphodelos emits: every case below generates a real module
@@ -1190,6 +1190,95 @@ describe('request body media type', () => {
     const send = (body: unknown) => app.handle(jsonRequest(`/items/${keys.indexOf(key)}`, body))
     expect((await send({})).status).toBe(422)
     expect((await send({ title: 'x' })).status).toBe(200)
+  })
+})
+
+// Elysia reads the `not` of a plain `t.Never()` as a list, and throws.
+describe('a schema that is false', () => {
+  const bodyOf = (operationId: string, schema: unknown) => ({
+    operationId,
+    requestBody: { required: true, content: { 'application/json': { schema } } },
+    responses: { '204': { description: 'OK' } },
+  })
+  const query = (name: string, required: boolean, schema: boolean) => ({
+    name,
+    in: 'query',
+    required,
+    schema,
+  })
+  const built = generateOnce(
+    withPlainSchemas({
+      openapi: '3.1.0',
+      info: { title: 'items', version: '1.0.0' },
+      paths: {
+        '/items': {
+          post: bodyOf('addItem', false),
+          put: bodyOf('putItems', { type: 'array', items: false }),
+          patch: bodyOf('editItem', { type: 'object', properties: { a: false } }),
+          get: {
+            operationId: 'getItems',
+            parameters: [query('page', false, false), query('any', false, true)],
+            // Without a value that fits, the answer has no body.
+            responses: {
+              '200': { description: 'OK', content: { 'application/json': { schema: false } } },
+            },
+          },
+          delete: {
+            operationId: 'dropItems',
+            parameters: [query('page', true, false)],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      },
+    } as unknown as OpenAPI),
+  )
+
+  it.each<[string, string, unknown, number]>([
+    ['POST', '', {}, 422],
+    ['PUT', '', [], 200],
+    ['PUT', '', ['s'], 422],
+    ['PATCH', '', {}, 200],
+    ['PATCH', '', { a: 1 }, 422],
+    ['GET', '?any=x', undefined, 200],
+    ['GET', '?page=1', undefined, 422],
+    ['DELETE', '?page=1', undefined, 422],
+    ['DELETE', '', undefined, 422],
+  ])('fits no value of %s /items%s %j', async (method, search, body, status) => {
+    const app = await (await built()).mount('items')
+    const request = new Request(`http://localhost/items${search}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    expect((await app.handle(request)).status).toBe(status)
+  })
+})
+
+describe('a required property that is not declared', () => {
+  const built = generateOnce(
+    withRequiredNames(
+      checkDocument([
+        {
+          key: 'counts',
+          schema: { type: 'object', required: ['id'], additionalProperties: { type: 'integer' } },
+        },
+        { key: 'anything', schema: { type: 'object', required: ['id'] } },
+        { key: 'none', schema: { type: 'object', required: ['id'], additionalProperties: false } },
+      ]),
+    ),
+  )
+
+  it.each<[string, unknown, number]>([
+    ['counts', {}, 422],
+    ['counts', { n: 2 }, 422],
+    ['counts', { id: 'x' }, 422],
+    ['counts', { id: 0 }, 200],
+    ['anything', {}, 422],
+    ['anything', { id: null }, 200],
+    ['none', { id: 1 }, 422],
+  ])('of %s in %j is answered with %i', async (key, body, status) => {
+    const app = await (await built()).mount('check')
+    expect((await app.handle(jsonRequest(`/check/${key}`, body))).status).toBe(status)
   })
 })
 
