@@ -18,6 +18,12 @@ const SCHEMAS: { readonly [name: string]: Schema } = {
 
 const to = (name: string) => ({ $ref: `#/components/schemas/${name}` as const })
 
+const DOG: Schema = {
+  description: 'a dog',
+  allOf: [to('Pet'), { type: 'object', properties: { bark: { type: 'string' } } }],
+}
+const TAGGED: Schema = { type: 'object', properties: { tag: { type: 'string' } } }
+
 /** What a schema of the document becomes, and what is reported on the way. */
 function apply(schema: Schema, schemas: { readonly [name: string]: Schema } = {}) {
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
@@ -216,10 +222,8 @@ describe('applyTogether', () => {
     const Loose: Schema = { type: 'object', properties: { meta: anything } }
     const own: Schema = { type: 'object', properties: { meta: { type: 'string' } } }
     expect(apply({ ...to('Loose'), ...own }, { Loose }).schema).toStrictEqual(own)
-    const listed: Schema = {
-      allOf: [to('Pet'), { type: 'object', properties: { name: anything } }],
-    }
-    expect(apply(listed).schema).toBe(listed)
+    const listed = { allOf: [to('Pet'), { type: 'object', properties: { name: anything } }] }
+    expect(apply(listed as Schema).schema).toStrictEqual(SCHEMAS.Pet)
     const refused = apply({ ...to('Pet'), properties: { name: nothing } })
     expect(refused.schema).toStrictEqual(to('Pet'))
     expect(refused.warnings).toHaveLength(1)
@@ -291,6 +295,262 @@ describe('applyTogether', () => {
     ).toStrictEqual(to('Count'))
   })
 
+  // Elysia reads an intersection of objects by where and when it is used, one object always alike.
+  it.each<[string, readonly Schema[], readonly string[]]>([
+    [
+      'a component and more properties',
+      [to('Pet'), { type: 'object', properties: { bark: { type: 'string' } } }],
+      ['name', 'born', 'bark'],
+    ],
+    ['two components', [to('Owner'), to('Dog')], ['pet', 'name', 'born', 'bark']],
+    [
+      'a component that extends another',
+      [to('Dog'), to('Tagged')],
+      ['name', 'born', 'bark', 'tag'],
+    ],
+    ['objects without a component', [TAGGED, { properties: { bark: {} } }], ['tag', 'bark']],
+    [
+      'objects that name no type',
+      [{ properties: { a: {} } }, { properties: { b: {} } }],
+      ['a', 'b'],
+    ],
+    [
+      'maps that name no type',
+      [{ additionalProperties: { type: 'string' } }, { additionalProperties: { minLength: 1 } }],
+      [],
+    ],
+  ])('writes %s listed in an allOf as one object', (_, allOf, names) => {
+    const { schema, warnings } = apply({ allOf }, { Dog: DOG, Tagged: TAGGED })
+    expect(schema).not.toHaveProperty('allOf')
+    expect(schema?.type).toBe('object')
+    expect(Object.keys(schema?.properties ?? {})).toStrictEqual([...names])
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('holds a property that two objects of an allOf declare to both', () => {
+    const declarations: readonly Schema[] = [
+      { type: 'object', properties: { a: { type: 'string' }, n: { type: 'integer' } } },
+      { type: 'object', properties: { b: { type: 'string' }, n: { type: 'integer', minimum: 1 } } },
+    ]
+    const allOf = declarations.map((at): Schema => ({ type: 'object', properties: { at } }))
+    expect(apply({ allOf }).schema?.properties?.at?.properties).toStrictEqual({
+      a: { type: 'string' },
+      n: { type: 'integer', minimum: 1 },
+      b: { type: 'string' },
+    })
+  })
+
+  it('says what a component says of itself only while it declares no more', () => {
+    const said: Schema = {
+      title: 'Pet',
+      description: 'a pet',
+      default: { name: 'Rex' },
+      deprecated: true,
+      'x-readonly': true,
+      'x-error-message': 'no pet',
+    }
+    const extended = (own: Schema) => {
+      const schemas = { Pet: { ...SCHEMAS.Pet, ...said }, Dog: DOG }
+      const { schema } = apply({ allOf: [to('Pet'), own] }, schemas)
+      const { type: _type, required: _required, properties, ...rest } = schema ?? {}
+      expect(properties).toHaveProperty('name')
+      return rest
+    }
+    expect(extended({ properties: { name: { minLength: 1 } } })).toStrictEqual(said)
+    expect(extended(TAGGED)).toStrictEqual({})
+    expect(extended(to('Dog'))).toStrictEqual({ description: 'a dog' })
+    expect(extended({ ...TAGGED, title: 'Tagged' })).toStrictEqual({ title: 'Tagged' })
+  })
+
+  it('describes a property as the last declaration of it does', () => {
+    const at = (id: Schema): Schema => ({ type: 'object', properties: { id } })
+    const base = at({ type: 'string', description: 'any', 'x-error-message': 'bad id' })
+    const own = at({
+      type: 'string',
+      minLength: 3,
+      description: 'long',
+      'x-error-message': 'short',
+    })
+    const id = (...allOf: readonly Schema[]) => apply({ allOf }).schema?.properties?.id
+    expect(id(base, own)).toMatchObject({ description: 'long', 'x-error-message': 'short' })
+    expect(id(own, base)).toMatchObject({ description: 'any', 'x-error-message': 'bad id' })
+  })
+
+  it.each<[string, Schema, Schema, Partial<Schema>]>([
+    [
+      'the default that fits',
+      { enum: ['dog'], default: 'dog' },
+      { default: 'a' },
+      { default: 'dog' },
+    ],
+    [
+      'the last of two',
+      { default: 'a', example: 'b' },
+      { default: 'c' },
+      { default: 'c', example: 'b' },
+    ],
+    ['no example of another format', { example: '123' }, { format: 'uuid' }, {}],
+    // Elysia fills it in, so dropping one that has the format would refuse a value that has none.
+    [
+      'a default whose format cannot be told',
+      { default: 'a@b.co' },
+      { format: 'email' },
+      { default: 'a@b.co' },
+    ],
+    [
+      'an example that is a date',
+      { example: '2020-01-01' },
+      { format: 'date' },
+      { example: '2020-01-01' },
+    ],
+    ['no example that is none', { example: 'soon' }, { format: 'date' }, {}],
+    [
+      'no example that is too short',
+      { examples: ['a', 'abc'] },
+      { minLength: 2 },
+      { examples: ['abc'] },
+    ],
+  ])('gives a property that two objects declare %s', (_, first, second, given) => {
+    const allOf = [first, second].map((id): Schema => ({
+      type: 'object',
+      properties: { id: { type: 'string', ...id } },
+    }))
+    const { default: fallback, example, examples } = apply({ allOf }).schema?.properties?.id ?? {}
+    const found = Object.entries({ default: fallback, example, examples })
+    expect(Object.fromEntries(found.filter(([, value]) => value !== undefined))).toStrictEqual(
+      given,
+    )
+  })
+
+  it('refers to a component where another declaration of the property only repeats it', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const id: Schema = { type: 'integer' }
+    const Comment = object({ id, text: { type: 'string' }, parent: object({ id }) })
+    const reply = (parent: Schema) =>
+      apply({ allOf: [to('Comment'), object({ parent })] }, { Comment }).schema?.properties?.parent
+    expect(reply(to('Comment'))).toStrictEqual(to('Comment'))
+    // The component is copied to hold what it does not say itself.
+    const at = object({ id: { type: 'integer', minimum: 1 } })
+    expect(reply({ allOf: [to('Comment'), at] })?.properties?.id).toHaveProperty('minimum', 1)
+  })
+
+  it('copies a component to keep what another declaration of the property adds to it', () => {
+    const { Pet } = SCHEMAS
+    const at = (pet: Schema): Schema => ({ type: 'object', properties: { pet } })
+    const pet = (component: Schema, declared: Schema) =>
+      apply({ allOf: [at(to('Pet')), at(declared)] }, { Pet: component }).schema?.properties?.pet
+    expect(pet({ ...Pet }, { ...Pet, description: 'mine' })).toStrictEqual({
+      ...to('Pet'),
+      description: 'mine',
+    })
+    expect(pet({ ...Pet }, { ...Pet, default: { name: 'Rex' } })).toStrictEqual({
+      ...Pet,
+      default: { name: 'Rex' },
+    })
+    // The component also takes `null`, which the other declaration refuses.
+    expect(pet({ ...Pet, nullable: true }, { ...Pet })).toStrictEqual({ ...Pet })
+  })
+
+  it('gives a property the default of a declaration that is a union', () => {
+    const at = (note: Schema): Schema => ({ type: 'object', properties: { note } })
+    const Note: Schema = { anyOf: [{ type: 'string' }, { type: 'null' }], default: null }
+    const note = (...declared: readonly Schema[]) =>
+      apply({ allOf: declared.map(at) }, { Note }).schema?.properties?.note
+    expect(note(Note, { ...Note, description: 'mine' })).toHaveProperty('default', null)
+    expect(note(to('Note'), { nullable: true, type: 'string' })).toHaveProperty('default', null)
+    // Filled in, it would only be refused.
+    expect(note(Note, { type: 'string' })).not.toHaveProperty('default')
+  })
+
+  it.each<[string, Schema]>([
+    ['in place', { type: 'string', default: '', description: 'any label' }],
+    ['by a component', to('Label')],
+  ])('does not say of a property what a map says of any other %s', (_, additionalProperties) => {
+    const Label: Schema = { type: 'string', default: '', description: 'any label' }
+    const own: Schema = { type: 'object', properties: { size: {}, name: { maxLength: 9 } } }
+    const allOf = [{ type: 'object', additionalProperties } as const, own]
+    expect(apply({ allOf }, { Label }).schema).toStrictEqual({
+      type: 'object',
+      additionalProperties,
+      properties: { size: { type: 'string' }, name: { type: 'string', maxLength: 9 } },
+    })
+  })
+
+  it('stays an intersection where a literal would have to be held to its properties', () => {
+    const literal: Schema = { type: 'object', const: { size: 1 } }
+    const small: Schema = { type: 'object', properties: { size: { type: 'number', maximum: 0 } } }
+    const allOf = [literal, small]
+    expect(apply({ allOf })).toStrictEqual({ schema: { allOf }, warnings: [] })
+  })
+
+  it('stays an intersection where a property would be a copy of the object it is in', () => {
+    const boss = (own: Schema): Schema => ({ type: 'object', properties: { boss: own } })
+    const phone: Schema = { type: 'object', properties: { phone: { type: 'string' } } }
+    const allOf = [to('Person'), boss(to('It'))]
+    const { schema } = apply({ allOf }, { Person: boss(phone) })
+    expect(schema).toStrictEqual({ allOf })
+    expect(apply({ allOf }, { Person: boss(boss(phone)) }).schema).toStrictEqual({ allOf })
+  })
+
+  it('keeps the checks beside a transform that only one of two declarations has', () => {
+    const own: Schema = { type: 'string', 'x-transform': 't.Transform(t.String())' }
+    const allOf = [own, { type: 'string', minLength: 2 } as const].map((n): Schema => ({
+      type: 'object',
+      properties: { n },
+    }))
+    expect(apply({ allOf }).schema).toStrictEqual({ allOf })
+  })
+
+  it('refers to a component whose copy would be too deep for what it says further inside', () => {
+    const extending = (name: string, properties: Schema['properties']): Schema => ({
+      allOf: [to(name), { type: 'object', properties }],
+    })
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const { schema, warnings } = apply(extending('Base', { total: { type: 'number' } }), {
+      Address: object({ floor: { ...to('Count'), maximum: 5 } }),
+      Customer: object({ address: extending('Address', { zip: { type: 'string' } }) }),
+      Base: object({ customer: extending('Customer', { vat: { type: 'string' } }) }),
+    })
+    const address = schema?.properties?.customer?.properties?.address
+    expect(address?.allOf?.[0]).toStrictEqual(to('Address'))
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('refers to a component whose copy would hold a copy of the schema it is in', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const author: Schema = { allOf: [to('User'), object({ role: { type: 'string' } })] }
+    const { schema, warnings } = apply(object({ text: { type: 'string' }, author }), {
+      User: object({ pinned: { ...to('It'), required: ['text'] } }),
+    })
+    expect(schema?.properties?.author).toStrictEqual(author)
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('refers to it beside a union as well', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const oneOf = [object({ cash: { type: 'boolean' } }), object({ card: { type: 'string' } })]
+    const allOf = [to('Base'), object({ total: { type: 'number' } }), { oneOf }]
+    const { schema, warnings } = apply(
+      { allOf },
+      {
+        Address: object({ floor: { ...to('Count'), maximum: 5 } }),
+        Customer: object({ address: { ...to('Address'), required: ['floor'] } }),
+        Base: object({ customer: { ...to('Customer'), required: ['address'] } }),
+      },
+    )
+    expect(schema).toStrictEqual({ allOf })
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('keeps an example given for the schema as a whole, whatever its format', () => {
+    const Mail: Schema = { type: 'string', format: 'email', example: 'a@b.c' }
+    const example = 'x@y.z'
+    expect(apply({ ...to('Mail'), maxLength: 9, example }, { Mail }).schema?.example).toBe(example)
+    expect(
+      apply({ allOf: [{ example }, to('Mail'), { maxLength: 9 }] }, { Mail }).schema?.example,
+    ).toBe(example)
+  })
+
   it('requires what another member of an allOf declares', () => {
     const tagged: Schema = {
       type: 'object',
@@ -308,32 +568,10 @@ describe('applyTogether', () => {
     ['a reference with a description', { ...to('Pet'), description: 'a pet', nullable: true }],
     ['a reference that repeats its type', { ...to('Pet'), type: 'object' }],
     ['one reference in an allOf', { allOf: [to('Pet')], description: 'a pet' }],
-    [
-      'objects in an allOf',
-      { allOf: [to('Pet'), { type: 'object', properties: { name: { type: 'string' } } }] },
-    ],
     ['a component in a property', { type: 'object', properties: { pet: to('Pet') } }],
     // Written on a property as on a parameter, it lists no name.
     ['a required that is no list', { ...to('Pet'), required: true } as unknown as Schema],
     ['a keyword left empty', { ...to('Pet'), properties: null } as unknown as Schema],
-    [
-      'a member of an allOf with one left empty',
-      {
-        allOf: [
-          to('Owner'),
-          { type: 'object', properties: { pet: { type: 'object', properties: null } } },
-        ],
-      } as unknown as Schema,
-    ],
-    [
-      'a member of an allOf with one',
-      {
-        allOf: [
-          to('Pet'),
-          { type: 'object', properties: { name: { type: 'string', required: true } } },
-        ],
-      } as unknown as Schema,
-    ],
     [
       'strings of two formats',
       {
@@ -429,14 +667,14 @@ describe('applyTogether', () => {
       type: 'string',
       minLength: 1,
     })
-    const listed: Schema = {
+    const [a, b]: readonly Schema[] = ['a', 'b'].map((name) => ({
       type: 'object',
-      allOf: [
-        { type: 'object', properties: { a: { type: 'string' } } },
-        { type: 'object', properties: { b: { type: 'string' } } },
-      ],
-    }
-    expect(apply(listed).schema).toBe(listed)
+      properties: { [name]: { type: 'string' } },
+    }))
+    expect(apply({ type: 'object', allOf: [a ?? {}, b ?? {}] }).schema).toStrictEqual({
+      type: 'object',
+      properties: { a: { type: 'string' }, b: { type: 'string' } },
+    })
   })
 
   it('uses a verbatim transform for the whole schema', () => {
@@ -475,6 +713,17 @@ describe('applyTogether', () => {
     expect(apply({ ...to('Size'), maximum: 3 }, { Size }).schema).not.toHaveProperty('examples')
     expect(apply({ ...to('Size'), maximum: 9 }, { Size }).schema?.default).toBe(8)
     expect(apply({ ...to('Count'), maximum: 5, default: 8 }).schema).not.toHaveProperty('default')
+  })
+
+  it('keeps a default that leaves the required properties to their own', () => {
+    const Theme: Schema = {
+      type: 'object',
+      required: ['theme'],
+      properties: { theme: { type: 'string', default: 'dark' } },
+    }
+    const allOf = [to('Theme'), { type: 'object', properties: { size: {} } } as const]
+    expect(apply({ allOf, default: {} }, { Theme }).schema?.default).toStrictEqual({})
+    expect(apply({ allOf, example: {} }, { Theme }).schema).not.toHaveProperty('example')
   })
 
   it('leaves out a null default where null is refused', () => {
@@ -817,6 +1066,17 @@ describe('applyTogether', () => {
     expect(warnings).toContain(
       '[asphodelos] required written with D is left out: they cannot be generated as one schema',
     )
+  })
+
+  // What another component declares with a copy of itself is no further into what is written here.
+  it('ends where two components lead back to one another through a nested allOf', () => {
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const within = object({ c: object({ a: to('S') }) })
+    const { schema } = apply(
+      { allOf: [to('S'), object({ a: { minProperties: 1 } })] },
+      { S: { allOf: [to('T')] }, T: object({ a: { allOf: [to('T'), within] }, c: to('T') }) },
+    )
+    expect(schema?.properties?.a).toHaveProperty('minProperties', 1)
   })
 
   it('reads a component once, however many ways lead to it', () => {

@@ -740,9 +740,31 @@ count: t.Integer({ minimum: 0, maximum: 5 })
 
 The generated schema is a copy of the component with the keywords in it: the stricter of two
 bounds, the members two enums share, the properties of both and the ones either requires. The
-models, the types and the mock all read the result. The objects and the unions an `allOf` lists stay
-an intersection, `t.Intersect([PetSchema, …])`, unless one of them only narrows a property that
-another declares.
+models, the types and the mock all read the result.
+
+The objects an `allOf` lists become one object in the same way, whether they are components or
+written in place:
+
+```yaml
+Dog:
+  allOf:
+    - $ref: '#/components/schemas/Pet'
+    - type: object
+      properties: { bark: { type: string } }
+```
+
+```ts
+export const DogSchema = t.Object({ name: t.String(), bark: t.Optional(t.String()) })
+```
+
+Elysia does not read `t.Intersect([PetSchema, …])` as one object: it can refuse the properties one
+member declares because another does not, and it converts no date that two of them declare. What
+describes a component (its title, description, examples and `x-error-message`) stays with the
+component when another schema adds properties to it. Keys that the object does not declare are
+removed, as from any object, also where it is nested in another one. An object that extends a map
+takes the keys of the map, but its static type names only the declared properties, as that of any
+object with `additionalProperties` does. A union an `allOf` lists stays in an intersection with the
+rest.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

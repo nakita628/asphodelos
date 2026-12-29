@@ -1,5 +1,5 @@
 import type { TypeboxCtx } from '../generator/typebox/index.js'
-import { isMediaWithSchema, isReference, isSchemaArray } from '../guard/index.js'
+import { isMediaWithSchema, isReference, isSchemaArray, isTypeArray } from '../guard/index.js'
 import type {
   Components,
   Operation,
@@ -7,6 +7,7 @@ import type {
   Reference,
   Responses,
   Schema,
+  Type,
 } from '../openapi/index.js'
 import { VENDOR_EXT_KEYS } from '../openapi/vendor-ext.js'
 import { pascalCase } from '../utils/index.js'
@@ -286,6 +287,19 @@ export function makeParamsSchema(
     ...(Object.keys(delimitedProperties).length > 0 ? { delimitedProperties } : {}),
   }
   return { schema, context }
+}
+
+/**
+ * The type a schema is read as: the first it names besides `null`, or without one the type that
+ * its keywords are about.
+ */
+export function schemaType(schema: Schema): Type | undefined {
+  const { type, properties, additionalProperties, items, prefixItems } = schema
+  if (isTypeArray(type)) return type.find((kind) => kind !== 'null') ?? type[0]
+  // A `type` left empty in YAML names none.
+  if (typeof type === 'string') return type
+  if (properties !== undefined || additionalProperties !== undefined) return 'object'
+  return items === undefined && prefixItems === undefined ? undefined : 'array'
 }
 
 /** The one document a parameter declares under `content`, with its media type. */

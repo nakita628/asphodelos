@@ -330,6 +330,28 @@ const EDGE_SPEC = {
         },
       },
     },
+    '/state': {
+      get: {
+        operationId: 'getState',
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'text/plain': { schema: { $ref: '#/components/schemas/State' } } },
+          },
+        },
+      },
+    },
+    '/untyped': {
+      get: {
+        operationId: 'getUntyped',
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Untyped' } } },
+          },
+        },
+      },
+    },
     '/orders/{orderId}': {
       get: {
         operationId: 'getOrder',
@@ -452,6 +474,22 @@ const EDGE_SPEC = {
           byte: { type: 'string', format: 'byte' },
         },
       },
+      // None names its type, and only the map and the tuple refer to `Entry` and `Place`.
+      Untyped: {
+        required: ['map', 'pair', 'list', 'state', 'any', 'value'],
+        properties: {
+          state: { allOf: [{ $ref: '#/components/schemas/State' }], description: 'the state' },
+          any: { $ref: '#/components/schemas/Place/properties/at' },
+          value: { allOf: [{ $ref: '#/components/schemas/AnyValue' }] },
+          map: { additionalProperties: { $ref: '#/components/schemas/Entry' }, minProperties: 1 },
+          pair: { prefixItems: [{ type: 'string' }, { $ref: '#/components/schemas/Place' }] },
+          list: { items: { required: ['n'], properties: { n: { type: 'integer' } } }, minItems: 1 },
+        },
+      },
+      State: { type: 'string', enum: ['on', 'off'] },
+      AnyValue: { description: 'any JSON value' },
+      Entry: { required: ['id'], properties: { id: { type: 'integer' } } },
+      Place: { type: 'object', required: ['at'], properties: { at: { type: 'number' } } },
       Order: {
         type: 'object',
         required: ['id', 'state'],
@@ -493,6 +531,7 @@ describe('generated mock server — bodies satisfy the generated TypeBox models'
     const cases = [
       ['/profiles/p1', models.UserProfileSchema],
       ['/formats', models.FormatsSchema],
+      ['/untyped', models.UntypedSchema],
     ] as const
     for (const [url, model] of cases) {
       expect(model).toBeDefined()
@@ -504,6 +543,12 @@ describe('generated mock server — bodies satisfy the generated TypeBox models'
         expect(errors).toStrictEqual([])
       }
     }
+  })
+
+  it('answers with a text that is a component', async () => {
+    const response = await (await mountMock(EDGE_SPEC)).request('/state')
+    expect(response.status).toBe(200)
+    expect(['on', 'off']).toContain(await response.text())
   })
 
   it('clamps arrayMin to maxItems, fills a map and uses schema-level examples', async () => {
@@ -518,6 +563,97 @@ describe('generated mock server — bodies satisfy the generated TypeBox models'
     expect(Object.keys(body.labels).length).toBeGreaterThan(0)
     expect(body.role).toBe('admin')
     expect(body.bio).toBe('Hello')
+  })
+})
+
+// A reference back to a component ends after a few steps: a list or a map is as short as it may be,
+// an optional value is left out, one that may be `null` is, and a union takes a member that ends.
+describe('generated mock server — components that refer to themselves', () => {
+  const to = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const object = (
+    properties: { readonly [k: string]: unknown },
+    required: readonly string[] = [],
+  ) => ({
+    type: 'object',
+    required,
+    properties,
+  })
+  const recursive = {
+    Tree: object({ id: { type: 'integer' }, children: { type: 'array', items: to('Tree') } }, [
+      'children',
+    ]),
+    Untyped: {
+      required: ['id'],
+      properties: { id: { type: 'integer' }, all: { items: to('Untyped') } },
+    },
+    Node: object({ next: to('Node'), inner: object({ node: to('Node') }, ['node']) }),
+    Folder: { type: 'object', additionalProperties: to('Folder') },
+    Sum: object({ left: to('Term'), right: to('Term') }, ['left', 'right']),
+    Term: { oneOf: [to('Sum'), { type: 'number' }] },
+    Author: object({ name: { type: 'string' }, books: { type: 'array', items: to('Book') } }, [
+      'books',
+    ]),
+    Book: object({ author: to('Author') }, ['author']),
+    Edge: object({ ends: { type: 'array', prefixItems: [{ type: 'string' }, to('Edge')] } }),
+    // A list and a map that may not be empty, of what need not lead back.
+    Group: object({ members: { type: 'array', minItems: 1, items: to('Member') } }, ['members']),
+    Teams: { type: 'object', minProperties: 2, additionalProperties: to('Member') },
+    Member: { oneOf: [to('Group'), to('Teams'), object({ name: { type: 'string' } }, ['name'])] },
+    // Both members of the union lead back, and one of them can end.
+    Filter: { oneOf: [to('Not'), to('Match')] },
+    Not: object({ not: to('Filter') }, ['not']),
+    Match: object({ also: { type: 'array', items: to('Filter') } }, ['also']),
+    // Many required steps after the one that may be left out.
+    Step1: object({ step2: to('Step2') }),
+    Step2: object({ step3: to('Step3') }, ['step3']),
+    Step3: object({ step4: to('Step4') }, ['step4']),
+    Step4: object({ step5: to('Step5') }, ['step5']),
+    Step5: object({ step1: to('Step1') }, ['step1']),
+    Link: { ...object({ next: to('Link') }, ['next']), nullable: true },
+    Chain: object({ next: { ...to('Chain'), nullable: true } }, ['next']),
+    // No value of `Endless` ends, so none is given for what may be left out.
+    Loose: object({
+      one: to('Endless'),
+      all: { type: 'array', items: to('Endless') },
+      any: { oneOf: [to('Endless'), { type: 'string' }] },
+    }),
+  }
+  const spec = {
+    openapi: '3.1.0',
+    info: { title: 'Recursive', version: '1.0.0' },
+    paths: Object.fromEntries(
+      Object.keys(recursive).map((name) => [
+        `/${name}`,
+        {
+          get: {
+            operationId: `get${name}`,
+            responses: {
+              '200': { description: 'OK', content: { 'application/json': { schema: to(name) } } },
+            },
+          },
+        },
+      ]),
+    ),
+    components: {
+      schemas: { ...recursive, Endless: object({ next: to('Endless') }, ['next']) },
+    },
+  } as unknown as OpenAPI
+
+  it('answers each with a body the model accepts', async () => {
+    const server = await mountMock(spec, {})
+    const models = await generateModels(spec)
+    for (const name of Object.keys(recursive)) {
+      const model = models[`${name}Schema`]
+      expect(model).toBeDefined()
+      for (let i = 0; i < 20; i += 1) {
+        const response = await server.request(`/${name}`)
+        const text = await response.text()
+        // Elysia writes a number as text, and `null` as nothing.
+        const body: unknown = text === '' ? null : JSON.parse(text)
+        expect(response.status).toBe(200)
+        expect(model && Value.Check(model, body)).toBe(true)
+      }
+    }
   })
 })
 
