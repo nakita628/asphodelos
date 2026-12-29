@@ -713,6 +713,9 @@ one repeated; `integer` fields are read from text by `t.Integer()` as they are. 
 references a component schema takes a copy of that schema, read from text the same way; the
 component itself stays typed for the JSON bodies that share it.
 
+A media type is compared without its parameters and its case: a body declared as
+`application/json; charset=utf-8` is read as `application/json`.
+
 Wherever a value arrives as text — a query, path, header or cookie parameter, or a form field — a
 `number` or `boolean` `enum` or `const` accepts the spelling of each member beside the member and
 reads it into the literal (`?level=2` reaches the handler as `2`, typed `1 | 2 | 3`), and a nullable

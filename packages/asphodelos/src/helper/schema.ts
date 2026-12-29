@@ -37,16 +37,6 @@ export function isIgnoredParameter(p: { readonly in?: string; readonly name?: st
   )
 }
 
-export function jsonSchema(
-  content:
-    | {
-        readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
-      }
-    | undefined,
-) {
-  return content?.['application/json']?.schema
-}
-
 /** A media type without its parameters, in lower case: `application/json; charset=utf-8` → `application/json`. */
 function mediaEssence(type: string) {
   return (type.split(';')[0] ?? '').trim().toLowerCase()
@@ -96,19 +86,32 @@ const BODY_MEDIA_PRIORITY = [
   'application/octet-stream',
 ] as const
 
-function pickBodyMedia(
+/**
+ * The entry of a request body that is read, with its media type: the best of those that declare a
+ * schema. A key is compared without its parameters, and the plain `application/json` goes before
+ * `application/json; charset=utf-8`.
+ */
+export function pickBodyMedia(
   content:
     | {
         readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
       }
     | undefined,
 ) {
-  if (!content) return undefined
-  for (const m of BODY_MEDIA_PRIORITY) {
-    const entry = content[m]
-    if (entry?.schema) return { mediaType: m, schema: entry.schema }
+  for (const mediaType of BODY_MEDIA_PRIORITY) {
+    const keys = Object.keys(content ?? {}).filter((key) => mediaEssence(key) === mediaType)
+    for (const key of [mediaType, ...keys]) {
+      const media = content?.[key]
+      if (media?.schema) return { mediaType, media, schema: media.schema }
+    }
   }
   return undefined
+}
+
+/** The schema of the JSON content of a request body. */
+export function jsonSchema(content: Parameters<typeof pickBodyMedia>[0]) {
+  const picked = pickBodyMedia(content)
+  return picked?.mediaType === 'application/json' ? picked.schema : undefined
 }
 
 /** The name of the component a schema refers to, `null` when it refers to none. */
@@ -207,8 +210,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
   const component = ref && isForm ? components?.schemas?.[ref] : undefined
   if (ref && !component) return { ref }
   const schema = isForm ? inlinePropertyRefs(component ?? picked.schema, components) : picked.schema
-  const media = body.content?.[mediaType]
-  const mediaExt = media && !isReference(media) ? pickVendorExtensions(media) : {}
+  const mediaExt = isReference(picked.media) ? {} : pickVendorExtensions(picked.media)
   const bodyExt = pickVendorExtensions(body)
   const schemaExt = pickVendorExtensions(schema)
   const inline: Schema = {
@@ -305,7 +307,8 @@ export function schemaType(schema: Schema): Type | undefined {
 /** The one document a parameter declares under `content`, with its media type. */
 function contentSchema(p: Parameter): { mediaType: string; schema: Schema } | undefined {
   for (const [mediaType, media] of Object.entries(p.content ?? {})) {
-    if (isMediaWithSchema(media)) return { mediaType, schema: media.schema }
+    if (!isMediaWithSchema(media)) continue
+    return { mediaType: mediaEssence(mediaType), schema: media.schema }
   }
   return undefined
 }

@@ -873,6 +873,28 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     )
   })
 
+  it('types the body by the media type that the app reads, whatever its parameters', () => {
+    const { appType } = makeAppType({
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: {
+        '/notes': {
+          post: {
+            operationId: 'addNote',
+            requestBody: {
+              content: {
+                'text/plain': { schema: { type: 'string' } },
+                'application/json; charset=utf-8': { schema: { type: 'number' } },
+              },
+            },
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      },
+    })
+    expect(appType).toContain('{ "notes": { post: { body: number; ')
+  })
+
   it('drops the OpenAPI default response bucket', () => {
     const openAPI: OpenAPI = {
       openapi: '3.1.0',
