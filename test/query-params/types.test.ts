@@ -66,6 +66,7 @@ describe('query parameter types', () => {
   it('types a union as its branches', () => {
     assertType<Equal<Combinators['ranges'], number | undefined>>(true)
     assertType<Equal<Combinators['number_or_name'], string | number | undefined>>(true)
+    assertType<Equal<Combinators['ranges_or_null'], number | null | undefined>>(true)
     expect(true).toBe(true)
   })
 

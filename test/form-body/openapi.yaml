@@ -46,6 +46,7 @@ paths:
                 percent: { anyOf: [{ type: number }, { type: string, enum: [''] }] }
                 level_or_all: { oneOf: [{ type: integer, enum: [1, 2] }, { type: boolean }] }
                 ranges: { oneOf: [{ type: number, maximum: 1 }, { type: number, minimum: 10 }] }
+                number_or_commit: { anyOf: [{ type: number }, { type: string }] }
       responses:
         '200': { description: OK }
   /multipart:

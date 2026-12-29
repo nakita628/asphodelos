@@ -125,7 +125,9 @@ describe('asphodelosVite in a Vite dev server', () => {
       ),
     ).toBe(true)
     expect(await waitFor(() => reloads.includes('full-reload'))).toBe(true)
-    expect(existsSync(path.join(projectDir, 'app/modules/health/index.ts'))).toBe(true)
+    // The reload may still be that of the start, so the file is waited for as well.
+    const added = path.join(projectDir, 'app/modules/health/index.ts')
+    expect(await waitFor(() => existsSync(added))).toBe(true)
   }, 120_000)
 
   it('reloads an edited config and cleans up the output it no longer names', async () => {

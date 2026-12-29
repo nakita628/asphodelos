@@ -267,6 +267,12 @@ paths:
             in: query,
             schema: { oneOf: [{ type: integer, maximum: 10 }, { type: string }] },
           }
+        - {
+            name: ranges_or_null,
+            in: query,
+            schema:
+              { oneOf: [{ type: number, maximum: 1 }, { type: [number, 'null'], minimum: 10 }] },
+          }
         - { name: trim, in: query, schema: { type: string, x-trim: true } }
         - { name: lower, in: query, schema: { type: string, x-toLowerCase: true } }
         - {

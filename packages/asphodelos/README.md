@@ -806,7 +806,11 @@ of digits that `t.String()` takes too.
 
 In a parameter or a form field, a number that is out of the bounds of one branch is read by the next
 one that accepts it: for `oneOf: [{ type: integer, maximum: 10 }, { type: string }]`, `7` is a number
-and `42` a string. Where a branch is a list or an object, such a number is still refused.
+and `42` a string. Where a branch is a list, an object or a date, such a number is still refused.
+
+Elysia takes one parameter name for a place in the paths. Where the document has several, as in
+`/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use one for all of them:
+the longest identifier, `params.userId`, unless a path has it further in as well.
 
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.

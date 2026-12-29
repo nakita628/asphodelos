@@ -12,7 +12,12 @@ import {
 } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
 import { expandStatusRanges } from '../../helper/openapi.js'
-import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
+import {
+  elysiaPath,
+  isElysiaRoutePath,
+  renameOperationParams,
+  routedPaths,
+} from '../../helper/path-params.js'
 import {
   collectSchemaRefs,
   isIgnoredParameter,
@@ -312,13 +317,18 @@ function makeRoutes(openAPI: OpenAPI, prefix?: string) {
   // The app is built with `new Elysia({ prefix })`, which registers the prefix as written.
   const prefixKeys: readonly string[] =
     prefix && prefix !== '/' ? prefix.split('/').filter((s) => s.length > 0) : []
-  for (const [pathStr, pathItem] of Object.entries(openAPI.paths ?? {})) {
-    if (!pathItem || !isElysiaRoutePath(pathStr)) continue
-    const keys = [...prefixKeys, ...pathToKeys(pathStr)]
+  const { components } = openAPI
+  for (const { path: routed, renames, item: pathItem } of routedPaths(openAPI.paths)) {
+    if (!pathItem) continue
+    const keys = [...prefixKeys, ...pathToKeys(routed)]
     for (const method of HTTP_METHODS) {
       const operation = pathItem[method]
       if (!operation) continue
-      out.push(nestRoute(keys, method, makeOperationTs(operation, openAPI.components)))
+      const declared = (operation.parameters ?? []).flatMap(
+        (parameter) => resolveParameter(parameter, components) ?? [],
+      )
+      const named = renameOperationParams({ ...operation, parameters: declared }, renames)
+      out.push(nestRoute(keys, method, makeOperationTs(named, components)))
     }
   }
   return out

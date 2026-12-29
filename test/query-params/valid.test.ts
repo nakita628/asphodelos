@@ -425,6 +425,8 @@ describe('combinators: the text is read once', () => {
     ['number_or_name', '7', { valueType: 'number', valueText: '7' }],
     ['number_or_name', '42', { valueType: 'string', valueText: '42' }],
     ['number_or_name', 'abc', { valueType: 'string', valueText: 'abc' }],
+    ['ranges_or_null', '12', { valueType: 'number', valueText: '12' }],
+    ['ranges_or_null', 'null', { valueType: 'null', valueText: 'null' }],
   ])('%s accepts %j', async (name, value, echo) => {
     const { status, body } = await get(`/combinators?${name}=${value}`)
     expect(status).toBe(200)

@@ -19,6 +19,8 @@ export function number(schema: Schema, context: TypeboxCtx = {}) {
   ])
   return orLater(schema, context, (inner) => {
     const isText = schema.format === 'numeric' || readsTextItself(inner)
-    return `${isText ? 't.Numeric' : 't.Number'}(${opts})`
+    // Without options it takes `Infinity`, which a later branch may be written for.
+    const args = opts || (inner.readsText ? '{}' : '')
+    return `${isText ? 't.Numeric' : 't.Number'}(${args})`
   })
 }

@@ -23,7 +23,8 @@ const WORDED = new Set<Schema['format']>([
 /** What a schema is a choice of, however deep the choice is nested. */
 function choicesOf(schema: Schema): readonly Schema[] {
   const members = schema.oneOf ?? schema.anyOf
-  if (members) return members.flatMap(choicesOf)
+  // A verbatim transform is written in place of a union.
+  if (members && schema['x-transform'] === undefined) return members.flatMap(choicesOf)
   return isTypeArray(schema.type) ? schema.type.map((type) => ({ ...schema, type })) : [schema]
 }
 
@@ -32,9 +33,11 @@ function literalsOf(schema: Schema): readonly unknown[] | undefined {
   return schema.const === undefined ? schema.enum : [schema.const]
 }
 
+/** Whether a schema is a scalar, but for a date, which Elysia reads from a number as well. */
 function isScalar(schema: Schema) {
-  const { $ref, allOf, not, type } = schema
+  const { $ref, allOf, not, type, format } = schema
   if ([$ref, allOf, not, schema['x-transform']].some((value) => value !== undefined)) return false
+  if (format === 'date' || format === 'date-time') return false
   const literals = literalsOf(schema)
   if (literals) return literals.every((value) => typeof value !== 'object' || value === null)
   return type !== undefined && type !== 'object' && type !== 'array'
@@ -48,9 +51,12 @@ function isNumeric(schema: Schema) {
   return schema.type === 'integer' || schema.type === 'number'
 }
 
-/** Whether a value is what its text spells, where one JSON document carries its type. */
+/**
+ * Whether a value is what its text spells, where one JSON document carries its type, and is decoded,
+ * as TypeBox does not do for the branches of an additional property.
+ */
 function isSpelled(context: TypeboxCtx) {
-  return isTextInput(context) && context.elysiaKind !== 'json-string'
+  return isTextInput(context) && context.elysiaKind !== 'json-string' && context.isRest !== true
 }
 
 /** The context of a branch, with the `later` ones for a number that its bounds refuse. */
@@ -68,7 +74,11 @@ export function orLater(
   context: TypeboxCtx,
   number: (context: TypeboxCtx) => string,
 ) {
-  const isBounded = schema.format === 'int32' || BOUNDS.some((key) => schema[key] !== undefined)
+  // A text such as `5e97891`, a commit, spells a number that is not finite, which has no value.
+  const isBounded =
+    schema.type === 'number' ||
+    schema.format === 'int32' ||
+    BOUNDS.some((key) => schema[key] !== undefined)
   const later = (context.later ?? []).flatMap(choicesOf).filter(isNumeric)
   if (!isBounded || later.length === 0) return number(context)
   // Inside a transform nothing but the schema reads the text.
@@ -77,7 +87,7 @@ export function orLater(
   const text = `t.String({format:"${type === 'integer' ? type : 'numeric'}",default:0})`
   const rest = 'for(const branch of later){try{return Value.Decode(branch,v)}catch{}}'
   const read = `try{return Value.Decode(own,v)}catch(error){${rest}throw (error as{error?:unknown}).error??error}`
-  return `((own,later)=>t.Transform(t.Union([${text},own],{type:"${type}"})).Decode((v)=>{${read}}).Encode((v)=>v))(${number(inner)},[${later.map((branch) => typebox(branch, inner)).join(',')}])`
+  return `((own,later)=>t.Transform(t.Union([${text},own],{type:"${type}"})).Decode((v)=>{${read}}).Encode((v)=>v as never))(${number(inner)},[${later.map((branch) => typebox(branch, inner)).join(',')}])`
 }
 
 export function union(schemas: readonly Schema[], parent?: Schema, context: TypeboxCtx = {}) {

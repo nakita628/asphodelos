@@ -8,6 +8,7 @@ import {
   isTreatyPath,
   normalizePath,
   renameOperationParams,
+  routedPaths,
 } from './path-params.js'
 
 describe('canonicalParamNames', () => {
@@ -35,10 +36,51 @@ describe('canonicalParamNames', () => {
     })
   })
 
-  it('skips a position whose spelling carries a non-identifier char (URL suffix glue)', () => {
-    expect(canonicalParamNames(['/Accounts/{Sid.json}', '/Accounts/{AccountSid}/Calls']).size).toBe(
-      0,
-    )
+  it('prefers an identifier to a longer spelling that is none', () => {
+    const canon = canonicalParamNames(['/filter/{permission-id}', '/filter/{permissionId}/x'])
+    expect(canon.get('filter/{}')).toBe('permissionId')
+  })
+
+  // Elysia throws where a path has one name twice.
+  it.each<[string, readonly string[], readonly string[]]>([
+    [
+      'the longest name to the place further in that has it',
+      ['/teams/{year}/{page}', '/teams/{page}'],
+      ['/teams/{year}/{page}', '/teams/{year}'],
+    ],
+    [
+      'an identifier to it as well',
+      ['/folders/{folder-id}/{id}', '/folders/{id}'],
+      ['/folders/{folder-id}/{id}', '/folders/{folder-id}'],
+    ],
+    [
+      'only what a place further in is named with',
+      ['/x/{id}/{user}', '/x/{user}', '/x/{id}/{user_name}/y'],
+      ['/x/{user}/{user_name}', '/x/{user}', '/x/{user}/{user_name}/y'],
+    ],
+    [
+      'a name to a place further in that has text before it, which is never renamed',
+      ['/apps/{id}/v{version}', '/apps/{version}'],
+      ['/apps/{id}/v{version}', '/apps/{id}'],
+    ],
+    [
+      'every name it has, for one with a number',
+      ['/flags/{env}/{flag}', '/flags/{flag}/targets/{env}'],
+      ['/flags/{flag2}/{flag}', '/flags/{flag2}/targets/{env}'],
+    ],
+    [
+      'a name with a number to a place before it that has text before it',
+      ['/v{flag2}/{env}/{flag}', '/v{flag2}/{flag}/targets/{env}'],
+      ['/v{flag2}/{flag3}/{flag}', '/v{flag2}/{flag3}/targets/{env}'],
+    ],
+  ])('leaves %s', (_, paths, routed) => {
+    const canon = canonicalParamNames(paths)
+    expect(paths.map((path) => normalizePath(path, canon).path)).toStrictEqual([...routed])
+  })
+
+  it('names a position whose spellings are no identifiers too', () => {
+    const canon = canonicalParamNames(['/analyses/{project-id}', '/analyses/{analysis-id}/x'])
+    expect(canon.get('analyses/{}')).toBe('analysis-id')
   })
 })
 
@@ -57,10 +99,41 @@ describe('normalizePath', () => {
     expect(result.renames.size).toBe(0)
   })
 
+  it('keeps the mark of an optional parameter, which is no part of its name', () => {
+    expect(canonicalParamNames(['/posts/{id?}', '/posts/{id}/comments']).size).toBe(0)
+    const canon = canonicalParamNames(['/posts/{id?}', '/posts/{post}/comments'])
+    const result = normalizePath('/posts/{id?}', canon)
+    expect(result.path).toBe('/posts/{post?}')
+    expect(Object.fromEntries(result.renames)).toStrictEqual({ id: 'post' })
+  })
+
   it('is a no-op when no canonical names apply', () => {
     const result = normalizePath('/users/{id}', new Map())
     expect(result.path).toBe('/users/{id}')
     expect(result.renames.size).toBe(0)
+  })
+})
+
+describe('routedPaths', () => {
+  it('spells every path as the app routes it, and leaves out what it does not', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const routed = routedPaths({
+        '/users/{id}': 1,
+        '/users/{userId}/posts/': 2,
+        '/users/{id}.json': 3,
+      })
+      expect(routed).toStrictEqual([
+        { path: '/users/{userId}', renames: new Map([['id', 'userId']]), item: 1 },
+        { path: '/users/{userId}/posts', renames: new Map(), item: 2 },
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('has no path for a document without any', () => {
+    expect(routedPaths(undefined)).toStrictEqual([])
   })
 })
 

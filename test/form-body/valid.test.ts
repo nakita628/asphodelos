@@ -89,6 +89,9 @@ describe('urlencoded: every kind of field is read from text', () => {
     ['level_or_all', 'true', { valueType: 'boolean', valueText: 'true' }],
     ['ranges', '0', { valueType: 'number', valueText: '0' }],
     ['ranges', '12', { valueType: 'number', valueText: '12' }],
+    ['number_or_commit', '5', { valueType: 'number', valueText: '5' }],
+    // Read as a number, it is infinite.
+    ['number_or_commit', '5e97891', { valueType: 'string', valueText: '5e97891' }],
   ])('%s reads %s', async (name, value, echo) => {
     const { status, body } = await post('/urlencoded', `${name}=${value}`, URLENCODED)
     expect(status).toBe(200)

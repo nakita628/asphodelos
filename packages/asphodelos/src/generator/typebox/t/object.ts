@@ -39,6 +39,11 @@ function childCtxFor(parentCtx: TypeboxCtx, propSchema: Schema, key?: string): T
   return text
 }
 
+/** The context of an additional property. */
+function restCtxFor(parentCtx: TypeboxCtx, additional: Schema): TypeboxCtx {
+  return { ...childCtxFor(parentCtx, additional), isRest: true }
+}
+
 export function object(schema: Schema, context: TypeboxCtx = {}) {
   const properties = schema.properties ?? {}
   const required = new Set(schema.required)
@@ -58,7 +63,7 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
 
   const additional = schema.additionalProperties
   if (Object.keys(properties).length === 0 && typeof additional === 'object') {
-    const additionalCtx = childCtxFor(context, additional)
+    const additionalCtx = restCtxFor(context, additional)
     const valueExpr = typebox(additional, additionalCtx)
     const opts = options([
       ['minProperties', schema.minProperties],
@@ -77,7 +82,7 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
     additional === false
       ? false
       : typeof additional === 'object'
-        ? raw(typebox(additional, childCtxFor(context, additional)))
+        ? raw(typebox(additional, restCtxFor(context, additional)))
         : undefined
   const opts = options([
     ['minProperties', schema.minProperties],

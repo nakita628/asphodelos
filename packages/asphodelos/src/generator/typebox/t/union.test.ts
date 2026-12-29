@@ -55,7 +55,7 @@ describe('union', () => {
     const low: Schema = { type: 'number', maximum: 1 }
     const high: Schema = { type: 'number', minimum: 10 }
     const orLater = (own: string, later: string, [type, format] = ['number', 'numeric']) =>
-      `((own,later)=>t.Transform(t.Union([t.String({format:"${format}",default:0}),own],{type:"${type}"})).Decode((v)=>{try{return Value.Decode(own,v)}catch(error){for(const branch of later){try{return Value.Decode(branch,v)}catch{}}throw (error as{error?:unknown}).error??error}}).Encode((v)=>v))(${own},[${later}])`
+      `((own,later)=>t.Transform(t.Union([t.String({format:"${format}",default:0}),own],{type:"${type}"})).Decode((v)=>{try{return Value.Decode(own,v)}catch(error){for(const branch of later){try{return Value.Decode(branch,v)}catch{}}throw (error as{error?:unknown}).error??error}}).Encode((v)=>v as never))(${own},[${later}])`
 
     it('leaves a number that the bounds of a branch refuse to the ones after it', () => {
       const read = orLater('t.Numeric({maximum:1})', 't.Numeric({minimum:10})')
@@ -85,9 +85,15 @@ describe('union', () => {
         [low, { type: 'boolean' }, { type: 'string', enum: ['now'] }],
       ],
       ['the string has a format', [low, { type: 'string', format: 'uuid' }]],
-      ['the number has no bounds', [{ type: 'number' }, { type: 'string' }]],
+      ['the integer has no bounds', [{ type: 'integer' }, { type: 'string' }]],
     ])('leaves it to Elysia where %s', (_, schemas) => {
       expect(union(schemas, undefined, query)).not.toContain('Value')
+    })
+
+    it('leaves a number that is not finite, as `5e97891` spells one, to a later string', () => {
+      expect(union([{ type: 'number' }, { type: 'string' }], undefined, form)).toBe(
+        `t.Union([${orLater('t.Numeric({})', 't.String()')},t.String()])`,
+      )
     })
 
     it('reads each branch as a field of a form is read', () => {
@@ -105,6 +111,9 @@ describe('union', () => {
       ['an object', { type: 'object' }],
       ['a component', { $ref: '#/components/schemas/Filter' }],
       ['a list of types with one', { type: ['array', 'string'] }],
+      // Elysia decodes a query twice, and takes the number that the first pass gives for a date.
+      ['a date', { type: 'string', format: 'date-time' }],
+      ['a transform', { oneOf: [{ type: 'string' }], 'x-transform': 't.String()' }],
     ])('is as in a JSON body beside %s', (_, schema) => {
       const schemas = [low, schema, high, { type: 'string' } as const]
       expect(union(schemas, undefined, query)).toBe(union(schemas))
@@ -118,6 +127,10 @@ describe('union', () => {
       expect(union([low, high], undefined, json)).toBe(plain)
       expect(typebox({ type: ['number', 'string'], maximum: 1 }, json)).not.toContain('Value')
       const code: Schema = { anyOf: [low, { type: 'string' }] }
+      // TypeBox decodes no branch of an additional property.
+      expect(
+        typebox({ type: 'object', additionalProperties: code }, { mediaType: form.mediaType }),
+      ).toContain('t.Union([t.Number({maximum:1}),t.String()])')
       expect(typebox({ type: 'object', properties: { code } }, form)).toContain(
         't.Union([t.Number({maximum:1}),t.String()])',
       )

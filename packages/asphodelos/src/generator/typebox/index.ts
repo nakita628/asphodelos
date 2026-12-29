@@ -51,6 +51,8 @@ export type TypeboxCtx = {
    * `null` is then read from its spelling, where a JSON body would carry the value itself.
    */
   readonly text?: true
+  /** The value is an additional property. */
+  readonly isRest?: true
   /** On a branch of a union that arrives as text, the branches after it. */
   readonly later?: readonly Schema[] | undefined
 }

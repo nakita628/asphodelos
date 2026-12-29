@@ -664,6 +664,43 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     expect(makeAppType(openAPI).appType).toContain('response: { 200: unknown; 201: unknown; ')
   })
 
+  // Treaty calls a segment by its name, so two names for one are two functions in one place.
+  it('names a path parameter as the app does where two paths name it differently', () => {
+    const openAPI: OpenAPI = {
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: {
+        '/users/{id}': {
+          get: {
+            parameters: [{ $ref: '#/components/parameters/Id' }],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/users/{userId}/posts': {
+          get: {
+            parameters: [
+              { name: 'userId', in: 'path', required: true, schema: { type: 'string' } },
+            ],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      },
+      components: {
+        parameters: {
+          Id: { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
+        },
+      },
+    }
+    const { routes } = makeAppType(openAPI)
+    expect(routes).toHaveLength(2)
+    expect(routes[0]).toStartWith(
+      '{ "users": { ":userId": { get: { body: unknown; params: { "userId": number }; ',
+    )
+    expect(routes[1]).toStartWith(
+      '{ "users": { ":userId": { "posts": { get: { body: unknown; params: { "userId": string }; ',
+    )
+  })
+
   it('prepends prefix segments to every route key', () => {
     const openAPI: OpenAPI = {
       openapi: '3.1.0',
