@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'bun:test'
 
-import type { Components, Operation, Parameter, RequestBody } from '../openapi/index.js'
+import type { Components, Operation, Parameter, RequestBody, Schema } from '../openapi/index.js'
 import {
   bodyInfo,
   collectSchemaRefs,
   inlineScalarRefs,
+  isBodiless,
   isIgnoredParameter,
   jsonMediaType,
-  jsonResponseSchema,
   jsonSchema,
   makeParamsSchema,
   moduleComponentRefs,
   refSchemaName,
   responseInfo,
+  responseSchema,
   sccSchemas,
   schemaRefKinds,
   stringifiedRefKinds,
@@ -115,35 +116,68 @@ describe('jsonMediaType', () => {
   })
 })
 
-describe('jsonResponseSchema', () => {
-  it('returns the application/json schema ahead of a +json one', () => {
-    expect(
-      jsonResponseSchema({
-        'application/problem+json': { schema: { type: 'integer' } },
-        'application/json': { schema: { type: 'string' } },
-      }),
-    ).toStrictEqual({ type: 'string' })
+describe('responseSchema', () => {
+  const text = { type: 'string' } as const
+  const list = { type: 'array', items: text } as const
+
+  it.each<[string, Parameters<typeof responseSchema>[0], Schema | undefined]>([
+    ['no content', undefined, undefined],
+    ['an empty content', {}, undefined],
+    [
+      'the best JSON',
+      { 'application/problem+json': { schema: text }, 'application/json': { schema: list } },
+      list,
+    ],
+    [
+      'a JSON type that has a schema',
+      { 'application/json': {}, 'application/problem+json': { schema: list } },
+      list,
+    ],
+    ['a vendor +json type', { 'application/vnd.example+json': { schema: list } }, list],
+    // They name no other type, so the schema is that of the value.
+    ['any type', { '*/*': { schema: list } }, list],
+    ['any application type', { 'application/*': { schema: list } }, list],
+    ['any type beside a named one', { '*/*': { schema: list }, 'image/png': {} }, {}],
+    ['a text', { 'text/plain; charset=utf-8': { schema: text } }, text],
+    [
+      'texts that say the same',
+      { 'text/csv': { schema: text }, 'text/html': { schema: text } },
+      text,
+    ],
+    // Of what is left a handler may have anything.
+    ['JSON without a schema', { 'application/json': {} }, {}],
+    ['a text without a schema', { 'text/plain': {} }, {}],
+    ['a text of another type', { 'text/xml': { schema: list } }, {}],
+    ['a text beside a file', { 'text/csv': { schema: text }, 'application/pdf': {} }, {}],
+    ['events', { 'text/event-stream': { schema: text } }, {}],
+    ['a file', { 'image/png': { schema: { type: 'string', format: 'binary' } } }, {}],
+    ['a file of any type', { '*/*': { schema: { type: 'string', format: 'binary' } } }, {}],
+    [
+      'a file as text',
+      { 'text/plain': { schema: { type: 'string', format: 'byte' as never } } },
+      {},
+    ],
+    ['a $ref', { 'text/plain': { $ref: '#/components/mediaTypes/Text' } }, {}],
+  ])('of %s', (_, content, schema) => {
+    expect(responseSchema(content)).toStrictEqual(schema)
   })
 
-  it('skips a JSON media type that declares no schema', () => {
-    expect(
-      jsonResponseSchema({
-        'application/json': {},
-        'application/problem+json': { schema: { type: 'integer' } },
-      }),
-    ).toStrictEqual({ type: 'integer' })
+  it('of a file that is a component or a branch', () => {
+    const file = { type: 'string', format: 'binary' } as const
+    const components = { schemas: { File: file, Either: { oneOf: [text, file] } } }
+    for (const name of ['File', 'Either']) {
+      const content = { '*/*': { schema: { $ref: `#/components/schemas/${name}` } } } as const
+      expect(responseSchema(content, { components })).toStrictEqual({})
+    }
   })
 
-  it('returns the schema of a vendor +json media type', () => {
-    expect(
-      jsonResponseSchema({ 'application/vnd.example+json': { schema: { type: 'string' } } }),
-    ).toStrictEqual({ type: 'string' })
-  })
-
-  it('returns undefined when no media type is JSON', () => {
-    expect(
-      jsonResponseSchema({ 'application/xml': { schema: { type: 'string' } } }),
-    ).toBeUndefined()
+  it('of an answer that never has a body', () => {
+    const content = { 'text/plain': { schema: text } }
+    expect(responseSchema(content, { isBodiless: true })).toStrictEqual({})
+    expect(responseSchema(undefined, { isBodiless: true })).toBeUndefined()
+    expect(isBodiless('head', '200')).toBe(true)
+    expect(['100', '204', '205', '304'].every((status) => isBodiless('get', status))).toBe(true)
+    expect(isBodiless('get', '200')).toBe(false)
   })
 })
 
@@ -833,13 +867,9 @@ describe('responseInfo', () => {
     expect(responseInfo({ description: 'no body' })).toStrictEqual({ void: true })
   })
 
-  it('returns { void } when application/json is absent', () => {
-    expect(
-      responseInfo({
-        description: 'xml',
-        content: { 'application/xml': { schema: { type: 'string' } } },
-      }),
-    ).toStrictEqual({ void: true })
+  it('returns { inline } for content that is not checked, which is not void', () => {
+    const content = { 'application/xml': { schema: { type: 'string' } } } as const
+    expect(responseInfo({ description: 'xml', content })).toStrictEqual({ inline: {} })
   })
 
   it('returns { inline } for a vendor +json response', () => {
