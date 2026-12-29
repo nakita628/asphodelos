@@ -744,10 +744,14 @@ models, the types and the mock all read the result. The objects an `allOf` lists
 intersection, `t.Intersect([PetSchema, …])`, unless one of them only narrows a property that another
 declares.
 
-A `type` alone beside a `$ref` only repeats the component's and is not read. Keywords that cannot be
-generated as one schema with the component are left out with a warning: another string format, new
-properties for a component with `additionalProperties: false`, any keyword with a component that is
-a `oneOf` or an `anyOf`, and those beside a reference that a component makes to itself.
+A `type` alone beside a `$ref` only repeats the component's and is not read. An
+`additionalProperties` there is said of the properties that neither the component nor the keywords
+declare.
+
+Keywords that cannot be generated as one schema with the component are left out with a warning:
+another string format or pattern, new properties for a component with `additionalProperties: false`,
+any keyword with a component that is a `oneOf` or an `anyOf`, those beside a reference that a
+component makes to itself, and those that need a copy inside three others.
 
 ### String Formats
 
