@@ -50,20 +50,25 @@ export function declarationOf(statement: Statement): Declaration | Statement {
   return statement
 }
 
+/** The code between two places with blanks for its comments, so that every character stays where it is. */
+export function blanked({ code, comments }: Source, start: number, end: number) {
+  return comments
+    .filter((comment) => comment.start >= start && comment.end <= end)
+    .reduce(
+      (text, comment) =>
+        `${text.slice(0, comment.start - start)}${' '.repeat(comment.end - comment.start)}${text.slice(comment.end - start)}`,
+      code.slice(start, end),
+    )
+}
+
 /**
  * Where the code of a statement ends. Code that is written without semicolons has one in front of a
  * `(` or a `[`, which the parser takes for the end of the statement above.
  */
-export function codeEnd({ code, comments }: Source, { start, end }: Span) {
+export function codeEnd(source: Source, { start, end }: Span) {
+  const { code } = source
   if (code[end - 1] !== ';') return end
-  const withoutComments = comments
-    .filter((comment) => comment.start >= start && comment.end < end)
-    .reduce(
-      (text, comment) =>
-        `${text.slice(0, comment.start - start)}${' '.repeat(comment.end - comment.start)}${text.slice(comment.end - start)}`,
-      code.slice(start, end - 1),
-    )
-  const last = start + withoutComments.trimEnd().length
+  const last = start + blanked(source, start, end - 1).trimEnd().length
   return code.slice(last, end).includes('\n') ? last : end
 }
 

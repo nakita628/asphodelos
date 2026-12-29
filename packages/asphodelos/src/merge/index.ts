@@ -3,6 +3,7 @@ import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'o
 import { NO_SURROUNDINGS } from './call.js'
 import type { Surroundings } from './call.js'
 import { loadedIn } from './chain.js'
+import { warnOfGone } from './outcome.js'
 import { importsOf, namesOf, targetOf } from './scope.js'
 import type { File, Roots } from './scope.js'
 import { statementKey } from './statement-key.js'
@@ -81,7 +82,7 @@ function isExtendable({ importKind, specifiers }: ImportDeclaration) {
 function editImports(
   existing: Source,
   generated: Source,
-  { read, unwanted, dropped }: Omit<ReturnType<typeof editChains>, 'edits'>,
+  { read, unwanted, dropped }: Omit<ReturnType<typeof editChains>, 'edits' | 'gone'>,
 ): readonly Edit[] {
   const { program } = existing
   const own = program.body.filter(isImport)
@@ -169,13 +170,15 @@ export function mergeSource(
   }
   const other = parseSource(generated)
   const around = { ...NO_SURROUNDINGS, ...surroundings }
-  const { edits, ...names } = editChains(source, other, file, around)
-  return withEdits(existing, [
+  const { edits, gone, ...names } = editChains(source, other, file, around)
+  const merged = withEdits(existing, [
     ...editImports(source, other, names),
     // A chain ends where its statement does, so that what is added to it comes in front of the next.
     ...edits,
     ...editStatements(source, other),
   ])
+  warnOfGone(file, merged, gone)
+  return merged
 }
 
 /** Whether a merge has to know the other files of the user, which are the `surroundings`. */

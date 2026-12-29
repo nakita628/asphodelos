@@ -3,12 +3,16 @@ import path from 'node:path'
 import { knownOf } from './answer.js'
 import { nameOf } from './call.js'
 import type { Merge } from './call.js'
+import { loadedIn, routeOf } from './chain.js'
 import type { Link } from './chain.js'
 import { missingFor, writtenIn } from './models.js'
+import { textsIn } from './node.js'
 import { placeCall } from './place.js'
 import type { Addition } from './place.js'
 import { isOutdated } from './refresh.js'
 import type { Checks, Refreshed } from './refresh.js'
+import { textsOf } from './route.js'
+import { parseSource } from './syntax.js'
 
 /** What becomes of a call of the generated file. */
 type Outcome =
@@ -36,16 +40,17 @@ export function outcomeOfNew(
   }
   const addition = placeCall(key, link, merge)
   if (typeof addition === 'string') return { is: 'left', text: `as ${addition}` }
-  const models = writtenIn(merge.generated, missingFor(merge, addition.root, [link]))
+  const texts = textsIn(link.args)
+  const models = writtenIn(merge.generated, missingFor(merge, addition.root, texts))
   const others = [...new Set([...addition.names, ...models.names])].filter((one) => taken.has(one))
   if (others.length > 0) {
     return { is: 'left', text: `as it has ${others.join(', ')} for something else` }
   }
-  const texts = [
+  const said = [
     known.text ? `which ${known.text} may have answered so far` : [],
     addition.beside ? `for which a guard of ${addition.beside} does not hold` : [],
   ].flat()
-  return { is: 'added', addition, ...(texts.length > 0 ? { text: texts.join(', and ') } : {}) }
+  return { is: 'added', addition, ...(said.length > 0 ? { text: said.join(', and ') } : {}) }
 }
 
 /** What the user is to know of a route that both files have. */
@@ -53,7 +58,7 @@ export function outcomesOf({
   link,
   updated: { naming, isStub, why },
 }: Refreshed): readonly Named[] {
-  const text = 'whose handler may read the old name'
+  const text = 'whose handler or hooks may read the old name'
   return [
     naming === 'new' && !isStub ? [{ link, outcome: { is: 'renamed', text } as const }] : [],
     why === undefined ? [] : [{ link, outcome: { is: 'kept', text: `as ${why}` } as const }],
@@ -77,5 +82,18 @@ export function warnOf(file: string, all: readonly Named[]) {
     const list = those.map(({ link }) => nameOf(link)).join(', ')
     const [first] = those
     if (first) console.warn(`[asphodelos] ${first.said} ${file}: ${list}, ${first.text}`)
+  }
+}
+
+/** Says of a file which routes still name a component that the document has no more. */
+export function warnOfGone(file: string, code: string, gone: readonly string[]) {
+  if (gone.length === 0) return
+  const { calls } = loadedIn(parseSource(code).program)
+  const routes = calls.flatMap(({ link }) => (routeOf(link) ? [link] : []))
+  for (const name of new Set(gone)) {
+    const list = routes.filter((link) => textsOf(link).includes(name)).map(nameOf)
+    if (list.length === 0) continue
+    const why = `as '${name}' in them is no component of the document any more`
+    console.warn(`[asphodelos] not updated in ${file}: ${list.join(', ')}, ${why}`)
   }
 }

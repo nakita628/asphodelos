@@ -1,8 +1,9 @@
 import { clashingFor } from './answer.js'
 import type { Merge, Surroundings } from './call.js'
-import { compare, isTelling, refreshedIn } from './compare.js'
+import { compare, isTelling } from './compare.js'
 import type { Both } from './compare.js'
 import type { Answer } from './match.js'
+import { checksOf, refresh } from './refresh.js'
 import type { Refreshed } from './refresh.js'
 import { kept } from './route.js'
 import { lookUp, moduleOf } from './scope.js'
@@ -25,7 +26,9 @@ function settledBy({ file }: Both, routes: readonly Refreshed[], surroundings: S
     const other = surroundings.files.get(key)
     const generated = parseSource(surroundings.modules.get(key) ?? '')
     const both = other?.source && compare(other.source, generated, other.path, surroundings)
-    return both ? settledIn(both.file, refreshedIn(both, surroundings)) : new Set()
+    if (!both) return new Set()
+    const files = { ...both, ...lookedInto(both, surroundings) }
+    return settledIn(both.file, refresh(files, checksOf({ ...both, surroundings }), both.taken))
   }
   return ({ file: at, link }: Answer) => {
     const key = moduleOf(at)

@@ -1,8 +1,7 @@
-import type { App } from './app.js'
 import type { Surroundings } from './call.js'
 import { compare, isTelling } from './compare.js'
 import { droppedFrom, goneFrom, registering, unusedIn } from './models.js'
-import { namesIn } from './node.js'
+import { namesIn, textsIn } from './node.js'
 import { outcomeOfNew, outcomesOf, warnOf } from './outcome.js'
 import type { Addition } from './place.js'
 import { checksOf, refresh } from './refresh.js'
@@ -12,9 +11,9 @@ import { behind } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 
 /** Text at the places it is for. `new Elysia` that is written without `()` takes them first. */
-function editsFor({ code }: Source, { root }: App, additions: readonly Addition[]) {
-  const isBare = code[root.end - 1] !== ')' && additions.some(({ at }) => at === root.end)
-  return [...(isBare ? [{ at: root.end, text: '()' }] : []), ...additions]
+function editsFor({ code }: Source, additions: readonly Addition[]) {
+  const bare = additions.filter(({ at, root }) => at === root.end && code[at - 1] !== ')')
+  return [...[...new Set(bare.map(({ at }) => at))].map((at) => ({ at, text: '()' })), ...additions]
 }
 
 /** Whether the other files of the user tell of a merge. */
@@ -44,16 +43,17 @@ export function editChains(
   readonly read: ReadonlySet<string>
   readonly unwanted: ReadonlySet<string>
   readonly dropped: ReadonlySet<string>
+  readonly gone: readonly string[]
 } {
   const both = compare(existing, generated, file, surroundings)
   const none = new Set<string>()
   if (!both || both.isNew) {
-    return { edits: [], read: none, unwanted: both?.taken ?? none, dropped: none }
+    return { edits: [], read: none, unwanted: both?.taken ?? none, dropped: none, gone: [] }
   }
   const { app, calls, lacking, taken, lost } = both
   const files = { ...both, ...lookedInto(both, surroundings), surroundings }
   const gone = goneFrom(files)
-  const checks = checksOf(files, new Set(gone.map((one) => one.name)))
+  const checks = checksOf(files)
   const { merge, updates } = settle(both, refresh(files, checks, taken), files)
   const outcomes = lacking.map(([key, { link }]) => ({
     link,
@@ -66,8 +66,8 @@ export function editChains(
   )
   const changed = updates.filter(({ updated }) => updated.edits.length > 0)
   const named = [
-    added.map(({ link, addition: { root } }) => ({ link, root })),
-    changed.flatMap(({ link, root = app?.root }) => (root ? [{ link, root }] : [])),
+    added.map(({ link, addition: { root } }) => ({ root, texts: textsIn(link.args) })),
+    changed.flatMap(({ root = app?.root, updated: { texts } }) => (root ? [{ root, texts }] : [])),
   ].flat()
   const models = registering(merge, named, gone)
   const additions = [...models.additions, ...added.map(({ addition }) => addition)]
@@ -80,15 +80,15 @@ export function editChains(
     link.name === 'use' ? namesIn(link.args).filter((one) => !lost.has(one)) : [],
   )
   const unused = [...mounts, ...unusedIn(merge)].filter((one) => !read.has(one))
-  const texts = app ? editsFor(existing, app, additions) : []
   return {
     edits: [
-      texts.map(({ at, text }) => behind(existing, at, text)),
+      editsFor(existing, additions).map(({ at, text }) => behind(existing, at, text)),
       models.edits,
       changed.flatMap(({ updated }) => updated.edits),
     ].flat(),
     read,
     unwanted: new Set([...taken, ...unused]),
     dropped: droppedFrom(existing, gone),
+    gone: gone.map(({ name }) => name),
   }
 }
