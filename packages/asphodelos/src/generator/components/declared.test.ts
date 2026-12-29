@@ -41,6 +41,28 @@ describe('withRequiredNames', () => {
       { properties: { id: { type: 'string' } } },
     ],
     [
+      'what each pattern says of its name',
+      {
+        patternProperties: {
+          '^i': { type: 'integer', minimum: 5 },
+          d$: { type: 'integer', maximum: 7 },
+          id: {},
+        },
+        additionalProperties: false,
+      },
+      { properties: { id: { type: 'integer', minimum: 5, maximum: 7 } } },
+    ],
+    [
+      'what a pattern without a type says beside one that has it',
+      { patternProperties: { '^i': { minimum: 5 }, d$: { type: 'integer' } } },
+      { properties: { id: { type: 'integer', minimum: 5 } }, additionalProperties: true },
+    ],
+    [
+      'anything where the patterns that match say nothing',
+      { patternProperties: { '^i': {}, d$: {} }, additionalProperties: false },
+      { properties: { id: {} } },
+    ],
+    [
       'anything where a pattern cannot be read',
       { patternProperties: { '(?i)^x-': { type: 'integer' } }, additionalProperties: false },
       { properties: { id: {} } },
@@ -74,6 +96,26 @@ describe('withRequiredNames', () => {
   ])('leaves a schema that %s', (_, schema) => {
     const document = { schema }
     expect(apply(document)).toBe(document)
+  })
+
+  it('names a pattern that is left out once, with all the names', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const patternProperties = { '^x': { type: 'array' }, '-id$': { type: 'string' } } as const
+      const One: Schema = { properties: { 'x-a': { type: 'string' } }, patternProperties }
+      const Two: Schema = { type: 'object', required: ['x-id'], patternProperties }
+      withRequiredNames({ components: { schemas: { One, Two, Three: One } } })
+      expect(warn.mock.calls).toStrictEqual([
+        [
+          "[asphodelos] '^x' of a patternProperties is left out for 'x-a': they cannot be generated as one schema",
+        ],
+        [
+          "[asphodelos] '-id$' of a patternProperties is left out for 'x-id': they cannot be generated as one schema",
+        ],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   // An object without a property keeps any key, one with a property only those that it declares.

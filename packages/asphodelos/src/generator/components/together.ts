@@ -65,7 +65,7 @@ function beyond(own: Schema, names: readonly string[]): Schema {
  * when a `$ref` names no component, or one on the way to it. A component `seen` before says nothing
  * new, unless only now it refuses `null`.
  */
-function flatten(
+export function flatten(
   schema: Schema,
   schemas: Context['schemas'],
   { from, isNull }: { readonly from: readonly string[]; readonly isNull: boolean },
@@ -333,7 +333,7 @@ function hasEffect(schema: Schema) {
 }
 
 /** `schema` without what it says of itself. */
-function withoutNotes(schema: Schema): Schema {
+export function withoutNotes(schema: Schema): Schema {
   const said = new Set<string>([...EFFECTS, 'title', 'description', 'example', 'examples'])
   const entries = Object.entries(schema)
   const left = entries.filter(([key]) => !said.has(key))
