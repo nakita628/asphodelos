@@ -59,6 +59,13 @@ describe('jsonSchema', () => {
     )
   })
 
+  it('reads two versions of a media type as either of them', () => {
+    const [one, two] = [{ schema: { type: 'string' } }, { schema: { type: 'number' } }] as const
+    const versions = { 'application/json; v=1': one, 'application/json; v=2': two }
+    expect(jsonSchema(versions)).toStrictEqual({ anyOf: [one.schema, two.schema] })
+    expect(jsonSchema({ ...versions, 'application/json; v=2': one })).toBe(one.schema)
+  })
+
   it('returns undefined when application/json is absent', () => {
     expect(jsonSchema({ 'application/xml': { schema: { type: 'integer' } } })).toBeUndefined()
   })
@@ -711,11 +718,7 @@ describe('makeParamsSchema', () => {
     const ids: Parameter = {
       name: 'ids',
       in: 'query',
-      content: {
-        'application/json; charset=utf-8': {
-          schema: { type: 'array', items: { type: 'integer' } },
-        },
-      },
+      content: { 'application/json': { schema: { type: 'array', items: { type: 'integer' } } } },
     }
     const plain: Parameter = {
       name: 'note',

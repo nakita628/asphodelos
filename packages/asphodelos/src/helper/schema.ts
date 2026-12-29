@@ -10,7 +10,7 @@ import type {
   Type,
 } from '../openapi/index.js'
 import { VENDOR_EXT_KEYS } from '../openapi/vendor-ext.js'
-import { pascalCase } from '../utils/index.js'
+import { filterDefined, pascalCase } from '../utils/index.js'
 
 function pickVendorExtensions(source: { readonly [k: string]: unknown } | undefined): {
   readonly [K in (typeof VENDOR_EXT_KEYS)[number]]?: string
@@ -88,8 +88,9 @@ const BODY_MEDIA_PRIORITY = [
 
 /**
  * The entry of a request body that is read, with its media type: the best of those that declare a
- * schema. A key is compared without its parameters, and the plain `application/json` goes before
- * `application/json; charset=utf-8`.
+ * schema. A key is compared without its parameters. The plain `application/json` goes before
+ * `application/json; charset=utf-8`, and without it a body can be either of two versions,
+ * `application/json;version=1` and `application/json;version=2`.
  */
 export function pickBodyMedia(
   content:
@@ -100,10 +101,14 @@ export function pickBodyMedia(
 ) {
   for (const mediaType of BODY_MEDIA_PRIORITY) {
     const keys = Object.keys(content ?? {}).filter((key) => mediaEssence(key) === mediaType)
-    for (const key of [mediaType, ...keys]) {
-      const media = content?.[key]
-      if (media?.schema) return { mediaType, media, schema: media.schema }
-    }
+    const written = keys.flatMap((key) => content?.[key] ?? []).filter(({ schema }) => schema)
+    const plain = content?.[mediaType]
+    const media = plain?.schema ? plain : written[0]
+    if (!media?.schema) continue
+    const versions = new Map(written.map(({ schema }) => [JSON.stringify(schema), schema]))
+    const anyOf = filterDefined([...versions.values()])
+    const schema = media === plain || anyOf.length < 2 ? media.schema : { anyOf }
+    return { mediaType, media, schema }
   }
   return undefined
 }
@@ -307,8 +312,7 @@ export function schemaType(schema: Schema): Type | undefined {
 /** The one document a parameter declares under `content`, with its media type. */
 function contentSchema(p: Parameter): { mediaType: string; schema: Schema } | undefined {
   for (const [mediaType, media] of Object.entries(p.content ?? {})) {
-    if (!isMediaWithSchema(media)) continue
-    return { mediaType: mediaEssence(mediaType), schema: media.schema }
+    if (isMediaWithSchema(media)) return { mediaType, schema: media.schema }
   }
   return undefined
 }
