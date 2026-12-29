@@ -1,6 +1,7 @@
 import { isTypeArray } from '../../guard/index.js'
+import { schemaType } from '../../helper/schema.js'
 import { brand, commonOpts, errorCallback, options, readonly, wrap } from '../../helper/typebox.js'
-import type { Schema, Type } from '../../openapi/index.js'
+import type { Schema } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 import {
   _enum,
@@ -131,17 +132,8 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
     )
     return readonly(wrap(`t.Union([${members.join(',')}])`, schema, context), enabled)
   }
-  const primaryType = (): Type | undefined => {
-    if (typeof schema.type === 'string') return schema.type
-    if (isTypeArray(schema.type)) return schema.type.find((kind) => kind !== 'null')
-    if (schema.properties !== undefined || schema.additionalProperties !== undefined) {
-      return 'object'
-    }
-    if (schema.items ?? schema.prefixItems) return 'array'
-    return undefined
-  }
   // Bound to a const so TypeScript can see the switch below is exhaustive over `Type`.
-  const primary = primaryType()
+  const primary = schemaType(schema)
   switch (primary) {
     case 'string':
       return readonly(wrap(brand(string(schema, context), schema), schema, context), enabled)

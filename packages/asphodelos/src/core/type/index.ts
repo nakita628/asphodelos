@@ -12,6 +12,7 @@ import {
   isIgnoredParameter,
   jsonResponseSchema,
   parameterSchema,
+  schemaType,
 } from '../../helper/schema.js'
 import type {
   Media,
@@ -51,12 +52,6 @@ function isNullable(s: Schema) {
   return false
 }
 
-function primaryType(s: Schema) {
-  if (typeof s.type === 'string') return s.type
-  if (Array.isArray(s.type)) return s.type.find((kind) => kind !== 'null')
-  return undefined
-}
-
 /**
  * Exported for its unit tests; nothing outside this module imports it.
  *
@@ -85,7 +80,7 @@ export function schemaToTs(schema: Schema | undefined): string {
       return wrap(nonNull.map(primitiveTypeToTs).join(' | '))
     }
   }
-  const primary = primaryType(schema)
+  const primary = schemaType(schema)
   if (primary === 'array') {
     if (Array.isArray(schema.prefixItems) && schema.prefixItems.length > 0) {
       return wrap(`[${schema.prefixItems.map(schemaToTs).join(', ')}]`)

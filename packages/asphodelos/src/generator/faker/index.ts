@@ -6,7 +6,9 @@ import {
   numericFakerExpr,
   stringFakerExpr,
 } from '../../helper/faker.js'
+import { schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
+import { filterDefined } from '../../utils/index.js'
 
 // A JS object key that is a valid identifier is emitted bare; anything else is
 // quoted so a hostile property name cannot break out of the object literal.
@@ -148,14 +150,6 @@ function propertyNameHint(propertyName: string) {
   )
 }
 
-// OpenAPI 3.1 / JSON Schema allow `type` to be an array (`['string', 'null']`).
-// Collapse to a single representative type, preferring the first non-null member —
-// the member the TypeBox model is built from.
-function primaryType(type: Type | readonly Type[] | undefined) {
-  if (isTypeArray(type)) return type.find((kind) => kind !== 'null') ?? type[0]
-  return type
-}
-
 function isNullType(type: Type | readonly Type[] | undefined) {
   return isTypeArray(type) ? type.includes('null') : type === 'null'
 }
@@ -205,6 +199,20 @@ function exampleLiteral(schema: Schema) {
   return undefined
 }
 
+/** The schemas of a tuple, which holds one value for each. */
+function tuplePlaces(schema: Schema): readonly Schema[] | undefined {
+  return schema.prefixItems ?? (isSchemaArray(schema.items) ? schema.items : undefined)
+}
+
+/**
+ * The schema of the entries a map is mocked with. `additionalProperties: true` says nothing about
+ * the values, and `propertyNames` / `patternProperties` constrain keys a random key would violate.
+ */
+function entrySchema(schema: Schema) {
+  if (schema.properties ?? schema.propertyNames ?? schema.patternProperties) return undefined
+  return typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined
+}
+
 export function schemaToFaker(
   schema: Schema,
   propertyName?: string,
@@ -227,16 +235,20 @@ export function schemaToFaker(
   }
   // A `type: [..., 'null']` member may also be `null`, as the model's nullable union allows.
   if (isTypeArray(schema.type)) {
-    const type = primaryType(schema.type)
+    const type = schemaType(schema)
     if (type === undefined || type === 'null') return 'null'
     const value = schemaToFaker({ ...schema, type }, propertyName, options)
     return schema.type.includes('null') ? `faker.helpers.arrayElement([${value}, null])` : value
   }
-  const type = primaryType(schema.type)
-  if (type === 'array' && schema.items) {
-    const itemSchema = isSchemaArray(schema.items) ? schema.items[0] : schema.items
-    if (!itemSchema) return '[]'
-    const itemFaker = schemaToFaker(itemSchema, undefined, options)
+  // The keywords beside a combination do not type it, for the model either.
+  const isCombined = schema.allOf ?? schema.oneOf ?? schema.anyOf
+  const type = isCombined ? schema.type : schemaType(schema)
+  const places = tuplePlaces(schema)
+  if (type === 'array' && places) {
+    return `[${places.map((place) => schemaToFaker(place, undefined, options)).join(', ')}]`
+  }
+  if (type === 'array' && schema.items && !isSchemaArray(schema.items)) {
+    const itemFaker = schemaToFaker(schema.items, undefined, options)
     return `Array.from({ length: ${arrayLengthExpr(schema, options)} }, () => (${itemFaker}))`
   }
   const renderProps = (
@@ -263,23 +275,10 @@ export function schemaToFaker(
   if (type === 'object' && schema.properties) {
     return `{ ${renderProps(schema.properties, schema.required)} }`
   }
-  if (
-    type === 'object' &&
-    !schema.properties &&
-    schema.additionalProperties !== undefined &&
-    schema.additionalProperties !== false
-  ) {
+  const entry = entrySchema(schema)
+  if (type === 'object' && entry) {
     // A map (`t.Record(t.String(), X)`) gets a few entries so consumers see its shape.
-    // `additionalProperties: true` says nothing about the values, and
-    // `propertyNames`/`patternProperties` constrain keys a random key would violate.
-    if (
-      typeof schema.additionalProperties === 'boolean' ||
-      schema.propertyNames !== undefined ||
-      schema.patternProperties !== undefined
-    ) {
-      return '{}'
-    }
-    const value = schemaToFaker(schema.additionalProperties, undefined, options)
+    const value = schemaToFaker(entry, undefined, options)
     const max = schema.maxProperties ?? Math.max(schema.minProperties ?? 1, 3)
     const min = schema.minProperties ?? Math.min(1, max)
     return `Object.fromEntries(Array.from({ length: faker.number.int({ min: ${min}, max: ${max} }) }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
@@ -333,9 +332,21 @@ export function schemaToFaker(
   return (type ? lookup(TYPE_TO_FAKER, type) : undefined) ?? 'undefined'
 }
 
-// Transitively collect every `#/components/schemas/*` name reachable from a
-// schema (through properties / items / allOf|oneOf|anyOf), guarding against
-// cycles via `visited`.
+/** The schemas a schema is mocked from, besides the component it refers to. */
+function mockedParts(schema: Schema): readonly Schema[] {
+  const items = isSchemaArray(schema.items) ? undefined : schema.items
+  return [
+    ...Object.values(schema.properties ?? {}),
+    ...(tuplePlaces(schema) ?? filterDefined([items])),
+    ...filterDefined([entrySchema(schema)]),
+    ...(schema.allOf ?? []),
+    ...(schema.oneOf ?? []),
+    ...(schema.anyOf ?? []),
+  ]
+}
+
+// Transitively collect every `#/components/schemas/*` name a schema is mocked from, guarding
+// against cycles via `visited`.
 export function collectSchemaRefs(
   schema: Schema,
   schemas?: { readonly [k: string]: Schema },
@@ -351,32 +362,12 @@ export function collectSchemaRefs(
       ...(referenced ? collectSchemaRefs(referenced, schemas, visited) : ([] as const)),
     ]
   }
-  const propRefs = schema.properties
-    ? Object.values(schema.properties).flatMap((p) => collectSchemaRefs(p, schemas, visited))
-    : []
-  const items: readonly Schema[] = schema.items
-    ? isSchemaArray(schema.items)
-      ? schema.items
-      : [schema.items]
-    : []
-  const itemRefs = items.flatMap((item) => collectSchemaRefs(item, schemas, visited))
-  const compositeRefs = (['allOf', 'oneOf', 'anyOf'] as const).flatMap((k) => {
-    const composite = schema[k]
-    return composite ? composite.flatMap((sub) => collectSchemaRefs(sub, schemas, visited)) : []
-  })
-  return [...propRefs, ...itemRefs, ...compositeRefs] as const
+  return mockedParts(schema).flatMap((part) => collectSchemaRefs(part, schemas, visited))
 }
 
 function shallowRefs(schema: Schema): readonly string[] {
   const selfRef = schema.$ref ? [schema.$ref.replace('#/components/schemas/', '')] : []
-  const propRefs = schema.properties ? Object.values(schema.properties).flatMap(shallowRefs) : []
-  const items = schema.items ? (Array.isArray(schema.items) ? schema.items : [schema.items]) : []
-  const itemRefs = items.flatMap(shallowRefs)
-  const compositeRefs = (['allOf', 'oneOf', 'anyOf'] as const).flatMap((k) => {
-    const composite = schema[k]
-    return composite ? composite.flatMap(shallowRefs) : ([] as const)
-  })
-  return [...selfRef, ...propRefs, ...itemRefs, ...compositeRefs] as const
+  return [...selfRef, ...mockedParts(schema).flatMap(shallowRefs)]
 }
 
 function reachesSelf(

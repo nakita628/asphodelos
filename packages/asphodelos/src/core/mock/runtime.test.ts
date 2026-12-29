@@ -330,6 +330,17 @@ const EDGE_SPEC = {
         },
       },
     },
+    '/untyped': {
+      get: {
+        operationId: 'getUntyped',
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Untyped' } } },
+          },
+        },
+      },
+    },
     '/orders/{orderId}': {
       get: {
         operationId: 'getOrder',
@@ -452,6 +463,17 @@ const EDGE_SPEC = {
           byte: { type: 'string', format: 'byte' },
         },
       },
+      // None names its type, and only the map and the tuple refer to `Entry` and `Place`.
+      Untyped: {
+        required: ['map', 'pair', 'list'],
+        properties: {
+          map: { additionalProperties: { $ref: '#/components/schemas/Entry' }, minProperties: 1 },
+          pair: { prefixItems: [{ type: 'string' }, { $ref: '#/components/schemas/Place' }] },
+          list: { items: { required: ['n'], properties: { n: { type: 'integer' } } }, minItems: 1 },
+        },
+      },
+      Entry: { required: ['id'], properties: { id: { type: 'integer' } } },
+      Place: { type: 'object', required: ['at'], properties: { at: { type: 'number' } } },
       Order: {
         type: 'object',
         required: ['id', 'state'],
@@ -493,6 +515,7 @@ describe('generated mock server — bodies satisfy the generated TypeBox models'
     const cases = [
       ['/profiles/p1', models.UserProfileSchema],
       ['/formats', models.FormatsSchema],
+      ['/untyped', models.UntypedSchema],
     ] as const
     for (const [url, model] of cases) {
       expect(model).toBeDefined()

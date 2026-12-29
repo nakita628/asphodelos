@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 
 import { joinPatterns } from '../../helper/pattern.js'
-import { mockName, schemaToFaker } from './index.js'
+import type { Schema } from '../../openapi/index.js'
+import { collectSchemaRefs, mockName, schemaToFaker } from './index.js'
 
 describe('schemaToFaker — primitives', () => {
   it('string (no constraints) → bounded alpha', () => {
@@ -316,6 +317,32 @@ describe('schemaToFaker — maps, arrays and examples', () => {
     ).toBe(
       'Object.fromEntries(Array.from({ length: faker.number.int({ min: 2, max: 4 }) }, () => [faker.string.alpha(8), faker.datatype.boolean()] satisfies [string, unknown]))',
     )
+  })
+
+  // The model reads them the same way.
+  it.each<[string, Schema, Schema]>([
+    ['properties', { properties: { a: { type: 'boolean' } }, required: ['a'] }, { type: 'object' }],
+    ['additionalProperties', { additionalProperties: { type: 'boolean' } }, { type: 'object' }],
+    ['items', { items: { type: 'boolean' } }, { type: 'array' }],
+    ['prefixItems', { prefixItems: [{ type: 'boolean' }] }, { type: 'array' }],
+  ])('reads a schema without a type by its %s', (_, schema, typed) => {
+    expect(schemaToFaker(schema)).toContain('faker.datatype.boolean()')
+    expect(schemaToFaker(schema)).toBe(schemaToFaker({ ...schema, ...typed }))
+  })
+
+  it.each<[string, Schema]>([
+    ['prefixItems', { type: 'array', prefixItems: [{ type: 'boolean' }, { type: 'null' }] }],
+    ['a list of items', { type: 'array', items: [{ type: 'boolean' }, { type: 'null' }] }],
+  ])('fills every place of a tuple written as %s', (_, schema) => {
+    expect(schemaToFaker(schema)).toBe('[faker.datatype.boolean(), null]')
+  })
+
+  it('collects a component that only a map or a tuple refers to', () => {
+    const [entry, place] = ['Entry', 'Place'].map((name) => ({
+      $ref: `#/components/schemas/${name}` as const,
+    }))
+    const schema = { properties: { map: { additionalProperties: entry }, t: { items: [place] } } }
+    expect(collectSchemaRefs(schema as Schema)).toStrictEqual(['Entry', 'Place'])
   })
 
   it('clamps arrayMin to maxItems and raises arrayMax to minItems', () => {

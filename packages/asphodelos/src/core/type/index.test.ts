@@ -87,6 +87,10 @@ describe('schemaToTs', () => {
     expect(schemaToTs({ type: 'array', items: { type: 'string' } })).toBe('string[]')
   })
 
+  it('reads an array without a type by its items', () => {
+    expect(schemaToTs({ items: { type: 'string' } })).toBe('string[]')
+  })
+
   it('emits a tuple type when prefixItems is present', () => {
     expect(
       schemaToTs({
