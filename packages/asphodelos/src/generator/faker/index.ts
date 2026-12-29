@@ -6,7 +6,7 @@ import {
   numericFakerExpr,
   stringFakerExpr,
 } from '../../helper/faker.js'
-import { schemaType } from '../../helper/schema.js'
+import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 
@@ -284,7 +284,9 @@ export function schemaToFaker(
     return `faker.helpers.arrayElement([${values}] as const)`
   }
   if (schema.$ref) {
-    const refName = schema.$ref.split('/').pop() || 'unknown'
+    const refName = refSchemaName(schema)
+    // The model knows nothing of a pointer into a component either.
+    if (refName === null) return 'undefined'
     return `${mockName(refName)}(${options.cycle?.has(refName) ? 'depth + 1' : ''})`
   }
   // A `type: [..., 'null']` member may also be `null`, as the model's nullable union allows.
@@ -327,7 +329,9 @@ export function schemaToFaker(
         if (v.nullable) {
           return `${key}: ${maybe(v, 'null', options, render)}`
         }
-        return `${key}: ${render(v, options)}`
+        const value = render(v, options)
+        // An unknown value may be anything, but a required one has to be there.
+        return `${key}: ${value === 'undefined' ? 'null' : value}`
       })
       .join(', ')
   }
@@ -342,6 +346,10 @@ export function schemaToFaker(
     const count = `faker.number.int({ min: ${min}, max: ${max} })`
     const [length, value] = fill(entry, count, options, unnamed)
     return `Object.fromEntries(Array.from({ length: ${length} }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
+  }
+  // A single member is the usual way to describe a reference, to a scalar as much as to an object.
+  if (schema.allOf?.[0] && schema.allOf.length === 1 && !schema.properties) {
+    return schemaToFaker(schema.allOf[0], propertyName, options)
   }
   if (schema.allOf && schema.allOf.length > 0) {
     const merged = schema.allOf
@@ -412,8 +420,8 @@ export function collectSchemaRefs(
   visited: Set<string> = new Set<string>(),
 ): readonly string[] {
   if (schema.$ref) {
-    const refName = schema.$ref.replace('#/components/schemas/', '')
-    if (visited.has(refName)) return [] as const
+    const refName = refSchemaName(schema)
+    if (refName === null || visited.has(refName)) return [] as const
     visited.add(refName)
     const referenced = schemas?.[refName]
     return [
@@ -425,8 +433,7 @@ export function collectSchemaRefs(
 }
 
 function shallowRefs(schema: Schema): readonly string[] {
-  const selfRef = schema.$ref ? [schema.$ref.replace('#/components/schemas/', '')] : []
-  return [...selfRef, ...mockedParts(schema).flatMap(shallowRefs)]
+  return [...filterDefined([refSchemaName(schema)]), ...mockedParts(schema).flatMap(shallowRefs)]
 }
 
 function reachesSelf(

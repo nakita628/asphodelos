@@ -296,7 +296,8 @@ export function makeParamsSchema(
 export function schemaType(schema: Schema): Type | undefined {
   const { type, properties, additionalProperties, items, prefixItems } = schema
   if (isTypeArray(type)) return type.find((kind) => kind !== 'null') ?? type[0]
-  if (type !== undefined) return type
+  // A `type` left empty in YAML names none.
+  if (typeof type === 'string') return type
   if (properties !== undefined || additionalProperties !== undefined) return 'object'
   return items === undefined && prefixItems === undefined ? undefined : 'array'
 }

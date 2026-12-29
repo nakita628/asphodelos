@@ -330,6 +330,17 @@ const EDGE_SPEC = {
         },
       },
     },
+    '/state': {
+      get: {
+        operationId: 'getState',
+        responses: {
+          '200': {
+            description: 'OK',
+            content: { 'text/plain': { schema: { $ref: '#/components/schemas/State' } } },
+          },
+        },
+      },
+    },
     '/untyped': {
       get: {
         operationId: 'getUntyped',
@@ -465,13 +476,16 @@ const EDGE_SPEC = {
       },
       // None names its type, and only the map and the tuple refer to `Entry` and `Place`.
       Untyped: {
-        required: ['map', 'pair', 'list'],
+        required: ['map', 'pair', 'list', 'state', 'any'],
         properties: {
+          state: { allOf: [{ $ref: '#/components/schemas/State' }], description: 'the state' },
+          any: { $ref: '#/components/schemas/Place/properties/at' },
           map: { additionalProperties: { $ref: '#/components/schemas/Entry' }, minProperties: 1 },
           pair: { prefixItems: [{ type: 'string' }, { $ref: '#/components/schemas/Place' }] },
           list: { items: { required: ['n'], properties: { n: { type: 'integer' } } }, minItems: 1 },
         },
       },
+      State: { type: 'string', enum: ['on', 'off'] },
       Entry: { required: ['id'], properties: { id: { type: 'integer' } } },
       Place: { type: 'object', required: ['at'], properties: { at: { type: 'number' } } },
       Order: {
@@ -527,6 +541,12 @@ describe('generated mock server — bodies satisfy the generated TypeBox models'
         expect(errors).toStrictEqual([])
       }
     }
+  })
+
+  it('answers with a text that is a component', async () => {
+    const response = await (await mountMock(EDGE_SPEC)).request('/state')
+    expect(response.status).toBe(200)
+    expect(['on', 'off']).toContain(await response.text())
   })
 
   it('clamps arrayMin to maxItems, fills a map and uses schema-level examples', async () => {

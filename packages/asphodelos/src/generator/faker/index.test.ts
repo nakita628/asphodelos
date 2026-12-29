@@ -337,6 +337,30 @@ describe('schemaToFaker — maps, arrays and examples', () => {
     expect(schemaToFaker(schema)).toBe('[faker.datatype.boolean(), null]')
   })
 
+  it('mocks a reference by the name its component has', () => {
+    const spaced: Schema = { $ref: '#/components/schemas/Foo%20Bar' }
+    expect(schemaToFaker(spaced)).toBe('mockFoo_Bar()')
+    expect(collectSchemaRefs(spaced)).toStrictEqual(['Foo Bar'])
+    const inside: Schema = { $ref: '#/components/schemas/Foo/properties/id' }
+    expect(schemaToFaker(inside)).toBe('undefined')
+    expect(collectSchemaRefs(inside)).toStrictEqual([])
+  })
+
+  it('mocks the only member of an allOf as it is', () => {
+    const described = {
+      allOf: [{ $ref: '#/components/schemas/Status' }],
+      description: 'the status',
+    }
+    expect(schemaToFaker(described as Schema)).toBe('mockStatus()')
+  })
+
+  it('gives a required property that may be anything a value', () => {
+    const schema: Schema = { type: 'object', required: ['a'], properties: { a: {}, b: {} } }
+    expect(schemaToFaker(schema)).toBe(
+      '{ a: null, b: faker.helpers.arrayElement([undefined, undefined]) }',
+    )
+  })
+
   it('collects a component that only a map or a tuple refers to', () => {
     const [entry, place] = ['Entry', 'Place'].map((name) => ({
       $ref: `#/components/schemas/${name}` as const,

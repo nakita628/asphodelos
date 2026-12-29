@@ -86,7 +86,8 @@ function isNullable(s: Schema) {
  * @internal
  */
 export function schemaToTs(schema: Schema | undefined): string {
-  if (!schema) return 'unknown'
+  // The schema `true` allows any value.
+  if (typeof schema !== 'object') return 'unknown'
   if (schema.$ref) {
     // Only a component has an alias; a pointer into one is unknown to the model as well.
     const name = refSchemaName(schema)

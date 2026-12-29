@@ -412,14 +412,16 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
           response,
           example: defaultExample(response, components, useExamples !== false),
           named: jsonType ? namedExamples(content?.[jsonType], components) : ([] as const),
-          jsonSchema: jsonType ? content?.[jsonType] : undefined,
+          media: [jsonType ? content?.[jsonType] : undefined, content?.['text/plain']],
         }
       })
-      const refs = responses.flatMap(({ jsonSchema }) =>
-        jsonSchema && isMediaWithSchema(jsonSchema)
-          ? collectSchemaRefs(jsonSchema.schema, components?.schemas)
-          : ([] as const),
-      )
+      const refs = responses
+        .flatMap(({ media }) => media)
+        .flatMap((media) =>
+          media && isMediaWithSchema(media)
+            ? collectSchemaRefs(media.schema, components?.schemas)
+            : ([] as const),
+        )
       // `Prefer: code=…, example=…` picks any declared response or named example (Prism's
       // convention), so error states can be exercised on demand. A `4XX` / `default` response
       // answers with the requested status. The success response's default body stays the final

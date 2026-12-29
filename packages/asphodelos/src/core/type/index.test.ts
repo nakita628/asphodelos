@@ -92,6 +92,7 @@ describe('schemaToTs', () => {
 
   it('reads an array without a type by its items', () => {
     expect(schemaToTs({ items: { type: 'string' } })).toBe('string[]')
+    expect(schemaToTs({ items: true } as unknown as Schema)).toBe('unknown[]')
     expect(schemaToTs({ items: [{ type: 'string' }, { type: 'integer' }] })).toBe(
       '[string, number]',
     )
