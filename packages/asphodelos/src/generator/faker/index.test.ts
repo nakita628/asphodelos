@@ -196,6 +196,10 @@ describe('schemaToFaker — composites', () => {
     expect(schemaToFaker({ allOf })).toBe(expected)
   })
 
+  it('leaves a list empty whose items no value fits', () => {
+    expect(schemaToFaker({ type: 'array', items: { enum: [] } })).toBe('[]')
+  })
+
   it('oneOf → arrayElement of variants', () => {
     expect(schemaToFaker({ oneOf: [{ type: 'string' }, { type: 'integer' }] })).toBe(
       'faker.helpers.arrayElement([faker.string.alpha({ length: { min: 5, max: 20 } }), faker.number.int({ min: 1, max: 1000 })])',

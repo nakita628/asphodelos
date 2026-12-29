@@ -428,6 +428,7 @@ export function schemaToFaker(
     return `[${places.map((place) => present(unnamed(place, options))).join(', ')}]`
   }
   if (type === 'array' && schema.items && !isSchemaArray(schema.items)) {
+    if (schema.items.enum?.length === 0) return '[]'
     const count = arrayLengthExpr(schema, options)
     const filled = fill(schema.items, { count, least: schema.minItems ?? 0 }, options, unnamed)
     return filled ? `Array.from({ length: ${filled.length} }, () => (${filled.value}))` : '[]'

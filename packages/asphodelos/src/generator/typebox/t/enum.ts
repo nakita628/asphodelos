@@ -29,7 +29,8 @@ export function literalSchema(value: unknown): string {
 export function _enum(schema: Schema) {
   const values = schema.enum ?? []
   const opts = options([...filterDefined([enumErrorCallback(schema)]), ...commonOpts(schema)])
-  if (values.length === 0) return 't.Never()'
+  // Elysia reads a `not`, which is what TypeBox writes this as, as a list, and throws.
+  if (values.length === 0) return `t.Never({someOf:[],elysiaMeta:"Never"})`
   if (values.length === 1) {
     const v = values[0]
     if (v === null) return opts ? `t.Null(${opts})` : 't.Null()'

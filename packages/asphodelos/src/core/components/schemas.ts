@@ -11,7 +11,11 @@ import type { Components, Schema } from '../../openapi/index.js'
 import { pascalCase, uncapitalize } from '../../utils/index.js'
 
 // What every generator's document goes through before its jobs are made.
-export { applyTogether, uniqueComponentKeys } from '../../generator/components/index.js'
+export {
+  applyTogether,
+  uniqueComponentKeys,
+  withPlainSchemas,
+} from '../../generator/components/index.js'
 
 function baseFileNameOf(group: readonly { name: string; schema: Schema }[]) {
   return uncapitalize(group.map((member) => member.name).toSorted()[0] ?? 'schema')
