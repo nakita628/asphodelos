@@ -1251,6 +1251,59 @@ describe('a schema that is false', () => {
   })
 })
 
+// Elysia removes the keys that a schema says nothing of, from a body and from a response.
+describe('keys an object does not declare', () => {
+  const sent = { id: 'a', other: { deep: [1, 'b'] } }
+  const id: Schema = { type: 'string' }
+  const cases: readonly { readonly schema: Schema; readonly kept: unknown }[] = [
+    { schema: { type: 'object' }, kept: sent },
+    { schema: { type: 'object', additionalProperties: true }, kept: sent },
+    { schema: { type: 'object', properties: { id }, additionalProperties: true }, kept: sent },
+    { schema: { type: 'object', properties: { id } }, kept: { id: 'a' } },
+    {
+      schema: { type: 'object', properties: { id, other: { type: 'object' } } },
+      kept: sent,
+    },
+  ]
+  const built = generateOnce({
+    openapi: '3.1.0',
+    info: { title: 'events', version: '1.0.0' },
+    paths: Object.fromEntries(
+      cases.map(({ schema }, index) => {
+        const content = { 'application/json': { schema } }
+        return [
+          `/events/${index}`,
+          {
+            post: {
+              operationId: `addEvent${index}`,
+              requestBody: { required: true, content },
+              responses: { '200': { description: 'OK', content } },
+            },
+          },
+        ]
+      }),
+    ),
+  })
+
+  it.each(cases)('leaves $kept of what is sent to and by $schema', async ({ schema, kept }) => {
+    const { dir } = await built()
+    const mod = (await import(path.join(dir, 'src/modules/events/index.ts'))) as {
+      events: { routes: readonly { path: string; hooks: { body: never; response: never } }[] }
+    }
+    const index = cases.findIndex((testCase) => testCase.schema === schema)
+    const { body, response } =
+      mod.events.routes.find((route) => route.path === `/events/${index}`)?.hooks ?? {}
+    const read = await new Elysia()
+      .post('/', (context) => new Response(JSON.stringify(context.body)), { body: body as never })
+      .handle(jsonRequest('/', sent))
+    expect(await read.json()).toStrictEqual(kept)
+    const written = await new Elysia()
+      .get('/', () => sent as never, { response: response as never })
+      .handle(new Request('http://localhost/'))
+    expect(await written.json()).toStrictEqual(kept)
+  })
+})
+
 describe('response status range', () => {
   const built = generateOnce(STATUS_RANGE_DOCUMENT)
 

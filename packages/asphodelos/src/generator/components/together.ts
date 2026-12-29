@@ -486,14 +486,16 @@ function objectsIn(
     const parts = found.parts.filter(({ from }) => !from.some((name) => seen.has(name)))
     for (const { from } of parts) for (const name of from) seen.add(name)
     const written = parts.map((part) => part.schema)
-    // One that says what any other property is keeps that.
-    const others = written.map(({ additionalProperties = true }) => additionalProperties)
-    const isAny = others.some((other) => typeof other === 'object')
-    const isClosed = others.every((other) => other === true)
+    // One that says what any other property is keeps that, and one that declares none allows any.
+    const others = written.flatMap(({ additionalProperties: other }) => other ?? [])
+    const isAny = others.some((other) => other !== false) || found.names.length === 0
+    const isClosed = others.length === 0 && found.names.length > 0
     const isShown = written.some(
-      (part) => part.properties !== undefined || typesOf(part)?.includes('object') === true,
+      (part) =>
+        (part.properties ?? part.additionalProperties) !== undefined ||
+        typesOf(part)?.includes('object') === true,
     )
-    const own = isShown || isAny ? [{ names: found.names, isAny, isClosed }] : []
+    const own = isShown ? [{ names: found.names, isAny, isClosed }] : []
     const branches = written.flatMap(({ oneOf = [], anyOf = [] }) => [oneOf, anyOf].flat())
     return [own, objectsIn(branches, schemas, seen)].flat()
   })
