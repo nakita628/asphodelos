@@ -887,6 +887,10 @@ are of a text, a number or a boolean: the two are written as one schema. Any oth
 it is declared, and a warning names the pattern that is left out for it. The values of other keys are
 not held to a pattern.
 
+`propertyNames`, `dependentRequired` and `dependentSchemas` are checked by a `t.Transform` around the
+object as a request is read, with the text of the `x-…-message` or one of their own. A property that
+has its default asks for nothing, as Elysia may have filled it in. A response is not held to them.
+
 An `enum` is generated without the members that a keyword beside it refuses: of `enum: [1, 2, 3]` with
 `multipleOf: 2` only the `2` is left. A warning names the others, and says so where none is left and
 any value is refused. The `type` and the `format` are no such keywords. Documents have `type: string`

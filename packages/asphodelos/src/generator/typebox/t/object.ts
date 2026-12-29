@@ -47,6 +47,22 @@ function restCtxFor(parentCtx: TypeboxCtx, additional: Schema): TypeboxCtx {
   return { ...childCtxFor(parentCtx, additional), isRest: true }
 }
 
+/**
+ * A schema that is said of an object. One without a type is read as that of an object, with the names
+ * that it requires, as the generators read no keyword without a type.
+ */
+function ofObject(schema: Schema): Schema {
+  const { oneOf, anyOf, allOf, properties = {}, required = [] } = schema
+  if (schema.$ref !== undefined || schema.not || schema.enum || 'const' in schema) return schema
+  if (oneOf) return { ...schema, oneOf: oneOf.map(ofObject) }
+  if (anyOf) return { ...schema, anyOf: anyOf.map(ofObject) }
+  if (allOf) return { ...schema, allOf: allOf.map(ofObject) }
+  if (schema.type !== undefined) return schema
+  const missing = required.filter((name) => !Object.hasOwn(properties, name))
+  const names = Object.fromEntries(missing.map((name): [string, Schema] => [name, {}]))
+  return { ...schema, type: 'object', properties: { ...properties, ...names } }
+}
+
 // Any value but none. Elysia fills in `undefined` for a property that is not there, and TypeBox takes
 // that for a `t.Unknown`. The options keep Elysia from reading the `not` as a list, which throws, and
 // the default is for the value that it shows as `expected` in an error.
@@ -83,7 +99,7 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
     const recordExpr = opts
       ? `t.Record(t.String(),${valueExpr},${opts})`
       : `t.Record(t.String(),${valueExpr})`
-    return transformWrap(recordExpr, schema, (s) => typebox(s, additionalCtx))
+    return transformWrap(recordExpr, schema, (one) => typebox(ofObject(one), additionalCtx))
   }
 
   // What is said of any other property types every other key. Where nothing is, Elysia removes them,
@@ -114,5 +130,5 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
   const body = `{${propEntries.join(',')}}`
   const objectExpr = opts ? `t.${factory}(${body},${opts})` : `t.${factory}(${body})`
   const subCtx: TypeboxCtx = context.mediaType ? { mediaType: context.mediaType } : {}
-  return transformWrap(objectExpr, schema, (s) => typebox(s, subCtx))
+  return transformWrap(objectExpr, schema, (one) => typebox(ofObject(one), subCtx))
 }

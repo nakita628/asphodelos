@@ -91,30 +91,61 @@ function saidOf(name: string, schema: Schema, context: Context): Schema | false 
 }
 
 /**
+ * A property with its default written beside it where its component or a branch gives one. Elysia
+ * fills that in too, and what depends on the property has to tell it from what was sent.
+ */
+function withDefault(property: Schema, schemas: Schemas): Schema {
+  const found = [...partsOf(property, schemas)].find((part) => part.default !== undefined)
+  return found && found !== property ? { ...property, default: found.default } : property
+}
+
+/** The names in an object that others depend on, and those others. */
+function dependentsIn({ dependentRequired = {}, dependentSchemas = {} }: Schema, schemas: Schemas) {
+  const required = Object.entries(dependentRequired).flatMap(([name, names]) =>
+    [[name], names].flat(),
+  )
+  const others = Object.entries(dependentSchemas).flatMap(([name, one]) => {
+    const parts = partsOf(one, schemas)
+    return [[name], namesIn(parts), [...parts].flatMap(requiredOf)].flat()
+  })
+  return [required, others].flat()
+}
+
+/**
  * An object with a declaration of every name it requires, but for those that are declared beside it,
  * as the generators read a `required` with the property it names. One that declared none allows any
  * other still, which it says as it declares some now. What its patterns say of a property is part of
- * the declaration too, as they read no `patternProperties`.
+ * the declaration too, as they read no `patternProperties`. Elysia removes a key that an object says
+ * nothing of, so a name that others depend on is declared for the check of that.
  */
 function declared(schema: Schema, written: unknown, context: Context) {
   const { schemas, beside, refused } = context
   if (schemaType(schema) !== 'object' || !isPlain(schema)) return schema
   const object = withPatterns(schema, context)
+  const { additionalProperties: said, unevaluatedProperties: unsaid } = object
   const properties = object.properties ?? {}
-  const entries = requiredOf(object).flatMap((name): readonly (readonly [string, Schema])[] => {
-    const own = Object.hasOwn(properties, name) ? properties[name] : undefined
-    if (own) {
-      const read = withoutAny(own, schemas)
-      return read === own ? [] : [[name, read]]
-    }
-    if (beside.get(written)?.has(name)) return []
-    const said = saidOf(name, object, context)
-    if (said === false) refused.add(name)
-    return [[name, said === false ? { enum: [] } : said]]
-  })
+  const isOpen = (said ?? unsaid ?? true) === true && Object.keys(properties).length === 0
+  const isKept = isOpen || (said !== undefined && said !== false)
+  const required = new Set(requiredOf(object))
+  const dependent = new Set(dependentsIn(object, schemas))
+  const entries = [...required, ...dependent].flatMap(
+    (name): readonly (readonly [string, Schema])[] => {
+      const own = Object.hasOwn(properties, name) ? properties[name] : undefined
+      if (own) {
+        const read = required.has(name) ? withoutAny(own, schemas) : own
+        const found = dependent.has(name) ? withDefault(read, schemas) : read
+        return found === own ? [] : [[name, found]]
+      }
+      const isBeside = beside.get(written)?.has(name) === true
+      if (isBeside || (isKept && !required.has(name))) return []
+      const declaration = saidOf(name, object, context)
+      if (declaration !== false) return [[name, declaration]]
+      if (!required.has(name)) return []
+      refused.add(name)
+      return [[name, { enum: [] }]]
+    },
+  )
   if (entries.length === 0) return object
-  const { additionalProperties: other = object.unevaluatedProperties ?? true } = object
-  const isOpen = other === true && Object.keys(properties).length === 0
   return {
     ...object,
     properties: { ...properties, ...Object.fromEntries(entries) },
@@ -123,9 +154,9 @@ function declared(schema: Schema, written: unknown, context: Context) {
 }
 
 /**
- * `openAPI` with every name declared that an object requires, and each held to the patterns that match
- * it. It comes last: an `allOf` that is one object by then is read as such, with the names and the
- * patterns of all its members.
+ * `openAPI` with every name declared that an object requires, or that others in it depend on, and
+ * each held to the patterns that match it. It comes last: an `allOf` that is one object by then is
+ * read as such, with the names and the patterns of all its members.
  */
 export function withRequiredNames(openAPI: OpenAPI): OpenAPI {
   const schemas = openAPI.components?.schemas ?? {}

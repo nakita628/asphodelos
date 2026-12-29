@@ -1382,6 +1382,98 @@ describe('an enum or a constant beside other keywords', () => {
   })
 })
 
+// Only the text of the error depends on the message.
+describe('a check of an object with and without a message of its own', () => {
+  const properties = { a: { type: 'integer' }, b: { type: 'string' } } as const
+  const rules: { readonly [key: string]: Schema } = {
+    dependentRequired: { type: 'object', properties, dependentRequired: { a: ['b'] } },
+    // Elysia would remove the names that are not declared before the check.
+    undeclared: {
+      type: 'object',
+      properties: { c: { type: 'string' } },
+      dependentRequired: { a: ['b'] },
+    },
+    dependentSchemas: {
+      type: 'object',
+      properties: { a: properties.a },
+      dependentSchemas: {
+        a: { properties: { b: { type: 'string', minLength: 2 } }, required: ['b'] },
+      },
+    },
+    // One of them says something of a number only.
+    branches: {
+      type: 'object',
+      dependentSchemas: {
+        a: { allOf: [{ required: ['b'] }, { properties: { a: { minimum: 2 } } }] },
+      },
+    },
+    // Elysia fills in a default before the check.
+    default: {
+      type: 'object',
+      properties: { ...properties, a: { type: 'integer', default: 3 } },
+      dependentRequired: { a: ['b'] },
+    },
+    branch: {
+      type: 'object',
+      properties: {
+        ...properties,
+        a: { oneOf: [{ type: 'integer', default: 3 }, { type: 'null' }] },
+      },
+      dependentRequired: { a: ['b'] },
+    },
+    propertyNames: { type: 'object', propertyNames: { pattern: '^b', maxLength: 2 } },
+  }
+  const messages = {
+    'x-dependentRequired-message': 'own',
+    'x-dependentSchemas-message': 'own',
+    'x-propertyNames-message': 'own',
+  }
+  const cases = Object.entries(rules).flatMap(([key, schema]) => [
+    { key, schema },
+    { key: `${key}Text`, schema: { ...schema, ...messages } },
+  ])
+  const document = applyTogether(withPlainSchemas(checkDocument(cases)))
+  const built = generateOnce(withRequiredNames(document))
+
+  it.each<[string, readonly unknown[], readonly unknown[], string]>([
+    [
+      'dependentRequired',
+      [{ a: 1, b: 's' }, { b: 's' }, {}],
+      [{ a: 1 }],
+      "Expected 'b' beside 'a'",
+    ],
+    ['undeclared', [{ a: 1, b: 's' }, { b: 's' }, {}], [{ a: 1 }], "Expected 'b' beside 'a'"],
+    [
+      'dependentSchemas',
+      [{ a: 1, b: 'ss' }, { b: 's' }, {}],
+      [{ a: 1 }, { a: 1, b: 's' }, { a: 1, b: 2 }],
+      "Expected what 'a' depends on beside it",
+    ],
+    ['branches', [{ a: 's', b: 1 }, {}], [{ a: 's' }], "Expected what 'a' depends on beside it"],
+    ['default', [{}, { a: 1, b: 's' }], [{ a: 1 }], "Expected 'b' beside 'a'"],
+    ['branch', [{}, { a: 1, b: 's' }], [{ a: 1 }], "Expected 'b' beside 'a'"],
+    [
+      'propertyNames',
+      [{ b: 1 }, { bb: 1 }, {}],
+      [{ a: 1 }, { b: 1, bbb: 1 }],
+      'Expected property names that fit {"pattern":"^b","maxLength":2}',
+    ],
+  ])('takes the same by %s: %j, not %j', async (key, taken, refused, text) => {
+    const app = await (await built()).mount('check')
+    const ask = async (name: string, body: unknown) => {
+      const response = await app.handle(jsonRequest(`/check/${name}`, body))
+      return [response.status, await response.text()]
+    }
+    for (const [name, message] of [
+      [key, text],
+      [`${key}Text`, 'own'],
+    ] as const) {
+      for (const body of taken) expect(await ask(name, body)).toStrictEqual([200, ''])
+      for (const body of refused) expect(await ask(name, body)).toStrictEqual([422, message])
+    }
+  })
+})
+
 // Elysia removes the keys that a schema says nothing of, from a body and from a response.
 describe('keys an object does not declare', () => {
   const sent = { id: 'a', other: { deep: [1, 'b'] } }

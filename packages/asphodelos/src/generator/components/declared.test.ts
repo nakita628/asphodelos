@@ -118,6 +118,41 @@ describe('withRequiredNames', () => {
     }
   })
 
+  // Elysia removes a key that an object says nothing of before the check of the others.
+  it('declares the names that others depend on where they would be removed', () => {
+    const dependent: Schema = {
+      type: 'object',
+      dependentRequired: { a: ['b'] },
+      dependentSchemas: { c: { required: ['d'], properties: { d: {} } }, f: refTo('More') },
+    }
+    const components = { schemas: { More: { allOf: [{ properties: { e: {} } }] } } }
+    const names = { a: {}, b: {}, c: {}, d: {}, e: {}, f: {} }
+    const some: Schema = { ...dependent, properties: { b: { type: 'string' } } }
+    expect(apply({ schema: some, components })).toStrictEqual({
+      schema: { ...some, properties: { ...names, b: { type: 'string' } } },
+      components,
+    })
+    // The default of a component is one that the check has to know.
+    const Text: Schema = { type: 'string', default: 'a' }
+    const filled: Schema = { ...dependent, properties: { a: refTo('Text'), b: Text } }
+    expect(
+      apply({ components: { schemas: { Text, It: { ...filled, additionalProperties: true } } } }),
+    ).toMatchObject({
+      components: {
+        schemas: { It: { properties: { a: { ...refTo('Text'), default: 'a' }, b: Text } } },
+      },
+    })
+    for (const schema of [
+      dependent,
+      { ...some, additionalProperties: true },
+      { ...some, additionalProperties: { type: 'integer' } },
+      { ...some, additionalProperties: false },
+    ]) {
+      const document = { schema }
+      expect(apply(document)).toBe(document)
+    }
+  })
+
   // An object without a property keeps any key, one with a property only those that it declares.
   it('declares the names of an allOf once it is one object', () => {
     const Base: Schema = { type: 'object', required: ['id'] }
