@@ -42,41 +42,70 @@ function mediaEssence(type: string) {
   return (type.split(';')[0] ?? '').trim().toLowerCase()
 }
 
+type Content =
+  | { readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined }
+  | undefined
+
+// What a string is written as that stands for bytes.
+const BYTES: ReadonlySet<string | undefined> = new Set(['binary', 'byte'])
+
+/** Whether a string stands for bytes, so that what a handler has of them may be no text. */
+function isBytes({ format, contentEncoding, contentMediaType }: Schema) {
+  return BYTES.has(format) || contentEncoding !== undefined || contentMediaType !== undefined
+}
+
 /**
  * The JSON media types of a content map, best first: `application/json`, then any structured
- * `+json` suffix (`application/problem+json`, `application/vnd.api+json`). A key is compared
- * without its parameters, so `application/json; charset=utf-8` still ranks as `application/json`.
+ * `+json` suffix (`application/problem+json`, `application/vnd.api+json`), then a range that names
+ * no other type, whose schema is that of the value (`*\/*`). A key is compared without its parameters,
+ * so `application/json; charset=utf-8` still ranks as `application/json`.
  */
-function jsonMediaTypes(content: { readonly [k: string]: unknown } | undefined) {
+function jsonMediaTypes(content: Content) {
   const types = Object.keys(content ?? {})
   return [
     ...types.filter((type) => mediaEssence(type) === 'application/json'),
     ...types.filter((type) => /^application\/[\w.-]+\+json$/u.test(mediaEssence(type))),
+    ...types.filter((type) => {
+      const schema = content?.[type]?.schema
+      return /^(?:\*|application)\/\*$/u.test(mediaEssence(type)) && schema && !isBytes(schema)
+    }),
   ]
 }
 
 /** The best JSON media type of a content map; see `jsonMediaTypes` for the order. */
-export function jsonMediaType(content: { readonly [k: string]: unknown } | undefined) {
+export function jsonMediaType(content: Content) {
   return jsonMediaTypes(content)[0]
 }
 
 /**
  * The schema of a response's JSON content: that of the best JSON media type that declares one. A
- * response declared only as a `+json` subtype carries JSON as much as `application/json` does, so
- * it is validated by its schema rather than as void.
+ * response declared only as a `+json` subtype carries JSON as much as `application/json` does.
  */
-export function jsonResponseSchema(
-  content:
-    | {
-        readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
-      }
-    | undefined,
-) {
+function jsonResponseSchema(content: Content) {
   for (const mediaType of jsonMediaTypes(content)) {
     const schema = content?.[mediaType]?.schema
     if (schema) return schema
   }
   return undefined
+}
+
+/**
+ * The schema of what a handler returns for a response, `undefined` for one without content: that of
+ * its JSON, or the string that it is where all of its content is such a text. For what is left, a file,
+ * XML or JSON without a schema, it is `{}`, as the document does not tell what a handler has of it.
+ */
+export function responseSchema(content: Content): Schema | undefined {
+  const entries = Object.entries(content ?? {})
+  const [first] = entries
+  if (!first) return undefined
+  const texts = entries.flatMap(([type, media]) => {
+    const isText = /^text\/(?!event-stream$)/u.test(mediaEssence(type))
+    const schema = media?.schema
+    return isText && schema?.type === 'string' && !isBytes(schema) ? [schema] : []
+  })
+  const versions = new Set(texts.map((text) => JSON.stringify(text)))
+  const text = texts.length === entries.length && versions.size === 1 ? texts[0] : undefined
+  return jsonResponseSchema(content) ?? text ?? {}
 }
 
 const BODY_MEDIA_PRIORITY = [
@@ -229,7 +258,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
 }
 
 export function responseInfo(response: Responses) {
-  const schema = jsonResponseSchema(response.content)
+  const schema = responseSchema(response.content)
   // Where no value fits there is none to answer with.
   if (!schema || schema.enum?.length === 0) return { void: true }
   const ref = wholeRefName(schema)

@@ -406,8 +406,8 @@ export function makeRoute(
     headersRef: headers ? synth('Headers') : undefined,
     cookieRef: cookie ? synth('Cookie') : undefined,
     bodyRef: body.ref ?? (body.inline ? synth('Body') : undefined),
-    // A range with no JSON schema is left as Elysia ignores it, rather than refusing every body
-    // in it as void.
+    // A range with no content is left as Elysia ignores it, rather than refusing every body in it as
+    // void.
     responses: expandStatusRanges(
       responsesAndInline.map((item) => item.entry),
       (entry) => entry.schema.kind === 'ref',

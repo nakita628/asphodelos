@@ -253,8 +253,10 @@ function notFoundGuard(
  */
 function returnStatement(status: string, body: ResponseBody) {
   if (body.kind === 'empty') return `return c.status(${status})`
+  // A range such as `*/*` is no type to answer with, so Elysia sets that of the value.
+  const isNamed = body.kind === 'json' && !body.mediaType.includes('*')
   const header =
-    body.kind === 'json' && body.mediaType !== 'application/json'
+    isNamed && body.mediaType !== 'application/json'
       ? `c.set.headers['content-type'] = ${quoteSingle(body.mediaType)}\n    `
       : ''
   if (status === '200') {

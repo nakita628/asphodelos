@@ -10,7 +10,7 @@ import { Effect } from 'effect'
 import { Elysia, t } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
-import type { OpenAPI, Schema } from '../openapi/index.js'
+import type { OpenAPI, Responses, Schema } from '../openapi/index.js'
 import { applyTogether, elysia, schemas, withPlainSchemas, withRequiredNames } from './index.js'
 
 /**
@@ -1121,6 +1121,47 @@ describe('vendor +json response', () => {
     const source = await readFile(path.join(dir, 'src/modules/items/index.ts'), 'utf8')
     expect(source).toContain('response: { 204: t.Void() }')
     expect(source).toContain('response: { 200: ItemsModel.getItemResponse200 }')
+  })
+})
+
+describe('a response with other content than JSON', () => {
+  const okOf = (content: NonNullable<Responses['content']>) => ({
+    responses: { '200': { description: 'OK', content } },
+  })
+  const list = { type: 'array', items: { type: 'string' } } as const
+  const built = generateOnce({
+    openapi: '3.1.0',
+    info: { title: 'files', version: '1.0.0' },
+    paths: {
+      '/files/text': {
+        get: { operationId: 'text', ...okOf({ 'text/plain': { schema: { type: 'string' } } }) },
+      },
+      '/files/image': { get: { operationId: 'image', ...okOf({ 'image/png': {} }) } },
+      '/files/list': { get: { operationId: 'list', ...okOf({ '*/*': { schema: list } }) } },
+      '/files/json': { get: { operationId: 'json', ...okOf({ 'application/json': {} }) } },
+      '/files/none': { get: { operationId: 'none', responses: { '200': { description: 'OK' } } } },
+    },
+  })
+
+  it.each<[string, unknown, number]>([
+    ['text', 'Keep it simple', 200],
+    ['text', { a: 1 }, 422],
+    ['image', new Blob(['png']), 200],
+    ['image', new Uint8Array([1]), 200],
+    ['list', ['a'], 200],
+    ['list', [1], 422],
+    ['json', { a: 1 }, 200],
+    ['none', 'a', 422],
+    ['none', undefined, 200],
+  ])('of `%s` gives %p a %d', async (name, value, status) => {
+    const { dir } = await built()
+    const { files }: { readonly files: Elysia } = await import(
+      path.join(dir, 'src/modules/files/index.ts')
+    )
+    // The checks of the generated route, with a handler that returns the value.
+    const { hooks } = files.routes.find((route) => route.path === `/files/${name}`) ?? {}
+    const app = new Elysia().get('/', () => value as never, { response: hooks?.response })
+    expect((await app.handle(new Request('http://localhost/'))).status).toBe(status)
   })
 })
 

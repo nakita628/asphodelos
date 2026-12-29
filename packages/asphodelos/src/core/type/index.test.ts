@@ -622,7 +622,7 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     expect(appType).not.toContain('2XX')
   })
 
-  it('keeps the validation error at 422 beside a 4XX range, and leaves out a range with no JSON', () => {
+  it('keeps the validation error at 422 beside a 4XX range, and leaves out a range with no content', () => {
     const openAPI: OpenAPI = {
       openapi: '3.1.0',
       info: { title: 'T', version: '0' },
@@ -631,10 +631,7 @@ describe('makeAppType (full Elysia<...> shape)', () => {
           get: {
             operationId: 'listItems',
             responses: {
-              '2XX': {
-                description: 'CSV',
-                content: { 'text/csv': { schema: { type: 'string' } } },
-              },
+              '2XX': { description: 'Done' },
               '4XX': {
                 description: 'Problem',
                 content: { 'application/json': { schema: { type: 'integer' } } },
