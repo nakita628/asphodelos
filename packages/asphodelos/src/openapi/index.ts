@@ -30,20 +30,33 @@ export function parseOpenAPI(
       if (!input.endsWith('.tsp')) return (await SwaggerParser.bundle(input)) as OpenAPI
       // The TypeSpec compiler and emitter are loaded only for a `.tsp` document: together
       // they take longer to import than the whole generation of a yaml or json one.
-      const [{ compile, NodeHost }, { getOpenAPI3 }] = await Promise.all([
-        import('@typespec/compiler'),
-        import('@typespec/openapi3'),
-      ])
+      const [{ compile, formatDiagnostic, getNamespaceFullName, NodeHost }, { getOpenAPI3 }] =
+        await Promise.all([import('@typespec/compiler'), import('@typespec/openapi3')])
       const program = await compile(NodeHost, path.resolve(input), { noEmit: true })
       if (program.diagnostics.length > 0) {
         throw new Error(
           `TypeSpec compile failed:\n${program.diagnostics.map((diagnostic) => diagnostic.message).join('\n')}`,
         )
       }
-      const [record] = await getOpenAPI3(program)
-      const document =
-        record && ('document' in record ? record.document : record.versions[0]?.document)
-      if (!document) throw new Error(`TypeSpec emitted no OpenAPI document: ${input}`)
+      const records = await getOpenAPI3(program)
+      if (records.length > 1) {
+        const names = records.map(({ service }) => getNamespaceFullName(service.type))
+        throw new Error(
+          `TypeSpec emitted ${records.length} services, and asphodelos reads one: ${names.join(', ')}`,
+        )
+      }
+      const [record] = records
+      const emitted = record && ('document' in record ? record : record.versions[0])
+      if (!emitted) throw new Error(`TypeSpec emitted no OpenAPI document: ${input}`)
+      // The emitter leaves an operation that it cannot write out of the document, and says so here.
+      const errors = emitted.diagnostics.filter(({ severity }) => severity === 'error')
+      if (errors.length > 0) {
+        const options = { pathRelativeTo: process.cwd() }
+        throw new Error(
+          `TypeSpec emit failed:\n${errors.map((error) => formatDiagnostic(error, options)).join('\n')}`,
+        )
+      }
+      const { document } = emitted
       return document as OpenAPI
     },
     catch: (error) => {

@@ -201,20 +201,33 @@ describe('mergeSource — a name that the file has for something else', () => {
     }
   }
 
-  it('does not mount a module of that name, and says so', () => {
-    const existing = `import { Elysia, status } from 'elysia'
+  it.each([
+    [
+      'status',
+      `import { Elysia, status } from 'elysia'
 import { items } from './modules/items'
 
 export const app = new Elysia().onBeforeHandle(() => status(401)).use(items)
-`
+`,
+    ],
+    [
+      'auth',
+      `import { Elysia } from 'elysia'
+import { auth } from './auth'
+import { items } from './modules/items'
+
+export const app = new Elysia().use(auth).use(items)
+`,
+    ],
+  ])('does not mount a module of that name, and says so: %s', (name, existing) => {
     const generated = `import {Elysia} from 'elysia'
 import {items} from './modules/items'
-import {status} from './modules/status'
+import {${name}} from './modules/${name}'
 
-export const app=new Elysia().use(items).use(status)
+export const app=new Elysia().use(items).use(${name})
 `
     expect(warningsOf(existing, generated)).toStrictEqual([
-      '[asphodelos] .use(status) cannot be added to index.ts, as it has status for something else',
+      `[asphodelos] .use(${name}) cannot be added to index.ts, as it has ${name} for something else`,
     ])
   })
 

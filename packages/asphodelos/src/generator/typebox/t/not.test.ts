@@ -64,7 +64,9 @@ describe('notType', () => {
 
   it('reads no keyword that is not written as one', () => {
     const not = { type: 'object', required: null, properties: null } as unknown as Schema
-    expect(notType(not, { not })).toBe('t.Not(t.Object({}),{someOf:[],elysiaMeta:"Not"})')
+    expect(notType(not, { not })).toBe(
+      't.Not(t.Object({},{additionalProperties:t.Unknown()}),{someOf:[],elysiaMeta:"Not"})',
+    )
     const old = { properties: { a: { required: true } } } as unknown as Schema
     expect(notType(old, { not: old })).toBe(
       't.Not(t.Object({"a":t.Optional(t.Unknown())}),{someOf:[],elysiaMeta:"Not"})',

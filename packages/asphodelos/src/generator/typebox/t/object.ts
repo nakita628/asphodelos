@@ -80,12 +80,16 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
     return transformWrap(recordExpr, schema, (s) => typebox(s, additionalCtx))
   }
 
-  // A schema beside the declared properties types every other key; `true` is TypeBox's default.
+  // What is said of any other property types every other key. Where nothing is, Elysia removes them,
+  // so an object that allows them says it: with `true`, or as it says nothing of any property.
+  const { unevaluatedProperties: unevaluated = true } = schema
+  const isOpen = additional === true || (propEntries.length === 0 && unevaluated === true)
+  const other = typeof additional === 'object' ? additional : {}
   const additionalOption =
     additional === false
       ? false
-      : typeof additional === 'object'
-        ? raw(typebox(additional, restCtxFor(context, additional)))
+      : typeof additional === 'object' || isOpen
+        ? raw(typebox(other, restCtxFor(context, other)))
         : undefined
   const factory = pickObjectFactory(context)
   // Elysia's `t.Form` has the default `{}`, which is for the body: a field that was not sent stays

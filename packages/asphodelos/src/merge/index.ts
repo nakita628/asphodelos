@@ -1,7 +1,7 @@
 import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'oxc-parser'
 
 import { statementKey } from './statement-key.js'
-import { below, parseSource, statementText, textOf, withEdits } from './syntax.js'
+import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 import { editChains } from './update.js'
 
@@ -9,30 +9,34 @@ function isImport(statement: Statement): statement is ImportDeclaration {
   return statement.type === 'ImportDeclaration'
 }
 
-function isNamed({ type }: ImportDeclarationSpecifier) {
-  return type === 'ImportSpecifier'
-}
+type Names = readonly ImportDeclarationSpecifier[]
 
-/** An import without the names in `claimed` and with those in `added`, `''` where none is left. */
-function importText(
-  { code }: Source,
+/** The change that leaves an import `names` of its own and adds others, `''` where there is none. */
+function editImport(
+  source: Source,
   declaration: ImportDeclaration,
-  claimed: ReadonlySet<string>,
-  added: readonly string[],
-) {
-  const { specifiers, importKind, source, start, end } = declaration
-  const surviving = specifiers.filter(({ local }) => !claimed.has(local.name))
-  if (surviving.length === specifiers.length && added.length === 0) return code.slice(start, end)
-  const named = [...surviving.filter(isNamed).map((specifier) => textOf(code, specifier)), ...added]
+  names: Names,
+  added: readonly string[] = [],
+): Edit {
+  const { specifiers, importKind, source: from, start } = declaration
+  const end = codeEnd(source, declaration)
+  if (names.length === specifiers.length && added.length === 0) {
+    return { start, end, text: source.code.slice(start, end) }
+  }
+  const texts = names.map((specifier) => textOf(source.code, specifier))
+  const named = [...texts.filter((_, index) => names[index]?.type === 'ImportSpecifier'), ...added]
   const clauses = [
-    ...surviving
-      .filter((specifier) => !isNamed(specifier))
-      .map((specifier) => textOf(code, specifier)),
+    ...texts.filter((_, index) => names[index]?.type !== 'ImportSpecifier'),
     ...(named.length > 0 ? [`{${named.join(',')}}`] : []),
   ]
-  if (clauses.length === 0) return ''
+  if (clauses.length === 0) return { start, end, text: '' }
   const keyword = importKind === 'type' ? 'import type' : 'import'
-  return `${keyword} ${clauses.join(',')} from ${code.slice(source.start, end)}`
+  const text = `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
+  return { start, end, text }
+}
+
+function namesOf(names: Names) {
+  return names.map(({ local }) => local.name)
 }
 
 /** Whether names can be added to an import: `import * as t from 'x'` and `import 'x'` take none. */
@@ -54,33 +58,30 @@ function editImports(
 ): readonly Edit[] {
   const { program } = existing
   const own = program.body.filter(isImport)
-  const bound = new Set(own.flatMap(({ specifiers }) => specifiers.map(({ local }) => local.name)))
+  const bound = new Set(own.flatMap(({ specifiers }) => namesOf(specifiers)))
   // What the existing file lacks of each: all of it where it does not import the module.
   const lacking = generated.program.body.filter(isImport).flatMap((declaration) => {
-    const { source, specifiers } = declaration
-    const imports = own.filter((one) => one.source.value === source.value)
-    const isLacking = ({ local }: ImportDeclarationSpecifier) =>
-      !taken.has(local.name) &&
-      (imports.length === 0 || (read.has(local.name) && !bound.has(local.name)))
-    const names = specifiers.filter(isLacking)
+    const imports = own.filter(({ source }) => source.value === declaration.source.value)
+    const names = declaration.specifiers.filter(
+      ({ local: { name } }) =>
+        !taken.has(name) && (imports.length === 0 || (read.has(name) && !bound.has(name))),
+    )
     return names.length > 0 ? [{ declaration, names, target: imports.find(isExtendable) }] : []
   })
   const added = lacking.filter(({ target }) => target === undefined)
-  const claimed = new Set(added.flatMap(({ names }) => names.map(({ local }) => local.name)))
-  const rewritten = own.flatMap((declaration) => {
-    const names = lacking
-      .filter(({ target }) => target === declaration)
-      .flatMap((one) => one.names.map((name) => textOf(generated.code, name)))
-    const { start, end } = declaration
-    const text = importText(existing, declaration, claimed, names)
-    return text === existing.code.slice(start, end) ? [] : [{ start, end, text }]
-  })
+  const claimed = new Set(added.flatMap(({ names }) => namesOf(names)))
+  const rewritten = own
+    .map((declaration) => {
+      const kept = declaration.specifiers.filter(({ local }) => !claimed.has(local.name))
+      const others = lacking
+        .filter(({ target }) => target === declaration)
+        .flatMap(({ names }) => names.map((name) => textOf(generated.code, name)))
+      return editImport(existing, declaration, kept, others)
+    })
+    .filter(({ start, end, text }) => text !== existing.code.slice(start, end))
   if (added.length === 0) return rewritten
   const text = added
-    .map(({ declaration, names }) => {
-      const others = declaration.specifiers.filter((specifier) => !names.includes(specifier))
-      return importText(generated, declaration, new Set(others.map(({ local }) => local.name)), [])
-    })
+    .map(({ declaration, names }) => editImport(generated, declaration, names).text)
     .join('\n')
   return [...rewritten, below(existing, program.body.findLastIndex(isImport), text)]
 }
@@ -133,9 +134,9 @@ export function mergeSource(existing: string, generated: string, file = 'the exi
     return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
   }
   const other = parseSource(generated)
-  const { edits, ...names } = editChains(source, other, file)
+  const { edits, ...wanted } = editChains(source, other, file)
   return withEdits(existing, [
-    ...editImports(source, other, names),
+    ...editImports(source, other, wanted),
     ...editStatements(source, other),
     ...edits,
   ])

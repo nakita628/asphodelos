@@ -49,9 +49,28 @@ export function declarationOf(statement: Statement): Declaration | Statement {
   return statement
 }
 
+/**
+ * Where the code of a statement ends. Code that is written without semicolons has one in front of a
+ * `(` or a `[`, which the parser takes for the end of the statement above.
+ */
+export function codeEnd({ code, comments }: Source, { start, end }: Span) {
+  if (code[end - 1] !== ';') return end
+  const withoutComments = comments
+    .filter((comment) => comment.start >= start && comment.end < end)
+    .reduce(
+      (text, comment) =>
+        `${text.slice(0, comment.start - start)}${' '.repeat(comment.end - comment.start)}${text.slice(comment.end - start)}`,
+      code.slice(start, end - 1),
+    )
+  const last = start + withoutComments.trimEnd().length
+  return code.slice(last, end).includes('\n') ? last : end
+}
+
 /** Where the statement at `index` ends, with the comment that trails it on its line. */
-export function endOf({ code, comments, program }: Source, index: number) {
-  const end = program.body[index]?.end ?? 0
+function endOf(source: Source, index: number) {
+  const { code, comments, program } = source
+  const statement = program.body[index]
+  const end = statement ? codeEnd(source, statement) : 0
   const next = program.body[index + 1]?.start ?? code.length
   const trailing = comments.findLast(
     (comment) =>
@@ -69,19 +88,20 @@ export function statementText(source: Source, index: number) {
 /** A change of a file: what it has from `start` to `end` becomes `text`. */
 export type Edit = { readonly start: number; readonly end: number; readonly text: string }
 
-/** Whether a text ends in front of `rest`, which would go on with it on its line or with a `[`. */
-function isEndedBy(rest: string) {
-  return rest.trim() === '' || (/^[^\S\n]*\n/u.test(rest) && !/^\s*[[(`]/u.test(rest))
-}
-
 /** The change that puts `text` below the statement at `index`, or on top of the file for `-1`. */
 export function below(source: Source, index: number, text: string): Edit {
   const { code, program } = source
   const isTop = index === -1
   const at = isTop ? (program.hashbang?.end ?? 0) : endOf(source, index)
-  const after = isTop ? '\n\n' : ''
-  const end = isEndedBy(`${after}${code.slice(at)}`) ? '' : ';'
-  return { start: at, end: at, text: `${at === 0 ? '' : '\n'}${text}${end}${after}` }
+  const next = program.body[index + 1]
+  // The next statement goes on with the text where it is on its line, or where it starts like this.
+  const isApart =
+    next === undefined ||
+    (program.body[index]?.end ?? 0) > at ||
+    ((isTop || code.slice(at, next.start).includes('\n')) &&
+      !/[[(`/+-]/u.test(code.charAt(next.start)))
+  const [before, after] = [at === 0 ? '' : '\n', isTop ? '\n\n' : '']
+  return { start: at, end: at, text: `${before}${text}${isApart ? '' : ';'}${after}` }
 }
 
 /** `code` with the `edits` made, those at one place in the order they are listed in. */
