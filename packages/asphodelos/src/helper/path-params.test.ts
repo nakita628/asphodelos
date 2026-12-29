@@ -8,6 +8,7 @@ import {
   isTreatyPath,
   normalizePath,
   renameOperationParams,
+  routedPaths,
 } from './path-params.js'
 
 describe('canonicalParamNames', () => {
@@ -35,10 +36,14 @@ describe('canonicalParamNames', () => {
     })
   })
 
-  it('skips a position whose spelling carries a non-identifier char (URL suffix glue)', () => {
-    expect(canonicalParamNames(['/Accounts/{Sid.json}', '/Accounts/{AccountSid}/Calls']).size).toBe(
-      0,
-    )
+  it('prefers an identifier to a longer spelling that is none', () => {
+    const canon = canonicalParamNames(['/filter/{permission-id}', '/filter/{permissionId}/x'])
+    expect(canon.get('filter/{}')).toBe('permissionId')
+  })
+
+  it('names a position whose spellings are no identifiers too', () => {
+    const canon = canonicalParamNames(['/analyses/{project-id}', '/analyses/{analysis-id}/x'])
+    expect(canon.get('analyses/{}')).toBe('analysis-id')
   })
 })
 
@@ -61,6 +66,29 @@ describe('normalizePath', () => {
     const result = normalizePath('/users/{id}', new Map())
     expect(result.path).toBe('/users/{id}')
     expect(result.renames.size).toBe(0)
+  })
+})
+
+describe('routedPaths', () => {
+  it('spells every path as the app routes it, and leaves out what it does not', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const routed = routedPaths({
+        '/users/{id}': 1,
+        '/users/{userId}/posts/': 2,
+        '/users/{id}.json': 3,
+      })
+      expect(routed).toStrictEqual([
+        { path: '/users/{userId}', renames: new Map([['id', 'userId']]), item: 1 },
+        { path: '/users/{userId}/posts', renames: new Map(), item: 2 },
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('has no path for a document without any', () => {
+    expect(routedPaths(undefined)).toStrictEqual([])
   })
 })
 

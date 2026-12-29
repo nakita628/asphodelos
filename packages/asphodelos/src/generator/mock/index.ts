@@ -1,7 +1,7 @@
 import { isMediaWithSchema, isRecord, isReference } from '../../guard/index.js'
 import { nonExistentPathValue } from '../../helper/faker.js'
 import { HTTP_METHODS, resolveOperation } from '../../helper/index.js'
-import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
+import { elysiaPath, renameOperationParams, routedPaths } from '../../helper/path-params.js'
 import { jsonMediaType } from '../../helper/schema.js'
 import type { Components, OpenAPI, Operation, Responses, Schema } from '../../openapi/index.js'
 import { collectSchemaRefs, heightsOf, makeMockFunctions, schemaToFaker } from '../faker/index.js'
@@ -394,12 +394,14 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
     ...(useExamples === 'all' ? { useExamples: true } : {}),
     heights: heightsOf(components?.schemas ?? {}),
   }
-  const routes = Object.entries(spec.paths ?? {}).flatMap(([path, pathItem]) => {
-    if (!pathItem || !isElysiaRoutePath(path)) return [] as const
+  const routes = routedPaths(spec.paths).flatMap(({ path, renames, item: pathItem }) => {
+    if (!pathItem) return [] as const
     return HTTP_METHODS.flatMap((method) => {
       const operation = pathItem[method]
       if (!operation) return [] as const
-      const resolved = resolveOperation(operation, components)
+      const found = resolveOperation(operation, components)
+      const { parameters } = renameOperationParams(found, renames)
+      const resolved = { ...found, parameters }
       const success = pickSuccessResponse(resolved.responses)
       const responses = Object.entries(resolved.responses).map(([rawKey, declared]) => {
         // `resolveOperation` has already followed a `$ref` (an unresolvable one is `{}`).

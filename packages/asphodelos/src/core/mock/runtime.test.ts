@@ -198,6 +198,41 @@ describe('generated mock server — the unhappy paths the document promises', ()
   })
 })
 
+// Elysia takes one parameter name for a place in the paths, and throws at the first request
+// where a route has another.
+describe('generated mock server — path parameters', () => {
+  it('answers paths that name one parameter differently', async () => {
+    const { request } = await mountMock({
+      openapi: '3.1.0',
+      info: { title: 'Params', version: '1.0.0' },
+      paths: {
+        '/users/{id}': {
+          get: {
+            parameters: [
+              {
+                name: 'id',
+                in: 'path',
+                required: true,
+                schema: { type: 'string', format: 'uuid' },
+              },
+            ],
+            responses: { '204': { description: 'OK' }, '404': { description: 'Not Found' } },
+          },
+        },
+        '/users/{user-id}/posts': { get: { responses: { '202': { description: 'OK' } } } },
+        '/users/{userId}/likes': { get: { responses: { '201': { description: 'OK' } } } },
+      },
+    })
+    const id = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+    const paths = [`/users/${id}`, `/users/${id}/posts`, `/users/${id}/likes`]
+    const answered = await Promise.all(paths.map((url) => request(url)))
+    expect(answered.map(({ status }) => status)).toStrictEqual([204, 202, 201])
+    // The guard of the first route reads the parameter by its new name.
+    const missing = await request('/users/00000000-0000-0000-0000-000000000000')
+    expect(missing.status).toBe(404)
+  })
+})
+
 describe('generated mock server — examples', () => {
   const EXAMPLE_SPEC = {
     openapi: '3.1.0',

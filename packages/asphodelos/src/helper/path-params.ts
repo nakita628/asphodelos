@@ -9,14 +9,11 @@ function paramToken(segment: string) {
   return /^\{(.+)\}$/u.exec(segment)?.[1] ?? null
 }
 
-// Eden treaty keys its path-tree type on the literal param name, so two routes
-// that share a path position but spell its dynamic segment differently (e.g.
-// `/audiences/{id}` vs `/audiences/{audience_id}/contacts`) collapse `app.audiences(...)`
-// to a union whose branches expose disjoint children — `.contacts` then fails to
-// resolve. Pick one canonical name per position so the server registers a single
-// node. Only positions where every spelling is a valid identifier are normalized:
-// a name carrying a non-identifier char (Twilio's `Sid.json`) encodes a static URL
-// suffix glued onto the param, and rewriting it would alter the route's URL.
+// Elysia takes one parameter name for a place in the paths, and Eden treaty keys its path-tree type
+// on that name: two routes that spell a dynamic segment differently (e.g. `/audiences/{id}` vs
+// `/audiences/{audience_id}/contacts`) keep the server from starting, and collapse
+// `app.audiences(...)` to a union whose branches expose disjoint children. Pick one canonical name
+// per position so the server registers a single node.
 export function canonicalParamNames(paths: readonly string[]): ReadonlyMap<string, string> {
   const namesByPosition = new Map<string, Set<string>>()
   for (const path of paths) {
@@ -37,9 +34,10 @@ export function canonicalParamNames(paths: readonly string[]): ReadonlyMap<strin
   const canonical = new Map<string, string>()
   for (const [key, names] of namesByPosition) {
     if (names.size < 2) continue
-    const spellings = [...names]
-    if (!spellings.every(isIdentifier)) continue
-    // Prefer the most specific spelling (longest); break ties lexicographically.
+    // Prefer an identifier, which needs no quotes, then the most specific spelling (longest); break
+    // ties lexicographically.
+    const identifiers = [...names].filter(isIdentifier)
+    const spellings = identifiers.length > 0 ? identifiers : [...names]
     const representative = spellings.reduce((a, b) =>
       b.length > a.length || (b.length === a.length && b < a) ? b : a,
     )
@@ -164,4 +162,18 @@ export function isTreatyPath(pathKey: string) {
     )
   }
   return false
+}
+
+/**
+ * The paths of a document that the app routes, spelled as it routes them: with one name for each
+ * place a parameter has ({@link canonicalParamNames}). `renames` leads from the names a path is
+ * written with to those, for the parameters of its operations.
+ */
+export function routedPaths<T>(paths: { readonly [pathKey: string]: T } | undefined) {
+  const routed = Object.entries(paths ?? {}).filter(([pathKey]) => isElysiaRoutePath(pathKey))
+  const canonical = canonicalParamNames(routed.map(([pathKey]) => pathKey))
+  return routed.map(([pathKey, item]) => {
+    const { path, renames } = normalizePath(pathKey, canonical)
+    return { path, renames, item }
+  })
 }

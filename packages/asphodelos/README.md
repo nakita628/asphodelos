@@ -798,6 +798,10 @@ than one of its branches. A check for exactly one would refuse valid values: by 
 undeclared keys that set two objects apart are gone before it runs, and `t.Integer()` reads a string
 of digits that `t.String()` takes too.
 
+Elysia takes one parameter name for a place in the paths. Where the document has several, as in
+`/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use the longest one for
+all of them: `params.userId`.
+
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.
 A header parameter named `Accept`, `Content-Type` or `Authorization` is ignored, as OpenAPI
