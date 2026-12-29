@@ -739,13 +739,15 @@ count: t.Integer({ minimum: 0, maximum: 5 })
 ```
 
 The generated schema is a copy of the component with the keywords in it: the stricter of two
-bounds, the members two enums share, the properties either one requires. New properties of an object
-stay an intersection with the component, `t.Intersect([PetSchema, …])`. The models, the types and
-the mock all read the result.
+bounds, the members two enums share, the properties of both and the ones either requires. The
+models, the types and the mock all read the result. The objects an `allOf` lists stay an
+intersection, `t.Intersect([PetSchema, …])`, unless one of them only narrows a property that another
+declares.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. Keywords that cannot be
-generated as one schema with the component are left out with a warning: a second string format, a
-component that is a `oneOf` or an `anyOf`, one that refers to itself from inside.
+generated as one schema with the component are left out with a warning: another string format, new
+properties for a component with `additionalProperties: false`, any keyword with a component that is
+a `oneOf` or an `anyOf`, and those beside a reference that a component makes to itself.
 
 ### String Formats
 

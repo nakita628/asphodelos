@@ -52,6 +52,8 @@ function isSame(a: unknown, b: unknown) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+const NULLABLE = { nullable: true } as const
+
 function isNullable(schema: Schema) {
   return schema.nullable === true || (isTypeArray(schema.type) && schema.type.includes('null'))
 }
@@ -105,26 +107,30 @@ function bothPatterns(a: unknown, b: unknown) {
   return `^(?=[\\s\\S]*?(?:${a}))(?=[\\s\\S]*?(?:${b}))`
 }
 
-function bothSchemas(a: unknown, b: unknown) {
-  return isRecord(a) && isRecord(b) ? { allOf: [a, b] } : undefined
-}
+/** Joins two schemas nested in the ones being joined. */
+type Nest = (a: unknown, b: unknown) => Schema | undefined
 
 /** Each property of either object; one that both declare is held to both. */
-function bothProperties(a: unknown, b: unknown) {
+function bothProperties(a: unknown, b: unknown, nest: Nest) {
   if (!isRecord(a) || !isRecord(b)) return undefined
   return Object.fromEntries(
     [...new Set([...Object.keys(a), ...Object.keys(b)])].map((key) => {
       if (!Object.hasOwn(a, key)) return [key, b[key]]
       if (!Object.hasOwn(b, key) || isSame(a[key], b[key])) return [key, a[key]]
-      return [key, bothSchemas(a[key], b[key])]
+      return [key, nest(a[key], b[key])]
     }),
   )
 }
 
-function bothAdditional(a: unknown, b: unknown) {
+/** Whether `additionalProperties` allows any other property, as an empty schema does. */
+function isOpen(additional: unknown) {
+  return additional === undefined || additional === true || isSame(additional, {})
+}
+
+function bothAdditional(a: unknown, b: unknown, nest: Nest) {
   if (a === false || b === false) return false
-  if (a === true) return b
-  return b === true ? a : bothSchemas(a, b)
+  if (isOpen(a)) return b
+  return isOpen(b) ? a : nest(a, b)
 }
 
 const larger = ofNumbers(Math.max)
@@ -132,7 +138,7 @@ const smaller = ofNumbers(Math.min)
 
 // How two values of a keyword are written as one that holds a value to both, `undefined` when they
 // cannot be. Two values of a keyword that is not listed never are.
-const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown) => unknown> = new Map([
+const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown, nest: Nest) => unknown> = new Map([
   ['minimum', larger],
   ['exclusiveMinimum', larger],
   ['minLength', larger],
@@ -148,17 +154,20 @@ const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown) => unknown> = new Ma
   ['pattern', bothPatterns],
   ['enum', ofLists((a, b) => a.filter((value) => b.some((other) => isSame(value, other))))],
   ['required', ofLists((a, b) => [...new Set([...a, ...b])])],
-  ['items', bothSchemas],
+  ['items', (a: unknown, b: unknown, nest: Nest) => nest(a, b)],
   ['properties', bothProperties],
   ['additionalProperties', bothAdditional],
 ])
 
 /** One schema that holds a value to both, `undefined` when it cannot be written. */
-function both(a: Schema, b: Schema): Schema | undefined {
+function both(a: Schema, b: Schema, nest: Nest): Schema | undefined {
   // A closed component refuses a property that only the keywords declare. Keywords that close the
   // object close the whole of it, the component's properties included.
   const declared = a.properties ?? {}
-  if (isClosed(a) && Object.keys(b.properties ?? {}).some((key) => !Object.hasOwn(declared, key))) {
+  if (
+    !isOpen(a.additionalProperties) &&
+    Object.keys(b.properties ?? {}).some((key) => !Object.hasOwn(declared, key))
+  ) {
     return undefined
   }
   const left: { readonly [keyword: string]: unknown } = a
@@ -168,7 +177,7 @@ function both(a: Schema, b: Schema): Schema | undefined {
     .map((key) => {
       const value = isSame(left[key], right[key])
         ? right[key]
-        : COMBINE.get(key)?.(left[key], right[key])
+        : COMBINE.get(key)?.(left[key], right[key], nest)
       // The message written for a keyword goes with the value it was written for.
       const message = `x-${key}-message`
       const kept = [right, left].find((side) => isSame(side[key], value))
@@ -220,9 +229,11 @@ function isInBounds(value: unknown, schema: Schema) {
     )
   }
   if (typeof value === 'string') {
+    // Characters, as JSON Schema counts them, not the code units of `value.length`.
+    const length = value.match(/./gsu)?.length ?? 0
     return (
-      value.length >= (schema.minLength ?? 0) &&
-      value.length <= (schema.maxLength ?? Infinity) &&
+      length >= (schema.minLength ?? 0) &&
+      length <= (schema.maxLength ?? Infinity) &&
       (schema.pattern === undefined || isMatching(value, schema.pattern))
     )
   }
@@ -275,7 +286,11 @@ function flatten(
   const groups = [...(target ? [target] : []), ...(allOf ?? [])].map((member) =>
     flatten(member, schemas, inner, copied),
   )
-  return groups.every((group) => group !== undefined) ? [...groups.flat(), plain(own)] : undefined
+  if (!groups.every((group) => group !== undefined)) return undefined
+  // `nullable` beside a reference is said of all it stands for.
+  const inside = groups.flat()
+  const held = isNullable(own) ? inside.map((part) => ({ ...part, ...NULLABLE })) : inside
+  return [...held, plain(own)]
 }
 
 function isUnion(schema: Schema) {
@@ -288,12 +303,18 @@ function isOpaque(schema: Schema) {
 }
 
 /** One schema for `parts`, which all hold for a value, `undefined` when it cannot be written. */
-function join(parts: readonly Schema[], isNull: boolean): Schema | undefined {
+function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Schema | undefined {
   const types = parts.map(typesOf).reduce(commonTypes)
   const joined = parts
     .map(({ type: _type, nullable: _nullable, ...part }): Schema => part)
-    .reduce<Schema | undefined>((acc, part) => acc && both(acc, part), {})
+    .reduce<Schema | undefined>((acc, part) => acc && both(acc, part, nest), {})
   if (parts.some(isOpaque) || !joined || types?.length === 0) return undefined
+  // An enum is checked without the format beside it, so the format of another part would be lost.
+  const isFormatLost =
+    joined.format !== undefined &&
+    joined.enum?.some((value) => typeof value === 'string') === true &&
+    !parts.some((part) => part.enum !== undefined && part.format !== undefined)
+  if (isFormatLost) return undefined
   const isNullKept =
     isNull ||
     (parts.some(isNullable) && parts.every((part) => isNullable(part) || !isRefusingNull(part)))
@@ -317,51 +338,86 @@ function join(parts: readonly Schema[], isNull: boolean): Schema | undefined {
   }
 }
 
-/**
- * The property names of an object that `t.Intersect` can hold beside another. `undefined` for what
- * it cannot: a scalar, which Elysia reads through a transform that TypeBox refuses to intersect; an
- * array, whose elements it would no longer decode; and keywords alone (`{ maximum: 5 }`,
- * `{ required: ['id'] }`), which have nothing to render. A union, and a schema that cannot be
- * followed, stay members of the intersection as they are.
- */
-function objectNames(parts: readonly Schema[] | undefined): readonly string[] | undefined {
-  if (!parts || parts.some(isUnion)) return []
-  const isObject =
+// The keywords a schema is rendered from. One without any is `t.Unknown()`, whatever else it says.
+const RENDERED = [
+  '$ref',
+  'type',
+  'enum',
+  'const',
+  'properties',
+  'additionalProperties',
+  'items',
+  'prefixItems',
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'not',
+  'x-transform',
+]
+
+function isRendered(schema: Schema) {
+  return RENDERED.some((key) => key in schema)
+}
+
+/** Whether a property only narrows another declaration of it, or a property of its own does. */
+function isNarrowing(property: Schema): boolean {
+  return !isRendered(property) || Object.values(property.properties ?? {}).some(isNarrowing)
+}
+
+/** Whether the parts are an object with properties, or a schema an intersection takes as it is. */
+function isObject(parts: readonly Schema[] | undefined) {
+  if (!parts || parts.some(isUnion)) return true
+  return (
     parts.some(
       (part) => part.properties !== undefined || part.additionalProperties !== undefined,
     ) &&
     parts.every(
       (part) => !isOpaque(part) && (typesOf(part) ?? []).every((type) => type === 'object'),
     )
-  return isObject ? parts.flatMap((part) => Object.keys(part.properties ?? {})) : undefined
-}
-
-/** Whether an object refuses, or holds to a schema, the properties it does not declare. */
-function isClosed(schema: Schema) {
-  return schema.additionalProperties !== undefined && schema.additionalProperties !== true
+  )
 }
 
 /**
- * Whether `t.Intersect` holds a value to every member. The keywords written `beside` the others
- * have to be new properties of open objects that are known: an intersection hands a property that
- * two members declare over undecoded. Objects a document lists in an `allOf` itself stay an
- * intersection, whatever they declare: copied out, the traits a large document composes its objects
- * of would be written again for every object.
+ * Whether `t.Intersect` holds a value to every member of an `allOf`. It does for objects, unless
+ * one narrows or requires a property that another declares: each is checked on its own, so the
+ * narrowing alone renders nothing. Objects that both give a property its type stay an intersection:
+ * copied out, the traits a large document composes its objects of would be written for each of them.
  */
-function isIntersection(
-  members: readonly (readonly Schema[] | undefined)[],
-  beside: readonly Schema[] | undefined,
-) {
-  const names = members.map(objectNames)
-  if (names.includes(undefined)) return false
-  if (beside === undefined) return true
-  const isOpen = members.every((parts) => parts?.every((part) => !isUnion(part) && !isClosed(part)))
-  const declared = new Set(names.flatMap((own, index) => (members[index] === beside ? [] : own)))
-  const named = [
-    ...beside.flatMap((part) => Object.keys(part.properties ?? {})),
-    ...beside.flatMap((part) => part.required ?? []),
-  ]
-  return isOpen && !named.some((name) => declared.has(name))
+function isIntersection(members: readonly (readonly Schema[] | undefined)[]) {
+  const declared = members.map(
+    (parts) => new Map((parts ?? []).flatMap((part) => Object.entries(part.properties ?? {}))),
+  )
+  const isDeclaredElsewhere = (name: string, index: number) =>
+    declared.some((properties, other) => other !== index && properties.has(name))
+  return members.every(
+    (parts, index) =>
+      isObject(parts) &&
+      ![...(declared[index] ?? [])].some(
+        ([name, property]) => isNarrowing(property) && isDeclaredElsewhere(name, index),
+      ) &&
+      !(parts ?? [])
+        .flatMap((part) => part.required ?? [])
+        .some((name) => !declared[index]?.has(name) && isDeclaredElsewhere(name, index)),
+  )
+}
+
+/** Keywords alone: parts that render nothing to check them (`{ maximum: 5 }`, `required`). */
+function isBare(parts: readonly Schema[]) {
+  const checked = ['properties', 'additionalProperties', 'minProperties', 'maxProperties']
+  return parts.every(
+    (part) => !isRendered(part) || (part.type === 'object' && !checked.some((key) => key in part)),
+  )
+}
+
+/** Whether Elysia reads a scalar through a transform, which TypeBox refuses in an intersection. */
+function isTransform(schema: Schema) {
+  const formats = new Set<unknown>(['date', 'date-time', 'numeric', 'boolean-string'])
+  const steps = ['x-transform', 'x-trim', 'x-toLowerCase', 'x-toUpperCase', 'x-normalize']
+  return (
+    typesOf(schema)?.includes('integer') === true ||
+    formats.has(schema.format) ||
+    [...steps, 'x-lowercase', 'x-uppercase'].some((key) => key in schema)
+  )
 }
 
 /** Reports, once per text, the keywords left out of the schema that `members` stand for. */
@@ -369,10 +425,12 @@ function warnLeftOut(members: readonly Schema[], kept: readonly Schema[], warned
   const names = members.flatMap((member) => refSchemaName(member) ?? [])
   const left = members
     .filter((member) => !kept.includes(member))
-    .flatMap(
-      (member) => refSchemaName(member) ?? Object.keys(member).filter((key) => ASSERTIONS.has(key)),
-    )
-  const message = `[asphodelos] ${[...new Set(left)].join(', ')} written with ${names.join(', ') || 'an allOf'} is left out: they cannot be generated as one schema`
+    .flatMap((member) => {
+      const said = refSchemaName(member) ?? Object.keys(member).filter((key) => ASSERTIONS.has(key))
+      return said.length > 0 ? said : 'type'
+    })
+  if (left.length === 0) return
+  const message = `[asphodelos] ${[...new Set(left)].join(', ')} written with ${names.join(', ') || 'other keywords'} is left out: they cannot be generated as one schema`
   if (warned.has(message)) return
   warned.add(message)
   console.warn(message)
@@ -399,13 +457,15 @@ function split(own: Schema): readonly [keywords: Schema, rest: Schema] {
  * `schema` with everything that holds for its value written where the generators read it.
  *
  * A component and more keywords can be written beside a `$ref`, beside an `allOf` or as members of
- * one. Objects with properties of their own stay an `allOf`, which `t.Intersect` checks; anything
- * else becomes one schema, a copy of the component joined with the keywords. What cannot be joined
- * is left out with a warning.
+ * one: they become one schema, a copy of the component joined with the keywords. The objects a
+ * document lists in an `allOf` stay one, unless `isNested`: two declarations of one property are
+ * joined all the way down. What cannot be joined is left as it was generated before, and the
+ * keywords that nothing checks then are reported.
  */
 function together(
   schema: Schema,
   context: Context,
+  isNested = false,
 ): { readonly schema: Schema; readonly within: ReadonlySet<string> } {
   const { schemas, within, warned } = context
   const { $ref, allOf, ...own } = schema
@@ -418,43 +478,54 @@ function together(
     ...(isOwn ? [keywords] : []),
   ]
   if (listed.length < 2 || ($ref !== undefined && name === null)) return { schema, within }
-  // A member with nothing to check, a description on its own, would only widen the intersection.
   const hasReference = listed.some((member) => member.$ref !== undefined)
   const members = listed.filter(
     (member) =>
       member.$ref !== undefined ||
       isAsserting(member) ||
-      (member.type !== undefined && !hasReference),
+      (member.type !== undefined && (isNested || !hasReference)),
   )
   const [first] = members
   if (!first) return { schema, within }
-  const beside: Schema = { ...rest, ...(isNullable(own) ? { nullable: true } : {}) }
-  // One member stands for the schema, with whatever keywords are beside a reference of its own.
-  const alone = (member: Schema) =>
-    together(
-      member.$ref === undefined ? { ...beside, allOf: [member] } : { ...member, ...beside },
-      context,
-    )
+  // A member with nothing to check (a `description`, a `default`) speaks for the schema.
+  const said = listed
+    .filter((member) => !members.includes(member))
+    .map(({ type: _type, nullable: _nullable, ...annotations }): Schema => annotations)
+  const beside: Schema = Object.fromEntries(
+    [...said, rest, isNullable(own) ? NULLABLE : {}].flatMap((part) => Object.entries(part)),
+  )
+  // A verbatim transform stands for the whole schema, so there is nothing to join.
+  const transform = beside['x-transform']
+  if (transform !== undefined) return { schema: { ...schema, 'x-transform': transform }, within }
+  const alone = (member: Schema) => together({ ...member, ...beside }, context)
   if (members.length === 1) return alone(first)
   const copied = new Set<string>()
   const parts = members.map((member) => flatten(member, schemas, within, copied))
-  if (isIntersection(parts, isOwn ? parts.at(-1) : undefined)) {
-    const isAsWritten = name === null && !isOwn && members.length === listed.length
-    const objects = isOwn
-      ? [...members.slice(0, -1), { ...keywords, type: 'object' as const }]
-      : members
-    return { schema: isAsWritten ? schema : { ...beside, allOf: objects }, within }
-  }
+  const listing = (kept: readonly Schema[]) => ({
+    schema: kept.length === allOf?.length && !isOwn ? schema : { ...beside, allOf: kept },
+    within,
+  })
+  if (!isOwn && !isNested && isIntersection(parts)) return listing(members)
+  const inner = { ...context, within: new Set([...within, ...copied]) }
+  const nest: Nest = (a, b) =>
+    isRecord(a) && isRecord(b) ? together({ allOf: [a, b] }, inner, true).schema : undefined
   const joined = parts.every((part) => part !== undefined)
-    ? join([...parts.flat(), plain(rest)], isNullable(own))
+    ? join([...parts.flat(), plain(beside)], isNullable(own), nest)
     : undefined
-  if (joined) return { schema: joined, within: new Set([...within, ...copied]) }
-  const held = members.filter(
-    (member, index) => member !== keywords && objectNames(parts[index]) !== undefined,
-  )
-  const [kept = members.find((member) => member.$ref !== undefined) ?? first, ...others] = held
-  warnLeftOut(members, [kept, ...others], warned)
-  return others.length === 0 ? alone(kept) : { schema: { ...beside, allOf: held }, within }
+  if (joined) return { schema: joined, within: inner.within }
+  // The members that render on their own, where TypeBox can intersect them; one of them otherwise.
+  const solid = members.filter((member, index) => {
+    const part = parts[index]
+    return member !== keywords && !(part && isBare(part))
+  })
+  const isLoading = solid.length === 1 || !parts.some((part) => part?.some(isTransform))
+  const kept =
+    solid.length > 0 && isLoading
+      ? solid
+      : [members.find((member) => member.$ref !== undefined) ?? first]
+  warnLeftOut(members, kept, warned)
+  const [only, ...others] = kept
+  return only && others.length === 0 ? alone(only) : listing(kept)
 }
 
 function visit<T>(value: T, context: Context, named?: boolean): T

@@ -1236,6 +1236,35 @@ describe('keywords written with a reference', () => {
               },
             },
           },
+          get: {
+            operationId: 'query',
+            parameters: [
+              {
+                in: 'query',
+                name: 'pet',
+                schema: { ...to('Pet'), properties: { tag: { type: 'string' } } },
+              },
+              {
+                in: 'query',
+                name: 'page',
+                schema: { allOf: [{ type: 'integer' }, { minimum: 1 }, { default: 7 }] },
+              },
+            ],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/form': {
+          post: {
+            operationId: 'form',
+            requestBody: {
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { ...to('Upload'), properties: { tag: { type: 'string' } } },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
         },
       },
       components: {
@@ -1247,6 +1276,10 @@ describe('keywords written with a reference', () => {
             type: 'object',
             required: ['name'],
             properties: { name: { type: 'string' }, born: { type: 'string', format: 'date' } },
+          },
+          Upload: {
+            type: 'object',
+            properties: { n: { type: 'number' }, flag: { type: 'boolean' } },
           },
         },
       },
@@ -1283,6 +1316,30 @@ describe('keywords written with a reference', () => {
     const { seen } = await post({ pet, tagged: { ...pet, tag: 'a' } })
     const read = { name: 'Rex', born: new Date('2020-01-01') }
     expect(seen).toStrictEqual([{ pet: read, tagged: { ...read, tag: 'a' } }])
+  })
+
+  it('reads a query and a form body from text', async () => {
+    const { dir } = await built()
+    const { RefsModel } = (await import(path.join(dir, 'src/modules/refs/model.ts'))) as {
+      RefsModel: { readonly queryQuery: TSchema }
+    }
+    const { FormModel } = (await import(path.join(dir, 'src/modules/form/model.ts'))) as {
+      FormModel: { readonly formBody: TSchema }
+    }
+    const app = new Elysia()
+      .get('/refs', ({ query }) => query as never, { query: RefsModel.queryQuery })
+      .post('/form', ({ body }) => body as never, { body: FormModel.formBody })
+    const query = encodeURIComponent(JSON.stringify({ name: 'Rex', tag: 'a' }))
+    const asked = await app.handle(new Request(`http://localhost/refs?pet=${query}`))
+    expect(await asked.json()).toStrictEqual({ pet: { name: 'Rex', tag: 'a' }, page: 7 })
+    const sent = await app.handle(
+      new Request('http://localhost/form', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'n=3&flag=true&tag=a',
+      }),
+    )
+    expect(await sent.json()).toStrictEqual({ n: 3, flag: true, tag: 'a' })
   })
 
   it('accepts a response that fits', async () => {

@@ -75,6 +75,7 @@ describe('applyTogether', () => {
     ['another enum', { enum: ['red', 'black'] }, ['red']],
     ['a const', { const: 'green' }, ['green']],
     ['a length', { maxLength: 4 }, ['red', 'blue']],
+    ['a length in characters', { minLength: 5 }, ['green']],
     ['a pattern', { pattern: 'e$' }, ['blue']],
   ])('keeps the members of an enum that %s allows', (_, keywords, members) => {
     expect(apply({ ...to('Color'), ...keywords }).schema?.enum).toStrictEqual(members)
@@ -114,44 +115,152 @@ describe('applyTogether', () => {
     })
   })
 
-  it('intersects a component with the properties written beside it', () => {
+  it('adds the properties written beside a component to a copy of it', () => {
     const tag = { properties: { tag: { type: 'string' } }, required: ['tag'] } satisfies Schema
-    const allOf = [to('Pet'), { type: 'object' as const, ...tag }]
-    expect(apply({ ...to('Pet'), ...tag }).schema).toStrictEqual({ allOf })
+    const joined = {
+      type: 'object',
+      required: ['name', 'tag'],
+      properties: { ...SCHEMAS.Pet?.properties, ...tag.properties },
+    } satisfies Schema
+    expect(apply({ ...to('Pet'), ...tag }).schema).toStrictEqual(joined)
     expect(apply({ description: 'tagged', allOf: [to('Pet')], ...tag }).schema).toStrictEqual({
+      ...joined,
       description: 'tagged',
-      allOf,
     })
+  })
+
+  // `additionalProperties: {}`, as ASP.NET writes it, allows anything.
+  it('adds a property to a component that an empty additionalProperties leaves open', () => {
+    const Problem: Schema = {
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      additionalProperties: {},
+    }
+    const { schema, warnings } = apply(
+      {
+        allOf: [to('Problem')],
+        properties: { errors: { type: 'object' } },
+        additionalProperties: {},
+      },
+      { Problem },
+    )
+    expect(Object.keys(schema?.properties ?? {})).toStrictEqual(['title', 'errors'])
+    expect(warnings).toStrictEqual([])
+  })
+
+  it.each<[string, Schema]>([
+    ['beside the component', { ...to('Owner'), properties: { pet: { required: ['born'] } } }],
+    [
+      'in a member of an allOf',
+      { allOf: [to('Owner'), { properties: { pet: { required: ['born'] } } }] },
+    ],
+  ])('narrows a property of a property written %s', (_, schema) => {
+    const pet = apply(schema).schema?.properties?.pet
+    expect(pet?.required).toStrictEqual(['name', 'born'])
+    expect(pet?.allOf).toBeUndefined()
+  })
+
+  it('writes an object that both sides declare once, all the way down', () => {
+    const Deep: Schema = {
+      type: 'object',
+      properties: {
+        inner: {
+          type: 'object',
+          properties: { n: { type: 'integer' }, born: { type: 'string', format: 'date' } },
+        },
+      },
+    }
+    const inner = { type: 'object', properties: { n: { maximum: 5 }, born: { description: 'x' } } }
+    expect(
+      apply({ ...to('Deep'), properties: { inner } } as Schema, { Deep }).schema?.properties?.inner
+        ?.properties,
+    ).toStrictEqual({
+      n: { type: 'integer', maximum: 5 },
+      born: { type: 'string', format: 'date', description: 'x' },
+    })
+  })
+
+  it('holds the elements of an array to the type either side gives them', () => {
+    const items = (own: Schema) => apply({ ...to('Tags'), items: own }).schema?.items
+    expect(items({ type: 'string' })).toStrictEqual({ type: 'string', minLength: 1 })
+    expect(items(to('Name'))).toStrictEqual({ type: 'string', minLength: 1 })
+    expect(
+      apply(
+        { ...to('Counts'), items: to('Count') },
+        { Counts: { type: 'array', items: { type: 'number' } } },
+      ).schema?.items,
+    ).toStrictEqual(SCHEMAS.Count)
+  })
+
+  it('requires what another member of an allOf declares', () => {
+    const tagged: Schema = {
+      type: 'object',
+      properties: { tag: { type: 'string' } },
+      required: ['tag', 'born'],
+    }
+    expect(apply({ allOf: [to('Pet'), tagged] }).schema?.required).toStrictEqual([
+      'name',
+      'tag',
+      'born',
+    ])
   })
 
   it.each<[string, Schema]>([
     ['a reference with a description', { ...to('Pet'), description: 'a pet', nullable: true }],
     ['a reference that repeats its type', { ...to('Pet'), type: 'object' }],
     ['one reference in an allOf', { allOf: [to('Pet')], description: 'a pet' }],
-    ['objects in an allOf', { allOf: [to('Pet'), { type: 'object', properties: { name: {} } }] }],
+    [
+      'objects in an allOf',
+      { allOf: [to('Pet'), { type: 'object', properties: { name: { type: 'string' } } }] },
+    ],
     ['a component in a property', { type: 'object', properties: { pet: to('Pet') } }],
+    [
+      'strings of two formats',
+      {
+        allOf: [
+          { type: 'string', format: 'email' },
+          { type: 'string', format: 'uuid' },
+        ],
+      },
+    ],
+    ['an enum and a format', { allOf: [to('Color'), { type: 'string', format: 'email' }] }],
   ])('returns %s as it is', (_, schema) => {
     expect(apply(schema).schema).toBe(schema)
   })
 
-  it('drops a member with nothing to check', () => {
-    expect(apply({ allOf: [to('Count'), { description: 'how many' }] }).schema).toStrictEqual(
-      to('Count'),
-    )
+  it('keeps what a member with nothing to check says of the schema', () => {
     expect(
-      apply({ title: 'Pet', allOf: [{ description: 'a pet' }, to('Pet'), { type: 'object' }] })
-        .schema,
+      apply({ allOf: [to('Count'), { description: 'how many' }, { default: 7 }] }).schema,
+    ).toStrictEqual({ ...to('Count'), description: 'how many', default: 7 })
+    expect(
+      apply({ allOf: [{ type: 'integer' }, { minimum: 1 }, { default: 7 }] }).schema,
+    ).toStrictEqual({ type: 'integer', minimum: 1, default: 7 })
+    expect(
+      apply({ title: 'Pet', allOf: [{ title: 'It' }, to('Pet'), { type: 'object' }] }).schema,
     ).toStrictEqual({ ...to('Pet'), title: 'Pet' })
+  })
+
+  it('uses a verbatim transform for the whole schema', () => {
+    const transform = { 'x-transform': 't.String()' }
+    expect(apply({ ...to('Count'), maximum: 5, ...transform }).warnings).toStrictEqual([])
+    expect(
+      apply({ allOf: [{ type: 'string' }, { minLength: 1 }, transform] }).schema?.['x-transform'],
+    ).toBe('t.String()')
   })
 
   it.each<[string, Schema, boolean]>([
     ['the schema says so', { ...to('Count'), maximum: 5, nullable: true }, true],
     ['its types name null', { ...to('Count'), maximum: 5, type: ['integer', 'null'] }, true],
     ['the component is', { ...to('Maybe'), maximum: 5 }, true],
+    ['the component is, around another', { ...to('Around'), maximum: 5 }, true],
+    ['a member is', { allOf: [{ ...to('Count'), nullable: true }, { maximum: 5 }] }, true],
     ['the component is, but an enum is not', { ...to('Maybe'), enum: [1, 2] }, false],
     ['neither is', { ...to('Count'), maximum: 5 }, false],
   ])('is nullable where %s', (_, schema, isNullable) => {
-    const { schema: joined } = apply(schema, { Maybe: { type: ['integer', 'null'] } })
+    const { schema: joined } = apply(schema, {
+      Maybe: { type: ['integer', 'null'] },
+      Around: { nullable: true, allOf: [to('Count')] },
+    })
     expect(joined?.type).toBe('integer')
     expect(joined?.nullable).toBe(isNullable ? true : undefined)
   })
@@ -172,6 +281,11 @@ describe('applyTogether', () => {
     expect(
       apply({ ...to('Maybe'), type: 'integer', maximum: 5 }, { Maybe }).schema,
     ).not.toHaveProperty('default')
+  })
+
+  it('counts the characters of a literal, not its code units', () => {
+    const Mood: Schema = { type: 'string', enum: ['😀', 'ab'] }
+    expect(apply({ ...to('Mood'), maxLength: 1 }, { Mood }).schema?.enum).toStrictEqual(['😀'])
   })
 
   it('counts the steps of a fraction', () => {
@@ -196,7 +310,9 @@ describe('applyTogether', () => {
     const inherited: Schema = { type: 'string' }
     const keywords: Schema = { properties: { constructor: inherited } }
     expect(apply({ ...to('Closed'), ...keywords }, { Closed }).warnings).toHaveLength(1)
-    expect(apply({ ...to('Pet'), ...keywords }).schema?.allOf).toHaveLength(2)
+    expect(Object.keys(apply({ ...to('Pet'), ...keywords }).schema?.properties ?? {})).toContain(
+      'constructor',
+    )
     expect(apply({ ...to('toString'), maxLength: 3 }).schema).toStrictEqual(to('toString'))
   })
 
@@ -255,11 +371,6 @@ describe('applyTogether', () => {
     expect(outside.warnings).toStrictEqual([
       '[asphodelos] required written with Node is left out: they cannot be generated as one schema',
     ])
-  })
-
-  it('reads the keywords of a component copied into another', () => {
-    const { schema } = apply({ ...to('Owner'), properties: { pet: { required: ['born'] } } })
-    expect(schema?.properties?.pet?.required).toStrictEqual(['name', 'born'])
   })
 
   it('leaves data and names that look like keywords alone', () => {
