@@ -90,6 +90,24 @@ describe('applyTogether', () => {
     expect(apply({ ...to('Color'), ...keywords }).schema?.enum).toStrictEqual(members)
   })
 
+  it('allows nothing where one of them does not, also in a property', () => {
+    const none: Schema = { enum: [] }
+    expect(apply({ allOf: [none, { type: 'integer', maximum: 5 }] })).toStrictEqual({
+      schema: none,
+      warnings: [],
+    })
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const [open, closed] = [
+      { id: { type: 'integer' }, name: { type: 'string' } },
+      { id: none },
+    ] as const
+    const allOf = [object({ data: object(open) }), object({ data: object(closed) })]
+    expect(apply({ allOf })).toStrictEqual({
+      schema: object({ data: object({ id: none, name: { type: 'string' } }) }),
+      warnings: [],
+    })
+  })
+
   it('matches every pattern at once', () => {
     const pattern =
       apply(

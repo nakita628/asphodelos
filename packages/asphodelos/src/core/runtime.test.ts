@@ -1218,7 +1218,10 @@ describe('a schema that is false', () => {
           get: {
             operationId: 'getItems',
             parameters: [query('page', false, false), query('any', false, true)],
-            responses: { '204': { description: 'OK' } },
+            // Without a value that fits, the answer has no body.
+            responses: {
+              '200': { description: 'OK', content: { 'application/json': { schema: false } } },
+            },
           },
           delete: {
             operationId: 'dropItems',
