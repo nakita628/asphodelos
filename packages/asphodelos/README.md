@@ -36,7 +36,10 @@ export default defineConfig({
 ```
 
 `input` takes a `.yaml` / `.yml` / `.json` OpenAPI document, a `.tsp` TypeSpec entry, or an
-`http(s)` URL that serves an OpenAPI document.
+`http(s)` URL that serves an OpenAPI document. A TypeSpec program has one `@service`, as each is a
+document of its own: one with more stops the run, so keep the models that two services share in a
+file without a `@service`. An error of the OpenAPI emitter stops it as well, such as a `@route` with
+a query string, which would be left out.
 
 ```bash
 bunx asphodelos
