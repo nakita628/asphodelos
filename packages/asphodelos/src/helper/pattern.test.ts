@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import { flagsOf, isMatching, joinPatterns, patternsOf, regExpCode } from './pattern.js'
+import { flagsOf, isMatching, isUnread, joinPatterns, patternsOf, regExpCode } from './pattern.js'
 
 describe('joinPatterns', () => {
   it.each([
@@ -56,6 +56,7 @@ describe('flagsOf', () => {
     (pattern) => {
       expect(flagsOf(pattern)).toBeUndefined()
       expect(isMatching('anything', pattern)).toBe(true)
+      expect(isUnread({ properties: { a: { allOf: [{ pattern }] } } })).toBe(true)
     },
   )
 
@@ -66,5 +67,12 @@ describe('flagsOf', () => {
     expect(isMatching('_é', joined)).toBe(true)
     expect(isMatching('é_', joined)).toBe(false)
     expect(isMatching('_1', joined)).toBe(false)
+    expect(isUnread({ pattern: joined })).toBe(false)
+  })
+
+  it('is matched by whole characters, though no flag is needed to compile it', () => {
+    expect(flagsOf('^.$')).toBe('')
+    expect(isMatching('👍', '^.$')).toBe(true)
+    expect(isMatching('👍👎', '^.$')).toBe(false)
   })
 })

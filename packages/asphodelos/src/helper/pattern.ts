@@ -1,3 +1,5 @@
+import { isRecord } from '../guard/index.js'
+
 /** Whether only the `u` flag gives a pattern its meaning: without it, `\p{L}` is the text `p{L}`. */
 function isUnicodePattern(pattern: string) {
   return /(?<!\\)(?:\\\\)*\\(?:[pP]|u)\{/u.test(pattern)
@@ -20,14 +22,26 @@ export function flagsOf(pattern: string) {
   return candidates.find((flags) => isCompiling(pattern, flags))
 }
 
+/** Whether JavaScript cannot read a pattern somewhere in `value`, a schema or a part of one. */
+export function isUnread(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(isUnread)
+  if (!isRecord(value)) return false
+  const { pattern } = value
+  const patterns = typeof pattern === 'string' ? patternsOf(pattern) : []
+  return patterns.some((part) => flagsOf(part) === undefined) || Object.values(value).some(isUnread)
+}
+
 /** The code of the regular expression a pattern stands for. */
 export function regExpCode(pattern: string) {
   return `new RegExp(${JSON.stringify(pattern)}${flagsOf(pattern) === 'u' ? ',"u"' : ''})`
 }
 
-/** Whether a value matches a pattern; one that JavaScript cannot read says nothing. */
+/**
+ * Whether a value matches a pattern, read by whole characters (`^.$` matches `👍`) where it compiles
+ * so. One that JavaScript cannot read says nothing.
+ */
 export function isMatching(value: string, pattern: string): boolean {
-  const flags = flagsOf(pattern)
+  const flags = isCompiling(pattern, 'u') ? 'u' : flagsOf(pattern)
   if (flags !== undefined) return new RegExp(pattern, flags).test(value)
   const patterns = patternsOf(pattern)
   return patterns.length < 2 || patterns.every((part) => isMatching(value, part))

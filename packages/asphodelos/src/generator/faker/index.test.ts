@@ -82,6 +82,11 @@ describe('schemaToFaker — pattern / enum / const', () => {
     ['a mark', String.raw`^\p{L}[\p{M}]?$`, '[A-Za-z]\u0300'],
     ['a script', String.raw`^\p{Script=Katakana}{2,4}$`, 'ァァ'],
     ['an escape', String.raw`^\u{1F600}$`, '😀'],
+    // Outside of a class faker reads these as something else, or drops them as anchors.
+    ['a currency sign', String.raw`^[0-9]+\p{Sc}$`, '[0-9]+[$]'],
+    ['a mathematical sign', String.raw`^[0-9]\p{Sm}[0-9]$`, '[0-9][+][0-9]'],
+    ['a class that begins with a circumflex', String.raw`^[\u{5E}\u{7C}]$`, '|'],
+    ['a dash', String.raw`^\p{Pd}{2}$`, '--'],
     ['a range of emoji', '^[😀-🙏]$', '😀'],
     [
       'the classes beside it as they are',

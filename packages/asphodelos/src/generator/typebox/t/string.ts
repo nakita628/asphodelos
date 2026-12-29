@@ -133,8 +133,9 @@ type Options = Parameters<typeof options>[0]
 /**
  * A string with patterns that TypeBox does not compile as the `pattern` of a `t.String`, which it
  * reads without the `u` flag. A `t.RegExp` keeps the flags it is given, but would match the text of
- * a value that is no string, so a `t.String` comes first. By its `type`, Elysia still documents and
- * sanitizes the other as a string.
+ * a value that is no string, so a `t.String` comes first; the `type` and the `pattern` document the
+ * other as a string. The whole answers for a value that is missing, so it has the `error` as well,
+ * and Elysia looks for a `default` in the members of a union's member, so the first one repeats it.
  */
 function patternedString(patterns: readonly string[], checks: Options, others: Options) {
   const error = checks.filter(([key]) => key === 'error')
@@ -142,8 +143,10 @@ function patternedString(patterns: readonly string[], checks: Options, others: O
     const args = filterDefined([regExpCode(pattern), options(error) || undefined]).join(',')
     return `t.Unsafe<string>({...t.RegExp(${args}),type:"string",pattern:${JSON.stringify(pattern)}})`
   })
-  const members = [`t.String(${options(checks)})`, ...matched].join(',')
-  return `t.Intersect(${filterDefined([`[${members}]`, options(others) || undefined]).join(',')})`
+  const first = options([...checks, ...others.filter(([key]) => key === 'default')])
+  const members = [`t.String(${first})`, ...matched].join(',')
+  const whole = options([...error, ...others])
+  return `t.Intersect(${filterDefined([`[${members}]`, whole || undefined]).join(',')})`
 }
 
 export function string(schema: Schema, context: TypeboxCtx = {}) {

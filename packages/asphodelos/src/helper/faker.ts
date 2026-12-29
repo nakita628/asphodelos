@@ -64,13 +64,23 @@ const RANGES = [
   ['0123456789', '0-9'],
 ] as const
 
-/** The first character a regular expression matches: a space, a mark, a kanji. */
-function representative(matcher: RegExp) {
+/** What faker reads as more than itself outside of a class. */
+const SYNTAX = /[*?^[\]{}\\]/u
+
+function firstCharacter(isFitting: (character: string) => boolean) {
   for (let codePoint = 0x20; codePoint <= 0x10_ff_ff; codePoint += 1) {
     const character = String.fromCodePoint(codePoint)
-    if (matcher.test(character)) return character
+    if (isFitting(character)) return character
   }
   return undefined
+}
+
+/** The first character a regular expression matches, best one faker copies: a space, a kanji. */
+function representative(matcher: RegExp) {
+  return (
+    firstCharacter((character) => matcher.test(character) && !SYNTAX.test(character)) ??
+    firstCharacter((character) => matcher.test(character))
+  )
 }
 
 /** `atom`, a class or an escape, as faker samples it with the quantifier after it. */
@@ -78,8 +88,9 @@ function sampledAtom(atom: string, quantifier: string) {
   const matcher = new RegExp(`^${atom}$`, 'u')
   const listed = CHARACTERS.map((characters) =>
     characters.replaceAll(/./gu, (character) => (matcher.test(character) ? character : '')),
-  ).find((characters) => characters.length > 1)
-  if (listed !== undefined) {
+  ).find((characters) => characters !== '')
+  // faker finds nothing in a class of a hyphen alone.
+  if (listed !== undefined && listed !== '-') {
     const ranged = RANGES.reduce((text, [all, range]) => text.replace(all, range), listed)
     return `[${ranged}]${quantifier.replace(',}', '}')}`
   }

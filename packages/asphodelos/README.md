@@ -791,7 +791,8 @@ against it.
 
 A `pattern` that needs the `u` flag, such as one with `\p{…}`, `\P{…}` or `\u{…}`, is generated as
 `t.Intersect([t.String(), t.Unsafe<string>({ ...t.RegExp(new RegExp('…', 'u')), … })])`, as TypeBox
-compiles the `pattern` of a `t.String` without it. Its static type is still `string`. A pattern that
+compiles the `pattern` of a `t.String` without it. Its static type is still `string`, but Elysia's
+`sanitize` option reaches only a plain `t.String`, so it leaves such a value as it is. A pattern that
 JavaScript does not compile, such as one with Java's `\p{Print}`, is left off with a warning.
 
 Elysia removes undeclared keys before validating (`normalize`, on by default), so an

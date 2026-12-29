@@ -202,9 +202,9 @@ describe('a pattern that needs the u flag', () => {
     )
   })
 
-  it('has its message on both and its default on the intersection, where Elysia looks for them', () => {
+  it('repeats its message and its default where Elysia looks for them', () => {
     expect(string({ type: 'string', pattern, default: 'é', 'x-error-message': 'no' })).toBe(
-      `t.Intersect([t.String({error:"no"}),${regExp(',{error:"no"}')}],{default:"é","x-error-message":"no"})`,
+      `t.Intersect([t.String({error:"no",default:"é"}),${regExp(',{error:"no"}')}],{error:"no",default:"é","x-error-message":"no"})`,
     )
   })
 
