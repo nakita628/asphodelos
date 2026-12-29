@@ -1,6 +1,9 @@
 import { describe, expect, it, spyOn } from 'bun:test'
 
-import type { OpenAPI } from '../../openapi/index.js'
+import { Effect } from 'effect'
+
+import { fmt } from '../../format/index.js'
+import type { OpenAPI, Schema } from '../../openapi/index.js'
 import { makeAppType, schemaToTs } from './index.js'
 
 const VALIDATION_ENVELOPE = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
@@ -129,6 +132,10 @@ describe('schemaToTs', () => {
     )
   })
 
+  it('gives a pointer into a component the unknown type its model has', () => {
+    expect(schemaToTs({ $ref: '#/components/schemas/Quote/properties/number' })).toBe('unknown')
+  })
+
   it('sanitizes hyphenated component names through pascalCase', () => {
     expect(schemaToTs({ $ref: '#/components/schemas/My-Schema' })).toBe('MySchema')
   })
@@ -162,6 +169,48 @@ describe('makeAppType — component aliases', () => {
     }
     const { refAliases } = makeAppType(openAPI)
     expect(refAliases).toStrictEqual(['type User = MySchema', 'type MySchema = string'])
+  })
+
+  // Reserved words, TypeScript's own types and operators, and what the file is written with.
+  it.each(
+    [
+      'import interface await any bigint boolean never number object string symbol undefined unknown',
+      'infer intrinsic keyof readonly unique App ArrayBuffer Blob Elysia File Record',
+    ].flatMap((names) => names.split(' ')),
+  )('sets a component named %s apart', async (name) => {
+    const response = (schema: Schema) => ({
+      '200': { description: 'OK', content: { 'application/json': { schema } } },
+    })
+    const { refAliases, appType } = makeAppType({
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: { '/r': { get: { responses: response({ $ref: `#/components/schemas/${name}` }) } } },
+      components: {
+        schemas: { [name]: { type: 'object', additionalProperties: { type: 'string' } } },
+      },
+    })
+    expect(refAliases).toStrictEqual([`type ${name}$ = Record<string, string>`])
+    expect(appType).toContain(`response: { 200: ${name}$;`)
+    expect(await Effect.runPromise(fmt([...refAliases, appType].join('\n')))).toContain(`${name}$`)
+  })
+
+  it('declares a component that only the document of a parameter refers to', () => {
+    const payload = {
+      name: 'payload',
+      in: 'query',
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/Payload' } } },
+    } as const
+    const get = (parameters: readonly unknown[]) =>
+      makeAppType({
+        openapi: '3.1.0',
+        info: { title: 'T', version: '0' },
+        paths: { '/r': { get: { parameters, responses: { '204': { description: 'OK' } } } } },
+        components: { parameters: { payload }, schemas: { Payload: { type: 'string' } } },
+      } as unknown as OpenAPI).refAliases
+    expect(get([payload])).toStrictEqual(['type Payload = string'])
+    expect(get([{ $ref: '#/components/parameters/payload' }])).toStrictEqual([
+      'type Payload = string',
+    ])
   })
 
   it('drops orphan schemas that no route reaches', () => {

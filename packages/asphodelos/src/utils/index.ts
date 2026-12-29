@@ -80,6 +80,11 @@ const JS_RESERVED: ReadonlySet<string> = new Set([
   'public',
 ])
 
+/** Whether a module cannot declare anything by this name. */
+export function isReservedWord(name: string) {
+  return JS_RESERVED.has(name)
+}
+
 /**
  * Produce a valid lower-camel JavaScript identifier for a module variable.
  * Already-valid, non-reserved names pass through unchanged; reserved words get
@@ -97,7 +102,7 @@ export function toSafeIdentifier(name: string) {
         if (joined.length === 0) return '_'
         return /^[0-9]/u.test(joined) ? `_${joined}` : joined
       })()
-  return JS_RESERVED.has(cleaned) ? `${cleaned}Module` : cleaned
+  return isReservedWord(cleaned) ? `${cleaned}Module` : cleaned
 }
 
 /**

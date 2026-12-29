@@ -12,6 +12,7 @@ import {
   isIgnoredParameter,
   jsonResponseSchema,
   parameterSchema,
+  refSchemaName,
 } from '../../helper/schema.js'
 import type {
   Media,
@@ -23,7 +24,7 @@ import type {
   Responses,
   Schema,
 } from '../../openapi/index.js'
-import { pascalCase } from '../../utils/index.js'
+import { isReservedWord, pascalCase } from '../../utils/index.js'
 
 function primitiveTypeToTs(type: string) {
   if (type === 'string') return 'string'
@@ -33,9 +34,36 @@ function primitiveTypeToTs(type: string) {
   return 'unknown'
 }
 
+// What a type is not called here besides the reserved words: a type or an operator of TypeScript,
+// or what the file itself is written with.
+const TAKEN = new Set([
+  'any',
+  'bigint',
+  'boolean',
+  'never',
+  'number',
+  'object',
+  'string',
+  'symbol',
+  'undefined',
+  'unknown',
+  'infer',
+  'intrinsic',
+  'keyof',
+  'readonly',
+  'unique',
+  'App',
+  'ArrayBuffer',
+  'Blob',
+  'Elysia',
+  'File',
+  'Record',
+])
+
+/** The alias a component is declared under. No other alias ends in the `$` a taken name gets. */
 function tsName(name: string) {
-  if (/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) return name
-  return pascalCase(name)
+  const alias = /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) ? name : pascalCase(name)
+  return isReservedWord(alias) || TAKEN.has(alias) ? `${alias}$` : alias
 }
 
 function literalToTs(v: unknown) {
@@ -65,9 +93,10 @@ function primaryType(s: Schema) {
 export function schemaToTs(schema: Schema | undefined): string {
   if (!schema) return 'unknown'
   if (schema.$ref) {
-    const raw = schema.$ref.split('/').pop()
-    const name = raw ? tsName(decodeURIComponent(raw)) : 'unknown'
-    return isNullable(schema) && name !== 'unknown' ? `(${name} | null)` : name
+    // Only a component has an alias; a pointer into one is unknown to the model as well.
+    const name = refSchemaName(schema)
+    if (name === null) return 'unknown'
+    return isNullable(schema) ? `(${tsName(name)} | null)` : tsName(name)
   }
   const wrap = (inner: string) => (isNullable(schema) ? `(${inner} | null)` : inner)
   if ('const' in schema && schema.const !== undefined) return wrap(literalToTs(schema.const))
@@ -312,10 +341,10 @@ function collectRefs(openAPI: OpenAPI) {
     if (isStringRef(p) && p.$ref) {
       const name = p.$ref.split('/').pop()
       const resolved = name ? components?.parameters?.[decodeURIComponent(name)] : undefined
-      if (resolved) enqueue(resolved.schema)
+      if (resolved) enqueue(parameterSchema(resolved))
       return
     }
-    if ('schema' in p) enqueue(parameterSchema(p))
+    if ('in' in p) enqueue(parameterSchema(p))
   }
   for (const [pathStr, pathItem] of Object.entries(openAPI.paths ?? {})) {
     if (!pathItem || !isElysiaRoutePath(pathStr)) continue
