@@ -81,8 +81,9 @@ export function object(schema: Schema, context: TypeboxCtx = {}) {
   }
 
   // What is said of any other property types every other key. Where nothing is, Elysia removes them,
-  // so an object that allows them says it: with `true`, or as it declares no property itself.
-  const isOpen = additional === true || propEntries.length === 0
+  // so an object that allows them says it: with `true`, or as it says nothing of any property.
+  const { unevaluatedProperties: unevaluated = true } = schema
+  const isOpen = additional === true || (propEntries.length === 0 && unevaluated === true)
   const other = typeof additional === 'object' ? additional : {}
   const additionalOption =
     additional === false

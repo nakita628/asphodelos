@@ -70,6 +70,13 @@ describe('parseConfig', () => {
     )
   })
 
+  it('rejects a prefix with a colon in its text, which Elysia reads as a parameter', () => {
+    expect(decodeError({ input: 'a.yaml', prefix: '/api:v1' }).message).toBe(
+      "Invalid config: prefix: must not have a ':' inside a segment, which Elysia reads as a parameter, so that the path parameters of the app get the wrong values",
+    )
+    decode({ input: 'a.yaml', prefix: '/tenants/:tenant' })
+  })
+
   it('accepts port, and rejects one that is not a number', () => {
     expect(decode({ input: 'a.yaml', port: '4000' }).port).toBe('4000')
     expect(decodeError({ input: 'a.yaml', port: 'eighty' }).message).toBe(

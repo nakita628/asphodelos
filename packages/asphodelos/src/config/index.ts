@@ -453,6 +453,10 @@ const ConfigSchema = Schema.Struct({
       Schema.isPattern(/^\/[^\s'"`\\]*$/u, {
         message: "must start with '/' and contain no whitespace or quotes",
       }),
+      Schema.isPattern(/^(?!.*[^/]:)/u, {
+        message:
+          "must not have a ':' inside a segment, which Elysia reads as a parameter, so that the path parameters of the app get the wrong values",
+      }),
     ).annotate({
       title: 'Prefix',
       description:

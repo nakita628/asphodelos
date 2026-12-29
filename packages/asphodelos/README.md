@@ -290,10 +290,16 @@ A document whose every operation is left out, such as one of Google's custom met
 (`/v1/{name}:generateAccessToken`), still gets its app, with no module, and the rest of the run.
 
 Elysia reads a parameter from a colon to the end of its segment in static text as well. One path
-such as `/documents:search` is routed, but takes `/documents` with any other text after it, too.
-Several for one HTTP method, `/documents:batchGet` and `/documents:search`, would keep the app from
-starting, so all of them are left out in the same way. So is one whose text after the colon a URL
-escapes, such as `/beans:type=Cache`, which Elysia cannot route at all.
+such as `/documents:search` is routed, and its params model allows only this text, so a request to
+`/documents:purge` gets a 422. Several for one HTTP method, `/documents:batchGet` and
+`/documents:search`, would keep the app from starting, so all of them are left out in the same way.
+So is one whose text after the colon a URL escapes, such as `/beans:type=Cache`, which Elysia cannot
+route at all, and one with a path parameter further on, such as `/documents:batch/{id}`, whose value
+Bun's router hands over by the wrong name. In `/users/:id` the segment is a parameter as a whole,
+which takes any value.
+
+Elysia refuses every request whose path has a parameter that the params model lacks, so a path
+parameter that the document does not declare is a string in the model.
 
 Static text before a path parameter in its segment, as in `/v{version}/items`, is routed by the app,
 but the key is left out of the Eden wrappers and the hooks, with a warning: treaty calls a segment
@@ -486,7 +492,7 @@ you type — and the CLI checks the rest when it runs:
 - Imports between generated files are worked out from where they are written; see
   [Imports Between Generated Files](#imports-between-generated-files). `package` names are
   module specifiers.
-- `prefix` must start with `/`.
+- `prefix` must start with `/`, and have a `:` only where a segment starts, as in `/:tenant`.
 - `eden` and the hooks import the generated client, so they need the `client` block.
 - The hooks (`swr`, `tanstack-query`, …) are always one file; `split` is no longer an option
   there, and neither is the `test` generator, `eden.docs`, or `import` and `client` on a section.
@@ -817,9 +823,12 @@ JavaScript does not compile, such as one with Java's `\p{Print}`, is left off wi
 
 Elysia removes undeclared keys before validating (`normalize`, on by default). An object keeps them
 where the document allows them by `additionalProperties`, `true` or a schema, and where it declares
-no property at all, as `{ type: object }`. An `additionalProperties: false` object never sees an
-extra key and drops it instead of rejecting it. Create the app with `new Elysia({ normalize: false })`
-to have such a key rejected.
+no property at all, as `{ type: object }`. Elysia copies such an object with all that it has, so
+return plain data there: the `toJSON` of a class instance is not called, and what that hides would be
+in the reply. In a `oneOf` or an `anyOf` such an object takes what another branch declares too, and a
+date of that branch stays text. An `additionalProperties: false` object never sees an extra key and
+drops it instead of rejecting it. Create the app with `new Elysia({ normalize: false })` to have such
+a key rejected.
 
 A `oneOf` is generated as `t.Union`, as an `anyOf` is, so a value is not refused for matching more
 than one of its branches. A check for exactly one would refuse valid values: by default the
@@ -829,6 +838,12 @@ of digits that `t.String()` takes too.
 In a parameter or a form field, a number that is out of the bounds of one branch is read by the next
 one that accepts it: for `oneOf: [{ type: integer, maximum: 10 }, { type: string }]`, `7` is a number
 and `42` a string. Where a branch is a list, an object or a date, such a number is still refused.
+
+A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
+Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.
+What is written beside a `not` is not checked. As members of one `allOf` both are, and an object there
+keeps its undeclared keys. Beside an integer, a date or a list the `not` is left out with a warning,
+and in a parameter or a form field beside anything but a string.
 
 Elysia takes one parameter name for a place in the paths. Where the document has several, as in
 `/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use one for all of them:

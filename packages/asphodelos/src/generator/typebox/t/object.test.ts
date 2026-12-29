@@ -13,6 +13,8 @@ describe('object', () => {
     expect(object({ type: 'object', additionalProperties: false })).toBe(
       't.Object({},{additionalProperties:false})',
     )
+    // TypeSpec closes a model without properties so.
+    expect(object({ type: 'object', unevaluatedProperties: { not: {} } })).toBe('t.Object({})')
   })
 
   it('emits object with required scalar property', () => {

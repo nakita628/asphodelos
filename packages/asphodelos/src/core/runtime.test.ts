@@ -1603,6 +1603,190 @@ describe('a union in an allOf', () => {
   })
 })
 
+describe('a not', () => {
+  const Pair = {
+    type: 'object',
+    properties: { a: { type: 'string' }, on: { type: 'string', format: 'date' } },
+  } as const
+  const built = generateOnce(
+    applyTogether({
+      openapi: '3.1.0',
+      info: { title: 'nots', version: '1.0.0' },
+      paths: {
+        '/nots/{id}': {
+          get: {
+            operationId: 'getNot',
+            parameters: [
+              { name: 'id', in: 'path', required: true, schema: { not: { type: 'integer' } } },
+              { name: 'q', in: 'query', required: true, schema: { not: { type: 'integer' } } },
+              {
+                name: 'size',
+                in: 'query',
+                schema: { allOf: [{ type: 'number' }, { not: { const: 0 } }] },
+              },
+            ],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/nots': {
+          post: {
+            operationId: 'addNot',
+            requestBody: {
+              required: true,
+              content: {
+                'multipart/form-data': {
+                  schema: {
+                    allOf: [
+                      {
+                        type: 'object',
+                        properties: {
+                          file: { type: 'string', format: 'binary' },
+                          url: { type: 'string' },
+                        },
+                      },
+                      { not: { required: ['file', 'url'] } },
+                    ],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Pair,
+          Apart: {
+            allOf: [{ $ref: '#/components/schemas/Pair' }, { not: { required: ['a', 'on'] } }],
+          },
+          Other: { not: { type: 'integer' } },
+        },
+      },
+    }),
+  )
+  const apart = [{ a: 'x' }, { on: '2020-01-01T00:00:00.000Z' }, {}]
+
+  it.each<[string, 'Apart' | 'Other', (not: TSchema) => TSchema, readonly unknown[], unknown]>([
+    ['itself', 'Other', (not) => not, ['x', { a: 1 }], 5],
+    ['in a list', 'Other', (not) => t.Array(not), [[], ['x', true]], ['x', 5]],
+    ['in a union', 'Other', (not) => t.Union([t.Object({ a: t.String() }), not]), ['x'], 5],
+    ['in a property', 'Other', (not) => t.Object({ not }), [{ not: 'x' }], { not: 5 }],
+    ['in an allOf', 'Apart', (not) => not, apart, { a: 'x', on: '2020-01-01T00:00:00.000Z' }],
+  ])('is read and written %s', async (_, name, around, right, wrong) => {
+    const { dir } = await built()
+    const found: { readonly ApartSchema: TSchema; readonly OtherSchema: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = around(found[`${name}Schema`])
+    const app = new Elysia()
+      .post('/', ({ body }) => Response.json(body), { body: schema })
+      .post('/written', () => wrong as never, { response: schema })
+    for (const value of right) {
+      const response = await app.handle(jsonRequest('/', value))
+      expect(await response.json()).toStrictEqual(value)
+    }
+    expect((await app.handle(jsonRequest('/', wrong))).status).toBe(422)
+    expect((await app.handle(jsonRequest('/written', {}))).status).toBe(422)
+  })
+
+  it('is read from a query and from the path', async () => {
+    const app = await (await built()).mount('nots')
+    const statusOf = async (url: string) =>
+      (await app.handle(new Request(`http://localhost${url}`))).status
+    expect(await statusOf('/nots/x?q=x')).toBe(200)
+    expect(await statusOf('/nots/7?q=x')).toBe(422)
+    expect(await statusOf('/nots/x?q=7')).toBe(422)
+    // Beside a number it is left out there, as TypeBox compiles no intersection with its transform.
+    expect(await statusOf('/nots/x?q=x&size=7')).toBe(200)
+    expect(await statusOf('/nots/x?q=x&size=x')).toBe(422)
+  })
+
+  it('is read from a form with a file', async () => {
+    const app = await (await built()).mount('nots')
+    const send = async (fields: { readonly [name: string]: string | File }) => {
+      const body = new FormData()
+      for (const [name, value] of Object.entries(fields)) body.append(name, value)
+      return (await app.handle(new Request('http://localhost/nots', { method: 'POST', body })))
+        .status
+    }
+    const file = new File(['x'], 'x.txt')
+    expect(await send({ file })).toBe(200)
+    expect(await send({ url: 'x' })).toBe(200)
+    expect(await send({ file, url: 'x' })).toBe(422)
+  })
+})
+
+// Elysia closes the params model, so one that lacks a parameter of the path refuses every request.
+// It reads one in `/documents:search` too: `search`, which it hands over as `:search`, or empty
+// where Bun's own router has matched the path.
+describe('a path parameter that the document does not declare', () => {
+  const responses = { '204': { description: 'OK' } }
+  const project = { name: 'project', in: 'path', required: true, schema: { type: 'integer' } }
+  const built = generateOnce({
+    openapi: '3.1.0',
+    info: { title: 'projects', version: '1.0.0' },
+    paths: {
+      '/projects/{project}/jobs/{job}': {
+        get: { operationId: 'getJob', parameters: [project], responses },
+      },
+      '/projects/{project}/documents:search': {
+        get: { operationId: 'searchDocuments', parameters: [project], responses },
+      },
+      '/projects/{project}/logs/{day?}': {
+        get: { operationId: 'getLogs', parameters: [project], responses },
+      },
+      '/projects/backups:nightly/files:all': { post: { operationId: 'copyFiles', responses } },
+      '/projects/files:raw/*': { put: { operationId: 'putFile', responses } },
+      '/projects/hooks/:token': { put: { operationId: 'putHook', responses } },
+      '/projects/events/invoice:payment.failed': { put: { operationId: 'putEvent', responses } },
+      '/projects/all/{constructor}/results:toString': {
+        get: { operationId: 'results', responses },
+      },
+      '/projects/keys/{id:int}/values:latest': { get: { operationId: 'getValue', responses } },
+    },
+  } as unknown as OpenAPI)
+
+  it.each<[string, string, boolean]>([
+    ['app.handle', '', false],
+    ['app.listen', '', true],
+    ['app.handle under a prefix', '/:tenant', false],
+    ['app.listen under a prefix', '/:tenant', true],
+  ])(
+    'is taken as it is, and in static text as this text, by %s',
+    async (_, prefix, isListening) => {
+      const app = new Elysia({ prefix }).use((await (await built()).mount('projects')) as never)
+      if (isListening) app.listen(0)
+      const at = `${app.server?.url.origin ?? 'http://localhost'}${prefix.replace(':tenant', 'acme')}`
+      const statusOf = async (method: string, url: string) => {
+        const request = new Request(`${at}${url}`, { method })
+        return (await (isListening ? fetch(request) : app.handle(request))).status
+      }
+      try {
+        expect(await statusOf('GET', '/projects/5/jobs/a')).toBe(200)
+        expect(await statusOf('GET', '/projects/x/jobs/a')).toBe(422)
+        expect(await statusOf('GET', '/projects/5/documents:search')).toBe(200)
+        expect(await statusOf('GET', `/projects/5/documents${encodeURIComponent(':search')}`)).toBe(
+          200,
+        )
+        expect(await statusOf('GET', '/projects/5/documents:purge')).toBe(422)
+        expect(await statusOf('GET', '/projects/5/logs')).toBe(200)
+        expect(await statusOf('GET', '/projects/5/logs/monday')).toBe(200)
+        expect(await statusOf('POST', '/projects/backups:nightly/files:all')).toBe(200)
+        expect(await statusOf('POST', '/projects/backups:all/files:nightly')).toBe(422)
+        expect(await statusOf('PUT', '/projects/files:raw/a/b')).toBe(200)
+        expect(await statusOf('PUT', '/projects/hooks/a')).toBe(200)
+        expect(await statusOf('PUT', '/projects/events/invoice:payment.failed')).toBe(200)
+        expect(await statusOf('PUT', '/projects/events/invoice:payment.paid')).toBe(422)
+        expect(await statusOf('GET', '/projects/all/5/results:toString')).toBe(200)
+        expect(await statusOf('GET', '/projects/keys/1/values:latest')).toBe(200)
+      } finally {
+        await app.server?.stop(true)
+      }
+    },
+  )
+})
+
 describe('header / cookie / query parameter wiring', () => {
   const built = generateOnce({
     openapi: '3.1.0',

@@ -56,10 +56,11 @@ export function controllerFile(
     )
     const opts = join(
       [
-        route.paramsRef ? `params:${refValue(route.paramsRef)}` : null,
-        route.queryRef ? `query:${refValue(route.queryRef)}` : null,
-        route.headersRef ? `headers:${refValue(route.headersRef)}` : null,
-        route.cookieRef ? `cookie:${refValue(route.cookieRef)}` : null,
+        // The parameters are never a component, whatever one is named.
+        route.paramsRef ? `params:${inlineRef(route.paramsRef)}` : null,
+        route.queryRef ? `query:${inlineRef(route.queryRef)}` : null,
+        route.headersRef ? `headers:${inlineRef(route.headersRef)}` : null,
+        route.cookieRef ? `cookie:${inlineRef(route.cookieRef)}` : null,
         route.bodyRef ? `body:${refValue(route.bodyRef)}` : null,
         responseEntries ? `response:{${responseEntries}}` : null,
         `detail:{${detail}}`,
