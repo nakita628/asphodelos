@@ -1,3 +1,4 @@
+import { flagsOf, patternsOf, regExpCode } from '../../../helper/pattern.js'
 import {
   commonOpts,
   errorCallback,
@@ -63,8 +64,7 @@ const IPV6 = `(?:${[
  * The string formats Elysia does not register but a regular expression decides, as the same
  * patterns Zod checks them with (hono-takibi generates those). They are emitted as `pattern`, so
  * the value is validated rather than passed through. A format that needs a checksum or a list —
- * `creditCard`, `iban`, `currencyCode` — or the Unicode property escapes TypeBox does not compile
- * (`emoji`) has none, and is still left off with a warning.
+ * `creditCard`, `iban`, `currencyCode` — has none, and is still left off with a warning.
  */
 const FORMAT_PATTERNS: { readonly [format: string]: string } = {
   ...Object.fromEntries(
@@ -84,6 +84,7 @@ const FORMAT_PATTERNS: { readonly [format: string]: string } = {
   cidrv6: `^${IPV6}\\/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9])$`,
   mac: '^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$',
   e164: '^\\+[0-9]{6,14}[0-9]$',
+  emoji: '^(?:\\p{Extended_Pictographic}|\\p{Emoji_Component})+$',
   httpUrl:
     '^https?:\\/\\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}(?::[0-9]{1,5})?(?:[/?#][^\\s]*)?$',
 }
@@ -106,11 +107,46 @@ function validatedFormat(format: string | undefined) {
   return undefined
 }
 
-function patternOf(schema: Schema) {
-  const pattern = stringPatternFrom(schema)
+/**
+ * The patterns a string is held to: the format's and the document's as one, or each by itself where
+ * one regular expression cannot stand for them, as they need other flags or one is not JavaScript.
+ */
+function checkedPatterns(schema: Schema): readonly string[] {
+  const own = stringPatternFrom(schema)
   const formatPattern = schema.format === undefined ? undefined : FORMAT_PATTERNS[schema.format]
-  if (formatPattern === undefined) return pattern
-  return pattern === undefined ? formatPattern : bothPatterns(formatPattern, pattern)
+  const patterns = filterDefined([formatPattern, own])
+  const [first, second] = patterns
+  const both = first && second ? bothPatterns(first, second) : first
+  if (both === undefined) return []
+  if (flagsOf(both) !== undefined) return [both]
+  return patterns.flatMap(patternsOf).filter((pattern) => {
+    if (flagsOf(pattern) !== undefined) return true
+    console.warn(
+      `[asphodelos] pattern '${pattern}' is no regular expression of JavaScript; the string is emitted without it`,
+    )
+    return false
+  })
+}
+
+type Options = Parameters<typeof options>[0]
+
+/**
+ * A string with patterns that TypeBox does not compile as the `pattern` of a `t.String`, which it
+ * reads without the `u` flag. A `t.RegExp` keeps the flags it is given, but would match the text of
+ * a value that is no string, so a `t.String` comes first; the `type` and the `pattern` document the
+ * other as a string. The whole answers for a value that is missing, so it has the `error` as well,
+ * and Elysia looks for a `default` in the members of a union's member, so the first one repeats it.
+ */
+function patternedString(patterns: readonly string[], checks: Options, others: Options) {
+  const error = checks.filter(([key]) => key === 'error')
+  const matched = patterns.map((pattern) => {
+    const args = filterDefined([regExpCode(pattern), options(error) || undefined]).join(',')
+    return `t.Unsafe<string>({...t.RegExp(${args}),type:"string",pattern:${JSON.stringify(pattern)}})`
+  })
+  const first = options([...checks, ...others.filter(([key]) => key === 'default')])
+  const members = [`t.String(${first})`, ...matched].join(',')
+  const whole = options([...error, ...others])
+  return `t.Intersect(${filterDefined([`[${members}]`, whole || undefined]).join(',')})`
 }
 
 export function string(schema: Schema, context: TypeboxCtx = {}) {
@@ -132,13 +168,19 @@ export function string(schema: Schema, context: TypeboxCtx = {}) {
       ...commonOpts(schema),
     ])})`
   }
-  const opts = options([
+  const patterns = checkedPatterns(schema)
+  const [pattern] = patterns
+  const checks = [
     ['format', validatedFormat(schema.format)],
-    ['pattern', patternOf(schema)],
     ['minLength', schema.minLength],
     ['maxLength', schema.maxLength],
     ...filterDefined([errorCallback(schema, 'string')]),
-    ...commonOpts(schema),
-  ])
+  ] as const
+  const others = commonOpts(schema)
+  if (patterns.length > 1 || (pattern !== undefined && flagsOf(pattern) === 'u')) {
+    return stringTransformWrap(patternedString(patterns, checks, others), schema)
+  }
+  const [format, ...lengths] = checks
+  const opts = options([format, ['pattern', pattern], ...lengths, ...others])
   return stringTransformWrap(`t.String(${opts})`, schema)
 }

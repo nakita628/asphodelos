@@ -1,10 +1,11 @@
 // An over-long string is the input under test.
 // cspell:ignore hellooo
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 
 import { Value } from '@sinclair/typebox/value'
 import { Elysia, t } from 'elysia'
 
+import type { Schema } from '../../openapi/index.js'
 import { typebox } from './index.js'
 
 describe('typebox', () => {
@@ -163,6 +164,21 @@ describe('typebox', () => {
       't.Tuple([t.Literal(1),t.Literal(2),t.Literal(3)])',
     )
     expect(typebox({ const: { key: 'value' } })).toBe('t.Object({"key":t.Literal("value")})')
+  })
+
+  it('leaves out a not whose pattern JavaScript cannot read, which would refuse any string', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const not: Schema = { type: 'string', pattern: String.raw`^\p{Print}+$` }
+      expect(typebox({ type: 'string', maxLength: 9, not })).toBe('t.String({maxLength:9})')
+      expect(warn.mock.calls).toStrictEqual([
+        [
+          "[asphodelos] a pattern in 'not' is no regular expression of JavaScript; the 'not' is left out",
+        ],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('falls back to t.Unknown() for empty schema', () => {

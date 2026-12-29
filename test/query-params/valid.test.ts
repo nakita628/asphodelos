@@ -585,6 +585,7 @@ describe('formats: checked by pattern', () => {
     ['cidrv6', '2001:db8::/32'],
     ['mac', '00:1a:2b:3c:4d:5e'],
     ['e164', '+14155552671'],
+    ['emoji', '👩‍🚀'],
     ['httpurl', 'https://example.com/a?b=c'],
   ])('%s accepts %j', async (name, value) => {
     const { status, body } = await get(`/params?${name}=${q(value)}`)

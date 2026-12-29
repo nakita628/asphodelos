@@ -737,6 +737,7 @@ describe('applyTogether', () => {
   it('counts the characters of a literal, not its code units', () => {
     const Mood: Schema = { type: 'string', enum: ['😀', 'ab'] }
     expect(apply({ ...to('Mood'), maxLength: 1 }, { Mood }).schema?.enum).toStrictEqual(['😀'])
+    expect(apply({ ...to('Mood'), pattern: '^.$' }, { Mood }).schema?.enum).toStrictEqual(['😀'])
   })
 
   it('counts the steps of a fraction', () => {
