@@ -309,9 +309,15 @@ describe('applyTogether', () => {
       ['name', 'born', 'bark', 'tag'],
     ],
     ['objects without a component', [TAGGED, { properties: { bark: {} } }], ['tag', 'bark']],
+    [
+      'objects that name no type',
+      [{ properties: { a: {} } }, { properties: { b: {} } }],
+      ['a', 'b'],
+    ],
   ])('writes %s listed in an allOf as one object', (_, allOf, names) => {
     const { schema, warnings } = apply({ allOf }, { Dog: DOG, Tagged: TAGGED })
     expect(schema).not.toHaveProperty('allOf')
+    expect(schema?.type).toBe('object')
     expect(Object.keys(schema?.properties ?? {})).toStrictEqual([...names])
     expect(warnings).toStrictEqual([])
   })
@@ -329,17 +335,30 @@ describe('applyTogether', () => {
     })
   })
 
-  it('describes a schema as a component only while it declares no more', () => {
-    const says = { title: 'Pet', description: 'a pet', 'x-error-message': 'no pet' }
-    const Pet: Schema = { ...SCHEMAS.Pet, ...says, deprecated: true }
-    const described = (own: Schema) => {
-      const { schema } = apply({ allOf: [to('Pet'), own] }, { Pet, Dog: DOG })
-      return [schema?.title, schema?.description, schema?.['x-error-message'], schema?.deprecated]
+  it('says what a component says of itself only while it declares no more', () => {
+    const said: Schema = {
+      title: 'Pet',
+      description: 'a pet',
+      default: { name: 'Rex' },
+      deprecated: true,
+      'x-readonly': true,
+      'x-error-message': 'no pet',
     }
-    expect(described({ required: ['born'] })).toStrictEqual(['Pet', 'a pet', 'no pet', true])
-    expect(described(TAGGED)).toStrictEqual([undefined, undefined, undefined, true])
-    expect(described(to('Dog'))).toStrictEqual([undefined, 'a dog', undefined, true])
-    expect(described({ ...TAGGED, title: 'It' })).toStrictEqual(['It', undefined, undefined, true])
+    const extended = (own: Schema) => {
+      const schemas = { Pet: { ...SCHEMAS.Pet, ...said }, Dog: DOG }
+      const {
+        type: _type,
+        required: _required,
+        properties,
+        ...rest
+      } = apply({ allOf: [to('Pet'), own] }, schemas).schema as Schema
+      expect(properties).toHaveProperty('name')
+      return rest
+    }
+    expect(extended({ properties: { name: { minLength: 1 } } })).toStrictEqual(said)
+    expect(extended(TAGGED)).toStrictEqual({})
+    expect(extended(to('Dog'))).toStrictEqual({ description: 'a dog' })
+    expect(extended({ ...TAGGED, title: 'Tagged' })).toStrictEqual({ title: 'Tagged' })
   })
 
   it('describes a property as the last declaration of it does', () => {
@@ -393,6 +412,30 @@ describe('applyTogether', () => {
     expect(Object.fromEntries(found.filter(([, value]) => value !== undefined))).toStrictEqual(
       given,
     )
+  })
+
+  it('keeps the checks beside a transform that only one of two declarations has', () => {
+    const own: Schema = { type: 'string', 'x-transform': 't.Transform(t.String())' }
+    const allOf = [own, { type: 'string', minLength: 2 } as const].map((n): Schema => ({
+      type: 'object',
+      properties: { n },
+    }))
+    expect(apply({ allOf }).schema).toStrictEqual({ allOf })
+  })
+
+  it('refers to a component whose copy would be too deep for what it says further inside', () => {
+    const extending = (name: string, properties: Schema['properties']): Schema => ({
+      allOf: [to(name), { type: 'object', properties }],
+    })
+    const object = (properties: Schema['properties']): Schema => ({ type: 'object', properties })
+    const { schema, warnings } = apply(extending('Base', { total: { type: 'number' } }), {
+      Address: object({ floor: { ...to('Count'), maximum: 5 } }),
+      Customer: object({ address: extending('Address', { zip: { type: 'string' } }) }),
+      Base: object({ customer: extending('Customer', { vat: { type: 'string' } }) }),
+    })
+    const address = schema?.properties?.customer?.properties?.address
+    expect(address?.allOf?.[0]).toStrictEqual(to('Address'))
+    expect(warnings).toStrictEqual([])
   })
 
   it('keeps an example given for the schema as a whole, whatever its format', () => {

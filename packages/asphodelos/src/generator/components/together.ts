@@ -29,6 +29,8 @@ type Context = {
   readonly depth: number
   /** What is left out, each thing once. */
   readonly warnings: Set<string>
+  /** The components that were not copied because they are too deep inside other copies. */
+  readonly beneath: Set<string>
 }
 
 // A copy inside a copy is written out along every way that leads to it, so components that all
@@ -202,6 +204,24 @@ function unchecked(member: Member, members: readonly Member[]): readonly string[
   return [...(isLoose ? ['properties'] : []), ...(isRequiring ? ['required'] : [])]
 }
 
+/** Whether a part is an object that TypeBox intersects with others. */
+function isObject(part: Schema) {
+  return !isTransform(part) && (typesOf(part) ?? []).every((type) => type === 'object')
+}
+
+/**
+ * Whether `t.Intersect` holds a value to every member of an `allOf`: objects of which none narrows
+ * or requires a property that another declares.
+ */
+function isIntersection(members: readonly Member[]) {
+  return members.every(
+    (member) =>
+      isEvery(member, isObject) &&
+      isSome(member, (part) => 'properties' in part || 'additionalProperties' in part) &&
+      unchecked(member, members).length === 0,
+  )
+}
+
 /** Whether a part renders none of its keywords: `{ maximum: 5 }`, an object that only requires. */
 function isBare(part: Schema) {
   const checked = ['properties', 'additionalProperties', 'minProperties', 'maxProperties']
@@ -287,17 +307,6 @@ function split(own: Schema): readonly [keywords: Schema, rest: Schema] {
 // What a reference cannot carry: beside one, the generators do not read it.
 const EFFECTS = ['default', 'x-error-message', 'x-readonly'] as const
 
-// What names and describes a component. A schema that declares more than the component does is
-// another one, which this says nothing of.
-const DESCRIPTIONS = new Set([
-  'title',
-  'description',
-  'externalDocs',
-  'example',
-  'examples',
-  'x-error-message',
-])
-
 /**
  * One schema for `members`, with the components they name copied in, and for the keywords and the
  * description written beside them; `undefined` when there is none. `conflicts` collects what had
@@ -316,9 +325,12 @@ function copy(
   const isWritable =
     members.every((member) => member.parts !== undefined) &&
     !parts.some(({ schema }) => isOpaque(schema)) &&
-    ![...copied].some((component) => within.has(component)) &&
-    (copied.size === 0 || depth < MAX_DEPTH)
+    ![...copied].some((component) => within.has(component))
   if (!isWritable) return undefined
+  if (copied.size > 0 && depth >= MAX_DEPTH) {
+    for (const component of copied) context.beneath.add(component)
+    return undefined
+  }
   const nest: Nest = (a, b) => {
     // Nothing generated refuses every value, as `false` does.
     if (a !== b && (a === false || b === false)) return undefined
@@ -331,19 +343,21 @@ function copy(
     return together({ allOf: [a, b] }, { ...inner, depth: isDeeper ? depth + 1 : depth }, true)
   }
   const all = new Set([...names, ...Object.keys(own.keywords.properties ?? {})])
-  // What is written here describes the schema, before what a component says of itself.
   const written = parts.filter(({ from }) => from.length === 0).map(({ schema }) => schema)
   const said = new Set([...written, own.beside].flatMap(Object.keys))
   // The components are read here for the first time; the rest of the schema already is.
   const read = ({ schema, from }: Part, components: Member['components']): Schema => {
     const declared = components.get(from.at(-1) ?? '')?.names
     if (!declared) return schema
+    // What a component says of itself (its description, its `default`) is not said of a schema
+    // that declares more, and what is written here comes before it.
     const isExtended = declared.length < all.size
-    const entries = Object.entries(schema).filter(([key]) =>
-      DESCRIPTIONS.has(key) ? !isExtended && !said.has(key) : key !== 'default' || !said.has(key),
-    )
+    const [keywords, { type, nullable, ...rest }] = split(schema)
+    const described = Object.entries(rest).filter(([key]) => !isExtended && !said.has(key))
+    const part = { ...keywords, ...Object.fromEntries(described) }
+    const typed = { ...(type === undefined ? {} : { type }), ...(nullable ? NULLABLE : {}) }
     const inner = { ...context, within: new Set([...within, ...from]), depth: depth + 1 }
-    return visitNested(Object.fromEntries(entries), inner)
+    return visitNested({ ...typed, ...part }, inner)
   }
   const copies = members.flatMap((member) =>
     (member.parts ?? []).map((part) => read(part, member.components)),
@@ -358,7 +372,12 @@ function copy(
 /** Whether `members` contradict each other, apart from the keywords beside them. */
 function isContrary(members: readonly Member[], context: Context) {
   const conflicts = new Set<string>()
-  copy(members, { keywords: {}, beside: {} }, { ...context, warnings: new Set() }, conflicts)
+  copy(
+    members,
+    { keywords: {}, beside: {} },
+    { ...context, warnings: new Set(), beneath: new Set() },
+    conflicts,
+  )
   return conflicts.size > 0
 }
 
@@ -451,7 +470,11 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
   if (!first) return isNested ? described : schema
   // A verbatim transform stands for the whole schema, so there is nothing to join.
   const transform = described['x-transform']
-  if (transform !== undefined) return { ...schema, 'x-transform': transform }
+  if (transform !== undefined) {
+    // Beside it nothing is read, but another declaration of the property meant what it says.
+    if (isNested) leaveOut(members, members.flatMap(saidBy), context.warnings)
+    return { ...schema, 'x-transform': transform }
+  }
   const alone = (member: Schema) => together({ ...member, ...described }, context)
   const isReference = first.schema.$ref !== undefined
   const isCarried = !isReference || !EFFECTS.some((key) => key in described)
@@ -472,11 +495,12 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
   const isMore = single.length + filterDefined(added).length > 1
   const warnings = new Set<string>()
   const conflicts = new Set<string>()
+  const beneath = new Set<string>()
   const copied = isMore
     ? copy(
         isWhole ? listed : single,
         { keywords: joining ?? {}, beside: isWhole ? beside : {} },
-        { ...context, warnings },
+        { ...context, warnings, beneath },
         conflicts,
       )
     : undefined
@@ -488,7 +512,11 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
     isContrary(isBeside ? [first] : single, context)
   // Beside a union, keywords that render nothing by themselves are checked by nothing.
   const isIdle = unions.length > 0 && copied !== undefined && isBare(copied)
-  const joined = isLosing || isIdle ? undefined : copied
+  // A copy that is too deep to hold what a component says further inside is worse than a reference
+  // to the component, where an intersection holds a value to all that is written here.
+  const isTooDeep = beneath.size > 0 && !keywords && !isBeside && isIntersection(others)
+  if (!copied || !isTooDeep) for (const component of beneath) context.beneath.add(component)
+  const joined = isLosing || isIdle || isTooDeep ? undefined : copied
   if (joined) for (const text of [...warnings, ...conflicts]) context.warnings.add(text)
   // The members that render anything stay where TypeBox can intersect them; one of them otherwise.
   const shown = isBeside
@@ -561,6 +589,7 @@ export function applyTogether(openAPI: OpenAPI): OpenAPI {
     within: new Set<string>(),
     depth: 0,
     warnings: new Set<string>(),
+    beneath: new Set<string>(),
   }
   // A component holds itself, so keywords beside a reference to it from inside are not joined.
   const joined = Object.entries(schemas ?? {}).map(

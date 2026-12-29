@@ -393,7 +393,8 @@ export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Sch
         : part.examples,
     )
     .findLast((list) => (Array.isArray(list) ? list.length > 0 : list !== undefined))
-  const [type, ...others] = types ?? []
+  // Properties without a type are read as those of an object.
+  const [type = joined.properties ? 'object' : undefined, ...others] = types ?? []
   return {
     ...(type === undefined ? {} : { type: others.length > 0 ? [type, ...others] : type }),
     ...rest,
