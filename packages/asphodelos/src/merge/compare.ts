@@ -80,6 +80,6 @@ export function refreshedIn(both: Both, surroundings: Roots) {
 export function isTelling(both: Both, project: Roots) {
   return (
     both.lacking.length > 0 ||
-    refreshedIn(both, project).some(({ updated }) => updated.is === 'changed' && updated.isRenamed)
+    refreshedIn(both, project).some(({ updated }) => updated.naming === 'new')
   )
 }

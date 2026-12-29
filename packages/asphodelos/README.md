@@ -205,11 +205,13 @@ A route that is there follows the document too, in its checks (`params`, `query`
 `body` and `response`) and in the names of the parameters in its path. Only what asphodelos writes
 there changes: a part of the model such as `ItemsModel.listQuery`, the name of a component and
 `t.Void()`. A check of your own stays, such as `query: t.Object({ … })`, and so do the handler, the
-hooks and the `detail` of a route. One that you take out comes back. A warning names
+hooks and the `detail` of a route. A check that you take out comes back. These get a warning:
 
 - a route whose handler may read a parameter by its old name
-- a route that stays as it is, as its options or its path are written elsewhere, or as another route of
-  yours has the old name of its parameter
+- a route without options, `.get('/items', list)`. It gets no checks, as Elysia lets a hook that is
+  behind such a route hold for it, and with options it may be open. `{ detail: {} }` is enough
+- a route whose options or path are written elsewhere, or that cannot have the new name of a
+  parameter, as another route of yours has the old one
 - a route in another file of yours whose checks are not those of the document
 
 A component that the document no longer has goes from `.model({ … })` too. A route that it no longer

@@ -1,18 +1,14 @@
 import type { App } from './app.js'
 import type { Surroundings } from './call.js'
-import { compare, isTelling, refreshedIn } from './compare.js'
-import type { Both } from './compare.js'
-import type { Answer } from './match.js'
+import { compare, isTelling } from './compare.js'
 import { droppedFrom, goneFrom, registering } from './models.js'
 import { namesIn } from './node.js'
-import { outcomeOfNew, outcomeOfOwn, warnOf } from './outcome.js'
+import { outcomeOfNew, outcomesOf, warnOf } from './outcome.js'
 import type { Addition } from './place.js'
 import { checksOf, refresh } from './refresh.js'
-import type { Refreshed } from './refresh.js'
-import { lookUp, moduleOf } from './scope.js'
 import type { Roots } from './scope.js'
-import { idOf, NOTHING, servedBy } from './served.js'
-import { behind, parseSource } from './syntax.js'
+import { lookedInto, settle } from './settle.js'
+import { behind } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
 
 /** Text at the places it is for. `new Elysia` that is written without `()` takes them first. */
@@ -25,48 +21,6 @@ function editsFor({ code }: Source, { root }: App, additions: readonly Addition[
 export function isWide(existing: Source, generated: Source, file: string, project: Roots) {
   const both = compare(existing, generated, file, project)
   return both !== undefined && isTelling(both, project)
-}
-
-/** The ids of the routes of a file whose parameters have the names of the document after this run. */
-function settledIn(file: string, routes: readonly Refreshed[]): ReadonlySet<string> {
-  return new Set(
-    routes.flatMap(({ own, isSettled }) => (isSettled ? [idOf({ path: file }, own)] : [])),
-  )
-}
-
-/** Tells of a call whether it is one of those, in the file itself or in that of another module. */
-function settledBy({ file }: Both, routes: readonly Refreshed[], surroundings: Surroundings) {
-  const known = new Map([[moduleOf(file), settledIn(file, routes)]])
-  const idsOf = (key: string): ReadonlySet<string> => {
-    const other = surroundings.files.get(key)
-    const generated = parseSource(surroundings.modules.get(key) ?? '')
-    const both = other?.source && compare(other.source, generated, other.path, surroundings)
-    return both ? settledIn(both.file, refreshedIn(both, surroundings)) : new Set()
-  }
-  return ({ file: at, link }: Answer) => {
-    const key = moduleOf(at)
-    const ids = known.get(key) ?? idsOf(key)
-    known.set(key, ids)
-    return ids.has(idOf({ path: at }, link))
-  }
-}
-
-/** The calls of the existing file with all that it mounts, looked up where a merge has to know them. */
-function lookedInto(both: Both, surroundings: Surroundings) {
-  const { file, name, existing, app, found, foundIn } = both
-  if (!isTelling(both, surroundings)) {
-    return { served: NOTHING, places: app?.places ?? [], found }
-  }
-  const self = { path: file, source: existing }
-  const files = new Map(surroundings.files).set(moduleOf(file), self)
-  const project = { ...surroundings, files }
-  const served = servedBy(project, self, name)
-  const look = { ...project, reached: new Set<string>() }
-  const fileOf = (one: string) => {
-    const code = lookUp(look, self, one)
-    return code && 'file' in code && code.file !== self ? moduleOf(code.file.path) : undefined
-  }
-  return { served, places: served.places, found: foundIn(served.places, fileOf) }
 }
 
 /**
@@ -100,30 +54,20 @@ export function editChains(
   const files = { ...both, ...lookedInto(both, surroundings), surroundings }
   const gone = goneFrom(files)
   const checks = checksOf(files, new Set(gone.map((one) => one.name)))
-  const refreshed = refresh(files, checks, taken)
-  const merge = { ...files, isSettled: settledBy(both, refreshed, surroundings) }
+  const { merge, updates } = settle(both, refresh(files, checks, taken), files)
   const outcomes = lacking.map(([key, { link }]) => ({
     link,
     outcome: outcomeOfNew([key, link], merge, checks, taken),
   }))
-  const updates = refreshed.map((route) => ({
-    link: route.link,
-    route,
-    outcome: outcomeOfOwn(route, merge),
-  }))
-  warnOf(file, [...outcomes, ...updates])
+  warnOf(file, [...outcomes, ...updates.flatMap(outcomesOf)])
 
   const added = outcomes.flatMap(({ link, outcome }) =>
     outcome.is === 'added' ? [{ link, addition: outcome.addition }] : [],
   )
-  const changed = updates.flatMap(({ link, route: { root = app?.root, updated }, outcome }) =>
-    updated.is === 'changed' && outcome.is !== 'kept' && updated.edits.length > 0
-      ? [{ link, root, updated }]
-      : [],
-  )
+  const changed = updates.filter(({ updated }) => updated.edits.length > 0)
   const named = [
     added.map(({ link, addition: { root } }) => ({ link, root })),
-    changed.flatMap(({ link, root }) => (root ? [{ link, root }] : [])),
+    changed.flatMap(({ link, root = app?.root }) => (root ? [{ link, root }] : [])),
   ].flat()
   const models = registering(merge, named, gone)
   const additions = [...models.additions, ...added.map(({ addition }) => addition)]

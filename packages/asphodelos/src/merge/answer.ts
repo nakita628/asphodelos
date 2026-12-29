@@ -126,11 +126,24 @@ export function knownOf(key: string, link: Link, merge: Merge): Verdict {
   return route ? verdictOf(route, aroundOf(merge)) : verdictOfModule(key, merge)
 }
 
-/** The call that keeps a route from having the names that the document has for its parameters. */
+/**
+ * What keeps a route from having the names that the document has for its parameters: a call that has
+ * another one, or that may have the old one, as its path or its method cannot be read.
+ */
 export function clashingFor(link: Link, merge: Merge) {
   const route = wantedOf(link)
-  const clashing = route && clashingAround(route, aroundOf(merge))
-  return clashing && textFor(clashing, merge.file)
+  if (!route) return undefined
+  const around = aroundOf(merge)
+  const { file, own, app } = around
+  const clashing = clashingAround(route, around)
+  if (clashing) return `${textFor(clashing, file)} calls a parameter by another name`
+  const unknown = [...own.answers.open, ...app.answers.open].find(
+    ({ path: at, method, link: { name } }) =>
+      (at === undefined || name === undefined) && (method === undefined || method === route.method),
+  )
+  const [unread] = [...own.unread, ...app.unread]
+  const text = unknown ? textFor(unknown, file) : unread && `${unread}, which cannot be read,`
+  return text === undefined ? undefined : `${text} may call a parameter by the old name`
 }
 
 /** One of the calls that may be for a route, but for what says nothing of it. */

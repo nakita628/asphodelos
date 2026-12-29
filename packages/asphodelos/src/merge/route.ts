@@ -172,7 +172,7 @@ function editChecks(
 }
 
 /** Whether a handler is as the generator wrote it, empty. */
-function isStub({ comments }: Source, handler: Argument) {
+function isEmpty({ comments }: Source, handler: Argument) {
   return (
     handler.type === 'ArrowFunctionExpression' &&
     handler.body.type === 'BlockStatement' &&
@@ -195,21 +195,27 @@ function renamed(path: string, segments: readonly string[]) {
 }
 
 /** What becomes of a route that is there for the document. */
-export type Updated =
-  /** Why it stays as it is, though it is not as the document has it. */
-  | { readonly is: 'kept'; readonly text: string }
-  | (Change & {
-      readonly is: 'changed'
-      /** Whether a parameter in its path has another name now. */
-      readonly isRenamed: boolean
-      /** Whether its handler is empty, so that it reads none of them. */
-      readonly isStub: boolean
-    })
+export type Updated = Change & {
+  /** Whether the parameters in its path have the names of the document: already, now or not. */
+  readonly naming: 'same' | 'new' | 'other'
+  /** Whether its handler is empty, so that it reads none of them. */
+  readonly isStub: boolean
+  /** Why it is not as the document has it then. */
+  readonly why?: string
+}
+
+/** A route as it is, for a reason. */
+export function kept({ naming, isStub }: Updated, why: string): Updated {
+  return { edits: [], names: [], naming: naming === 'same' ? naming : 'other', isStub, why }
+}
 
 /**
  * A route that is there with what the document says of it: its checks, the names of the parameters in
  * its path, and what an empty stub is given. `segments` are those of its path in the document, without
  * what is in front of it here.
+ *
+ * One without options gets no checks. Elysia lets a hook that is behind such a route hold for it, so
+ * with options it may be open where the user has a guard.
  */
 export function updateRoute(
   [own, written]: readonly [Link, Link],
@@ -219,45 +225,45 @@ export function updateRoute(
 ): Updated {
   const [mine, theirs] = checked
   const [{ path, handler, options }, other] = [writtenIn(own), writtenIn(written)]
-  const { request, response } = checksIn(other.options)
-  const checks = [...request.map(({ property }) => property), ...(response ? [response] : [])]
-  const elsewhere = { is: 'kept', text: 'its options are written elsewhere' } as const
-  if (!path || !handler || !other.handler) return elsewhere
+  const stub = handler && isEmpty(mine.source, handler) ? handler : undefined
   const text = stringOf(path) ?? ''
   const called = renamed(text, segments)
-  const isEmpty = isStub(mine.source, handler)
-  const isOutdated = isEmpty && saidBy(handler) !== saidBy(other.handler)
-  const added = checks.map((property) => textOf(theirs.source.code, property))
-  const isObject = options?.type === 'ObjectExpression'
-  const change = isObject
-    ? editChecks(options, other.options, checked, stale)
-    : {
-        edits:
-          added.length > 0
-            ? [{ start: handler.end, end: handler.end, text: `,{${added.join(',')}}` }]
-            : [],
-        names: namesIn(checks),
-      }
-  if (!change || (options && !isObject && added.length > 0)) return elsewhere
+  const updated: Updated = {
+    naming: called === text ? 'same' : 'new',
+    isStub: stub !== undefined,
+    names: [],
+    edits:
+      called === text || !path
+        ? []
+        : [{ start: path.start, end: path.end, text: JSON.stringify(called) }],
+  }
+
+  const { request, response } = checksIn(other.options)
+  const isUnchecked = request.length === 0 && response === undefined
+  if (!options || (options.type === 'ObjectExpression' && options.properties.length === 0)) {
+    return isUnchecked ? updated : { ...updated, why: 'it has no options' }
+  }
+  const isNamed = called === text
+  const isObject = options.type === 'ObjectExpression'
+  if (!isObject && isUnchecked && isNamed) return updated
+  const change = isObject ? editChecks(options, other.options, checked, stale) : undefined
+  // A spread may have a check for the parameters, which has their names.
+  const isSpread = isObject && options.properties.some(({ type }) => type === 'SpreadElement')
+  if (!change || (isSpread && !isNamed)) return kept(updated, 'its options are written elsewhere')
+  const params = checksIn(options).request.find(({ name }) => name === 'params')?.property.value
+  if (params && !isNamed && !mine.checkOf(params)) {
+    return kept(updated, 'a check of yours has the old name of a parameter')
+  }
+  const given = stub && saidBy(stub) !== saidBy(other.handler) ? other.handler : undefined
   return {
-    is: 'changed',
-    isRenamed: called !== text,
-    isStub: isEmpty,
+    ...updated,
     names: change.names,
     edits: [
-      ...(called === text
-        ? []
-        : [{ start: path.start, end: path.end, text: JSON.stringify(called) }]),
-      ...(isOutdated
-        ? [
-            {
-              start: handler.start,
-              end: handler.end,
-              text: textOf(theirs.source.code, other.handler),
-            },
-          ]
-        : []),
-      ...change.edits,
-    ],
+      updated.edits,
+      stub && given
+        ? [{ start: stub.start, end: stub.end, text: textOf(theirs.source.code, given) }]
+        : [],
+      change.edits,
+    ].flat(),
   }
 }

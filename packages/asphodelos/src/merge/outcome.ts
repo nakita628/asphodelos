@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { clashingFor, knownOf } from './answer.js'
+import { knownOf } from './answer.js'
 import { nameOf } from './call.js'
 import type { Merge } from './call.js'
 import type { Link } from './chain.js'
@@ -16,6 +16,8 @@ type Outcome =
   /** `text` says why, or what the user is to know of it. */
   | { readonly is: 'left' | 'kept' | 'renamed'; readonly text: string }
   | { readonly is: 'added'; readonly addition: Addition; readonly text?: string }
+
+type Named = { readonly link: Link; readonly outcome: Outcome }
 
 /** What becomes of a call that only the generated file has. `taken` are names of something else. */
 export function outcomeOfNew(
@@ -46,17 +48,16 @@ export function outcomeOfNew(
   return { is: 'added', addition, ...(texts.length > 0 ? { text: texts.join(', and ') } : {}) }
 }
 
-/** What becomes of a route that both files have. */
-export function outcomeOfOwn({ link, updated }: Refreshed, merge: Merge): Outcome {
-  if (updated.is === 'kept') return { is: 'kept', text: `as ${updated.text}` }
-  if (!updated.isRenamed) return { is: 'there' }
-  // Elysia throws at two names for the parameter at one place.
-  const clashing = clashingFor(link, merge)
-  if (clashing !== undefined) {
-    return { is: 'kept', text: `as ${clashing} calls a parameter by another name` }
-  }
+/** What the user is to know of a route that both files have. */
+export function outcomesOf({
+  link,
+  updated: { naming, isStub, why },
+}: Refreshed): readonly Named[] {
   const text = 'whose handler may read the old name'
-  return updated.isStub ? { is: 'there' } : { is: 'renamed', text }
+  return [
+    naming === 'new' && !isStub ? [{ link, outcome: { is: 'renamed', text } as const }] : [],
+    why === undefined ? [] : [{ link, outcome: { is: 'kept', text: `as ${why}` } as const }],
+  ].flat()
 }
 
 const SAID = {
@@ -67,10 +68,7 @@ const SAID = {
 } as const
 
 /** Says of the calls what is not as the document has it and why, and what is to be known of others. */
-export function warnOf(
-  file: string,
-  all: readonly { readonly link: Link; readonly outcome: Outcome }[],
-) {
+export function warnOf(file: string, all: readonly Named[]) {
   const texts = all.flatMap(({ link, outcome }) => {
     if (outcome.is === 'there' || outcome.text === undefined) return []
     return [{ link, said: SAID[outcome.is], text: outcome.text }]

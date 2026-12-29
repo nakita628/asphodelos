@@ -947,10 +947,10 @@ describe('mergeSource — a route that is there', () => {
       '.get("/items", list, { response: { 200: ItemsModel.listAnswer200, 401: t.String(),500:ItemsModel.fault } })',
     ],
     [
-      'all checks where it has no options, or no answers',
-      '.get("/items", list).put("/items", put, { body: \'Item\' })',
-      `.get("/items",()=>{},{response:{200:'Item'},detail:{}}).put("/items",()=>{},{body:'Item',response:{204:t.Void()}})`,
-      `.get("/items", list,{response:{200:'Item'}}).put("/items", put, { body: 'Item',response:{204:t.Void()} })`,
+      'the answers where it has none, in front of its `detail`',
+      '.put("/items", put, { body: \'Item\', detail: {} })',
+      `.put("/items",()=>{},{body:'Item',response:{204:t.Void()},detail:{}})`,
+      `.put("/items", put, { body: 'Item',response:{204:t.Void()}, detail: {} })`,
     ],
     [
       'what an empty stub is given, not one with a comment',
@@ -1000,8 +1000,22 @@ describe('mergeSource — a route that is there', () => {
     })
   })
 
+  // Elysia lets a hook that is behind a route without options hold for it: with them it would be open.
+  it.each(['', ', {}'])('writes no checks where a route has `%s` for options', (options) => {
+    const own = `.get("/items/:id", read${options}).onBeforeHandle(auth)`
+    const generated =
+      '.get("/items/:itemId",({params})=>{},{params:ItemsModel.readParams,detail:{}})'
+    expect(update(own, generated)).toStrictEqual({
+      route: own.replace(':id', ':itemId'),
+      warnings: [
+        '[asphodelos] renamed a parameter in src/modules/items/index.ts: GET /items/:itemId, whose handler may read the old name',
+        '[asphodelos] not updated in src/modules/items/index.ts: GET /items/:itemId, as it has no options',
+      ],
+    })
+  })
+
   // Elysia throws at two names for the parameter at one place.
-  it('renames a parameter with a new route beside it, and neither beside a route of the user', () => {
+  it('renames a parameter with a new route beside it', () => {
     const generated = controller('get /:locale/items', 'get /:locale/tags', 'post /:lang')
     const own = 'export const items = new Elysia().get("/:lang/items", list, {detail:{}})'
     expect(merge(own, generated)).toStrictEqual({
@@ -1010,15 +1024,32 @@ describe('mergeSource — a route that is there', () => {
         '[asphodelos] renamed a parameter in src/modules/items/index.ts: GET /:locale/items, whose handler may read the old name',
       ],
     })
-    const why = `as .get("/:lang/mine", …) calls a parameter by another name`
-    expect(merge(`${own}.get("/:lang/mine", mine)`, generated)).toStrictEqual({
-      chain: `${own}.get("/:lang/mine", mine).post("/:lang",()=>{},{detail:{}})`,
-      warnings: [
-        `[asphodelos] left out of src/modules/items/index.ts: GET /:locale/tags, ${why}`,
-        `[asphodelos] not updated in src/modules/items/index.ts: GET /:locale/items, ${why}`,
-      ],
-    })
   })
+
+  it.each<[string, string, { readonly [file: string]: string }]>([
+    ['.get("/:lang/mine", mine)', '.get("/:lang/mine", …) calls a parameter by another name', {}],
+    // A call in another file that cannot be read may have the old name as well.
+    [
+      '',
+      '[…](path, …) of src/loop.ts may call a parameter by the old name',
+      {
+        'src/index.ts': `${IMPORTS}import { items } from './modules/items'\nimport { loop } from './loop'\nexport const app = new Elysia().use(items).use(loop)\n`,
+        'src/loop.ts': `${IMPORTS}export const loop = new Elysia()\nfor (const [method, path] of all) loop[method](path, read)\n`,
+      },
+    ],
+  ])(
+    'keeps the name of a parameter, and leaves out what has the new one, beside %p',
+    (call, why, files) => {
+      const own = 'export const items = new Elysia().get("/:lang/items", list, {detail:{}})'
+      const generated = controller('get /:locale/items', 'get /:locale/tags')
+      const { chain, warnings } = merge(`${own}${call}`, generated, files)
+      expect(chain).toBe(`${own}${call}`)
+      expect(warnings).toStrictEqual([
+        '[asphodelos] left out of src/modules/items/index.ts: GET /:locale/tags, as .get("/:lang/items", …) calls a parameter by another name',
+        `[asphodelos] not updated in src/modules/items/index.ts: GET /:locale/items, as ${why}`,
+      ])
+    },
+  )
 
   it('knows of the names that another module gets in this run', () => {
     const app = `import { Elysia } from 'elysia'
@@ -1067,6 +1098,18 @@ export const app=new Elysia().use(items).use(tags)
     [
       'its path is written elsewhere',
       '.group("/items/:key", (app) => app.get("", read, { detail: {} }))',
+      '',
+    ],
+    // With its parameter called `:id` the check would refuse every request.
+    [
+      'a check of yours has the old name of a parameter',
+      '.get("/items/:key", read, { params: t.Object({ key: t.String() }) })',
+      '',
+    ],
+    ['its options are written elsewhere', '.get("/items/:key", read, { ...options })', ''],
+    [
+      '.get(PATHS.key, …) may call a parameter by the old name',
+      '.get("/items/:key", read, { detail: {} }).get(PATHS.key, readKey)',
       '',
     ],
     [

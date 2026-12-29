@@ -5,7 +5,7 @@ import type { Merge } from './call.js'
 import type { Link } from './chain.js'
 import type { Answer } from './match.js'
 import { segmentsOf } from './path.js'
-import { checkedBy, partsIn, updateRoute } from './route.js'
+import { checkedBy, kept, partsIn, updateRoute } from './route.js'
 import type { Checked, Stale, Updated } from './route.js'
 import { moduleOf, targetOf } from './scope.js'
 import type { Roots } from './scope.js'
@@ -39,8 +39,6 @@ export type Refreshed = {
   readonly link: Link
   readonly root: NewExpression | undefined
   readonly updated: Updated
-  /** Whether its parameters have the names of the document then. */
-  readonly isSettled: boolean
 }
 
 /** The routes of the existing file as the document has them. `taken` are names of something else. */
@@ -55,18 +53,15 @@ export function refresh(
     if (!place || !wanted) return []
     const { link: own, root } = place
     const front = segmentsOf(place.front ?? '')
-    const isSettled = front.every((segment, at) => segment === wanted.segments[at])
     const segments = wanted.segments.slice(front.length)
     const updated = updateRoute([own, link], segments, [mine, theirs], stale)
-    const isChanged = updated.is === 'changed' && updated.edits.length > 0
-    const others = isChanged ? [...new Set(updated.names)].filter((name) => taken.has(name)) : []
-    const text = isSettled
-      ? `it has ${others.join(', ')} for something else`
-      : 'its path is written elsewhere'
-    const isKept = isChanged && (!isSettled || others.length > 0)
-    return isKept
-      ? [{ own, link, root, updated: { is: 'kept', text }, isSettled: false }]
-      : [{ own, link, root, updated, isSettled: isSettled && updated.is === 'changed' }]
+    if (front.some((segment, at) => segment !== wanted.segments[at])) {
+      const why = 'its path is written elsewhere'
+      return [{ own, link, root, updated: kept({ ...updated, naming: 'other' }, why) }]
+    }
+    const others = [...new Set(updated.names)].filter((name) => taken.has(name))
+    const why = `it has ${others.join(', ')} for something else`
+    return [{ own, link, root, updated: others.length > 0 ? kept(updated, why) : updated }]
   })
 }
 
@@ -81,6 +76,6 @@ export function isOutdated(
   if (!source || method === undefined) return false
   const model = targetOf('./model', at, surroundings) ?? ''
   const mine = checkedBy(source, file, model, surroundings)
-  const updated = updateRoute([own, link], segmentsOf(path ?? ''), [mine, theirs], stale)
-  return updated.is === 'changed' && updated.edits.length > 0
+  const { edits, why } = updateRoute([own, link], segmentsOf(path ?? ''), [mine, theirs], stale)
+  return edits.length > 0 || why !== undefined
 }
