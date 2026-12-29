@@ -76,6 +76,7 @@ paths:
         - { name: cidrv6, in: query, schema: { type: string, format: cidrv6 } }
         - { name: mac, in: query, schema: { type: string, format: mac } }
         - { name: e164, in: query, schema: { type: string, format: e164 } }
+        - { name: emoji, in: query, schema: { type: string, format: emoji } }
         - { name: httpurl, in: query, schema: { type: string, format: httpUrl } }
         - {
             name: mac_arr,

@@ -72,6 +72,39 @@ describe('schemaToFaker — pattern / enum / const', () => {
     )
   })
 
+  it.each([
+    ['a class', String.raw`^[\p{L}\p{M}\p{N}_-]+$`, '[A-Za-z0-9]+'],
+    ['a property by itself', String.raw`^\p{Lu}\p{Ll}*$`, '[A-Z][a-z]*'],
+    ['what a class excludes', String.raw`^[^\p{L}]{3,}$`, '[0-9]{3}'],
+    ['the complement of a property', String.raw`\P{N}?`, '[A-Za-z]?'],
+    // faker repeats no such character, and cannot list it in a class.
+    ['a space', String.raw`^\p{L}+\p{Zs}+\p{L}+$`, '[A-Za-z]+ [A-Za-z]+'],
+    ['a mark', String.raw`^\p{L}[\p{M}]?$`, '[A-Za-z]\u0300'],
+    ['a script', String.raw`^\p{Script=Katakana}{2,4}$`, 'ァァ'],
+    ['an escape', String.raw`^\u{1F600}$`, '😀'],
+    // Outside of a class faker reads these as something else, or drops them as anchors.
+    ['a currency sign', String.raw`^[0-9]+\p{Sc}$`, '[0-9]+[$]'],
+    ['a mathematical sign', String.raw`^[0-9]\p{Sm}[0-9]$`, '[0-9][+][0-9]'],
+    ['a class that begins with a circumflex', String.raw`^[\u{5E}\u{7C}]$`, '|'],
+    ['a dash', String.raw`^\p{Pd}{2}$`, '--'],
+    ['a range of emoji', '^[😀-🙏]$', '😀'],
+    [
+      'the classes beside it as they are',
+      String.raw`^\p{Nd}[a-f\-]+\/$`,
+      String.raw`[0-9][a-f\-]+/`,
+    ],
+  ])('a pattern that needs the u flag → characters that %s matches', (_, pattern, sampled) => {
+    expect(schemaToFaker({ type: 'string', pattern })).toBe(
+      `faker.helpers.fromRegExp(${JSON.stringify(sampled)})`,
+    )
+  })
+
+  it('a pattern JavaScript cannot read → any string, as the model takes', () => {
+    expect(schemaToFaker({ type: 'string', pattern: '(?i)abc', maxLength: 9 })).toBe(
+      'faker.string.alpha({ length: { min: 5, max: 9 } })',
+    )
+  })
+
   it('patterns that hold together → a sample of each, the one that ends the value last', () => {
     const pattern = joinPatterns(joinPatterns('b$', '[0-9]') ?? '', '^a') ?? ''
     expect(schemaToFaker({ type: 'string', pattern })).toBe(

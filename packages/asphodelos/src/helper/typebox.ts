@@ -1,5 +1,6 @@
 import type { TypeboxCtx } from '../generator/typebox/index.js'
 import type { Schema } from '../openapi/index.js'
+import { regExpCode } from './pattern.js'
 
 const RAW = Symbol.for('asphodelos.options.raw')
 type Raw = { readonly [RAW]: true; readonly expr: string }
@@ -321,7 +322,7 @@ function propertyNamesSection(schema: Schema): Section | null {
   const pattern = schema.propertyNames?.pattern
   if (typeof pattern === 'string') {
     return {
-      prelude: [`const propNamesRe=new RegExp(${JSON.stringify(pattern)})`],
+      prelude: [`const propNamesRe=${regExpCode(pattern)}`],
       check: `for(const k of Object.keys(v)){if(!propNamesRe.test(k))throw new Error(${JSON.stringify(message)})}`,
     }
   }
@@ -348,9 +349,7 @@ function patternPropertiesSection(schema: Schema): Section | null {
   ) {
     return null
   }
-  const arrLit = Object.keys(map)
-    .map((p) => `new RegExp(${JSON.stringify(p)})`)
-    .join(',')
+  const arrLit = Object.keys(map).map(regExpCode).join(',')
   const declaredKeys = Object.keys(schema.properties ?? {})
   return {
     prelude: [

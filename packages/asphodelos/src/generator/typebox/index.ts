@@ -1,4 +1,5 @@
 import { isTypeArray } from '../../guard/index.js'
+import { isUnread } from '../../helper/pattern.js'
 import { schemaType } from '../../helper/schema.js'
 import { brand, commonOpts, errorCallback, options, readonly, wrap } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
@@ -113,7 +114,16 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   if (schema.anyOf) {
     return readonly(wrap(union(schema.anyOf, schema, context), schema, context), enabled)
   }
-  if (schema.not) return readonly(wrap(notType(schema.not, schema), schema, context), enabled)
+  if (schema.not) {
+    // Without a pattern the inner schema takes more, and its `not` refuses as much more.
+    if (isUnread(schema.not)) {
+      console.warn(
+        `[asphodelos] a pattern in 'not' is no regular expression of JavaScript; the 'not' is left out`,
+      )
+      return typebox({ ...schema, not: undefined }, context)
+    }
+    return readonly(wrap(notType(schema.not, schema), schema, context), enabled)
+  }
   if (schema.enum) {
     const literal = readLiteralsFromText(_enum(schema), schema.enum, context)
     return readonly(wrap(brand(literal, schema), schema, context), enabled)

@@ -1795,6 +1795,44 @@ describe('vendor messages on parameters', () => {
 // That distinction is invisible in the emitted string and decides whether a request is accepted,
 // so it is pinned here on real requests rather than inferred.
 
+describe('a pattern that needs the u flag', () => {
+  const pattern = String.raw`^\p{L}+$`
+  const built = generateOnce(
+    checkDocument([
+      { key: 'missing', schema: prop({ type: 'string', pattern, 'x-error-message': 'a name' }) },
+      { key: 'default', schema: prop({ type: ['string', 'null'], pattern, default: 'もち' }) },
+    ]),
+  )
+
+  const post = async (key: 'missing' | 'default', body: unknown, config = {}) => {
+    const { dir } = await built()
+    const all: { readonly [name: string]: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = all[key === 'missing' ? 'MissingInputSchema' : 'DefaultInputSchema']
+    const app = new Elysia(config).post('/', ({ body: read }) => JSON.stringify(read), {
+      body: schema,
+    })
+    const response = await app.handle(jsonRequest('/', body))
+    return { status: response.status, text: await response.text() }
+  }
+
+  it.each([{}, { aot: false }, { normalize: false }, { normalize: 'typebox' }])(
+    'answers with its message when the string is missing, with %p',
+    async (config) => {
+      const refused = { status: 422, text: 'a name' }
+      expect(await post('missing', {}, config)).toStrictEqual(refused)
+      expect(await post('missing', { value: 'もち1' }, config)).toStrictEqual(refused)
+      expect((await post('missing', { value: 'もち' }, config)).status).toBe(200)
+    },
+  )
+
+  it('fills in the default of a nullable string, the only one of the object', async () => {
+    expect((await post('default', {})).text).toBe('{"value":"もち"}')
+    expect((await post('default', { value: null })).text).toBe('{"value":null}')
+  })
+})
+
 describe('behavior extensions', () => {
   const cases = [
     { key: 'trim', schema: prop({ type: 'string', minLength: 3, 'x-trim': true }) },

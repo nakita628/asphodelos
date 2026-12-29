@@ -338,6 +338,7 @@ describe('formats: checked by pattern', () => {
     ['cidrv6', '2001:db8::/129'],
     ['mac', '00-1a-2b-3c-4d-5e'],
     ['e164', '14155552671'],
+    ['emoji', 'a'],
     ['httpurl', 'ftp://example.com'],
   ])('%s rejects %j', async (name, value) => {
     await rejects(`/params?${name}=${q(value)}`, [name])
