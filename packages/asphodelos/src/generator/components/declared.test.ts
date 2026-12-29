@@ -41,6 +41,23 @@ describe('withRequiredNames', () => {
       { properties: { id: { type: 'string' } } },
     ],
     [
+      'what each pattern says of its name',
+      {
+        patternProperties: {
+          '^i': { type: 'integer', minimum: 5 },
+          d$: { type: 'integer', maximum: 7 },
+          id: {},
+        },
+        additionalProperties: false,
+      },
+      { properties: { id: { type: 'integer', minimum: 5, maximum: 7 } } },
+    ],
+    [
+      'anything where the patterns that match say nothing',
+      { patternProperties: { '^i': {}, d$: {} }, additionalProperties: false },
+      { properties: { id: {} } },
+    ],
+    [
       'anything where a pattern cannot be read',
       { patternProperties: { '(?i)^x-': { type: 'integer' } }, additionalProperties: false },
       { properties: { id: {} } },

@@ -1,8 +1,9 @@
 import { isRecord, isSchemaArray } from '../../guard/index.js'
-import { flagsOf, isMatching } from '../../helper/pattern.js'
+import { flagsOf } from '../../helper/pattern.js'
 import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema } from '../../openapi/index.js'
-import { requiredOf } from './join.js'
+import { patternsFor, requiredOf } from './join.js'
+import { asOne } from './together.js'
 import { eachSchema } from './walk.js'
 
 type Schemas = { readonly [name: string]: Schema }
@@ -53,19 +54,6 @@ function namesBeside(openAPI: OpenAPI, schemas: Schemas): ReadonlyMap<unknown, S
   return beside
 }
 
-/** What an object says of a name that it does not declare: a pattern, or else any other property. */
-function saidOf(name: string, schema: Schema): Schema | false {
-  const patterns = Object.entries(schema.patternProperties ?? {})
-  const matching = patterns.find(
-    ([pattern]) => flagsOf(pattern) !== undefined && isMatching(name, pattern),
-  )
-  if (matching) return matching[1]
-  // One that JavaScript cannot read may match.
-  if (patterns.some(([pattern]) => flagsOf(pattern) === undefined)) return {}
-  const other = schema.additionalProperties ?? schema.unevaluatedProperties ?? true
-  return other === true ? {} : other
-}
-
 /** Whether a schema takes any value, also none, by a component or a branch without a type. */
 function isAny(schema: Schema, schemas: Schemas, seen: readonly Schema[] = []): boolean {
   if (seen.includes(schema)) return false
@@ -73,6 +61,20 @@ function isAny(schema: Schema, schemas: Schemas, seen: readonly Schema[] = []): 
   const branches = target ? [target] : (schema.oneOf ?? schema.anyOf)
   if (branches) return branches.some((one) => isAny(one, schemas, [...seen, schema]))
   return schemaType(schema) === undefined && isPlain(schema)
+}
+
+/** What an object says of a name that it does not declare: the patterns, or any other property. */
+function saidOf(name: string, schema: Schema, schemas: Schemas): Schema | false {
+  const matching = patternsFor(name, schema)
+  if (matching.length > 0) {
+    const [first = {}, ...more] = matching.filter((one) => !isAny(one, schemas))
+    return more.length > 0 ? asOne([first, ...more], schemas) : first
+  }
+  // One that JavaScript cannot read may match.
+  const patterns = Object.keys(schema.patternProperties ?? {})
+  if (patterns.some((pattern) => flagsOf(pattern) === undefined)) return {}
+  const other = schema.additionalProperties ?? schema.unevaluatedProperties ?? true
+  return other === true ? {} : other
 }
 
 /** `schema` without what it is made of, where that says nothing of the value. */
@@ -104,7 +106,7 @@ function declared(object: Schema, written: unknown, { schemas, beside, refused }
       return read === own ? [] : [[name, read]]
     }
     if (beside.get(written)?.has(name)) return []
-    const said = saidOf(name, object)
+    const said = saidOf(name, object, schemas)
     if (said === false) refused.add(name)
     return [[name, said === false ? { enum: [] } : said]]
   })

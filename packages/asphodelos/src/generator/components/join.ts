@@ -1,5 +1,5 @@
 import { isRecord, isTypeArray } from '../../guard/index.js'
-import { isMatching, joinPatterns } from '../../helper/pattern.js'
+import { flagsOf, isMatching, joinPatterns } from '../../helper/pattern.js'
 import { normalizeBounds, stringPatternFrom } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
 
@@ -143,9 +143,18 @@ function bothMaps(a: unknown, b: unknown, pick: Nest) {
   return entries.some(([, value]) => value === undefined) ? undefined : Object.fromEntries(entries)
 }
 
-/** What an object says of a property: its declaration, or else what any other property may be. */
+/** What the patterns of an object say of a property, those that match its name and can be read. */
+export function patternsFor(name: string, schema: Schema): readonly Schema[] {
+  return Object.entries(schema.patternProperties ?? {}).flatMap(([pattern, said]) =>
+    flagsOf(pattern) !== undefined && isMatching(name, pattern) ? [said] : [],
+  )
+}
+
+/** What an object says of a property: its declaration, the patterns, or what any other may be. */
 function saidOf(schema: Schema, name: string): unknown {
   if (Object.hasOwn(schema.properties ?? {}, name)) return schema.properties?.[name]
+  const [first, ...more] = patternsFor(name, schema)
+  if (first) return more.length > 0 ? { allOf: [first, ...more] } : first
   const others = schema.additionalProperties ?? true
   return others === true ? {} : others
 }

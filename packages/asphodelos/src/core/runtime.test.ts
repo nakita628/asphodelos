@@ -1264,6 +1264,17 @@ describe('a required property that is not declared', () => {
         },
         { key: 'anything', schema: { type: 'object', required: ['id'] } },
         { key: 'none', schema: { type: 'object', required: ['id'], additionalProperties: false } },
+        {
+          key: 'patterns',
+          schema: {
+            type: 'object',
+            required: ['id'],
+            patternProperties: {
+              '^i': { type: 'integer', minimum: 5 },
+              d$: { type: 'integer', maximum: 7 },
+            },
+          },
+        },
       ]),
     ),
   )
@@ -1276,9 +1287,40 @@ describe('a required property that is not declared', () => {
     ['anything', {}, 422],
     ['anything', { id: null }, 200],
     ['none', { id: 1 }, 422],
+    ['patterns', {}, 422],
+    ['patterns', { id: 4 }, 422],
+    ['patterns', { id: 5 }, 200],
+    ['patterns', { id: 8 }, 422],
   ])('of %s in %j is answered with %i', async (key, body, status) => {
     const app = await (await built()).mount('check')
     expect((await app.handle(jsonRequest(`/check/${key}`, body))).status).toBe(status)
+  })
+})
+
+describe('a pattern that matches a declared property', () => {
+  const issue: Schema = {
+    type: 'object',
+    properties: { ab: { type: 'integer' } },
+    patternProperties: { '^a': { minimum: 5 }, b$: { maximum: 7 } },
+  }
+  const text = { additionalProperties: false, 'x-patternProperties-message': 'no such key' }
+  const cases = [
+    { key: 'plain', schema: issue },
+    { key: 'text', schema: { ...issue, ...text } },
+  ]
+  const built = generateOnce(applyTogether(withPlainSchemas(checkDocument(cases))))
+
+  it.each<[unknown, number]>([
+    [{ ab: 4 }, 422],
+    [{ ab: 5 }, 200],
+    [{ ab: 8 }, 422],
+    [{ ab: 's' }, 422],
+    [{}, 200],
+  ])('holds for %j, with and without a message of its own', async (body, status) => {
+    const app = await (await built()).mount('check')
+    const answers = cases.map(({ key }) => app.handle(jsonRequest(`/check/${key}`, body)))
+    const statuses = (await Promise.all(answers)).map((answer) => answer.status)
+    expect(statuses).toStrictEqual([status, status])
   })
 })
 

@@ -220,6 +220,28 @@ describe('applyTogether', () => {
     })
   })
 
+  it('holds a property to the patterns of another member of an allOf', () => {
+    const Codes: Schema = {
+      type: 'object',
+      patternProperties: { '^a': { minimum: 5 }, b$: { maximum: 7 } },
+      additionalProperties: { type: 'string' },
+    }
+    const properties: Schema['properties'] = { ab: { type: 'integer' }, c: { maxLength: 9 } }
+    for (const allOf of [
+      [Codes, { properties }],
+      [{ properties }, Codes],
+      [to('Codes'), { properties }],
+    ]) {
+      expect(apply({ allOf }, { Codes }).schema).toStrictEqual({
+        ...Codes,
+        properties: {
+          ab: { type: 'integer', minimum: 5, maximum: 7 },
+          c: { type: 'string', maxLength: 9 },
+        },
+      })
+    }
+  })
+
   // The generators would trip over them: a reference and an `allOf` hid them so far.
   it.each<[string, unknown, Schema]>([
     ['a copy', { ...to('Count'), maximum: 5, required: true }, { ...SCHEMAS.Count, maximum: 5 }],

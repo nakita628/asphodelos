@@ -333,7 +333,7 @@ function hasEffect(schema: Schema) {
 }
 
 /** `schema` without what it says of itself. */
-function withoutNotes(schema: Schema): Schema {
+export function withoutNotes(schema: Schema): Schema {
   const said = new Set<string>([...EFFECTS, 'title', 'description', 'example', 'examples'])
   const entries = Object.entries(schema)
   const left = entries.filter(([key]) => !said.has(key))
@@ -747,6 +747,17 @@ function visitNested(
   return isAsWritten ? node : Object.fromEntries(entries)
 }
 
+function contextFor(schemas: Context['schemas']): Context {
+  return {
+    schemas,
+    within: new Set(),
+    depth: 0,
+    warnings: new Set(),
+    beneath: new Set(),
+    foreign: new WeakSet(),
+  }
+}
+
 /**
  * `openAPI` with the keywords written with a reference applied together with it, as JSON Schema
  * 2019-09 and OpenAPI 3.1 read them, in every document: `{ $ref: Count, maximum: 5 }`,
@@ -757,14 +768,7 @@ function visitNested(
 export function applyTogether(openAPI: OpenAPI): OpenAPI {
   const { components } = openAPI
   const schemas = components?.schemas
-  const context = {
-    schemas: schemas ?? {},
-    within: new Set<string>(),
-    depth: 0,
-    warnings: new Set<string>(),
-    beneath: new Set<string>(),
-    foreign: new WeakSet<object>(),
-  }
+  const context = contextFor(schemas ?? {})
   // A component holds itself, so keywords beside a reference to it from inside are not joined.
   const joined = Object.entries(schemas ?? {}).map(
     ([name, schema]) => [name, visit(schema, { ...context, within: new Set([name]) })] as const,
@@ -777,4 +781,12 @@ export function applyTogether(openAPI: OpenAPI): OpenAPI {
     ...visited,
     components: { ...visited.components, schemas: Object.fromEntries(joined) },
   }
+}
+
+/** One schema for what each of `members` says, as an `allOf` of them is written by the pass. */
+export function asOne(members: readonly Schema[], schemas: Context['schemas']): Schema {
+  const context = contextFor(schemas)
+  const joined: Schema = visit({ allOf: members }, context)
+  for (const warning of context.warnings) console.warn(warning)
+  return joined
 }
