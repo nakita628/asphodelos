@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 
 import type { OpenAPI, Operation } from '../openapi/index.js'
 import {
+  expandStatusRanges,
   HTTP_METHODS,
   inheritPathItemParameters,
   makeOperationId,
@@ -675,5 +676,51 @@ describe('inheritPathItemParameters', () => {
       paths: { '/a': { get: { parameters: [dir], responses: {} } }, '/b': { parameters: [] } },
     } as unknown as OpenAPI
     expect(inheritPathItemParameters(doc)).toBe(doc)
+  })
+})
+
+describe('expandStatusRanges', () => {
+  it('replaces a range with the statuses in it that carry a body, keeping a declared status', () => {
+    expect(
+      expandStatusRanges([
+        { status: '201', schema: 'Created' },
+        { status: '2XX', schema: 'Ok' },
+      ]),
+    ).toStrictEqual([
+      { status: '201', schema: 'Created' },
+      ...['200', '202', '203', '206', '207', '208'].map((status) => ({
+        status,
+        schema: 'Ok',
+      })),
+    ])
+  })
+
+  it('reads a lower-case range, and leaves default and plain statuses alone', () => {
+    expect(
+      expandStatusRanges([{ status: '5xx' }, { status: 'default' }, { status: '404' }]),
+    ).toStrictEqual([
+      ...['500', '501', '502', '503', '504', '505', '506', '507', '508', '510', '511'].map(
+        (status) => ({ status }),
+      ),
+      { status: 'default' },
+      { status: '404' },
+    ])
+  })
+
+  it("never covers 422, which answers Elysia's own validation error", () => {
+    expect(expandStatusRanges([{ status: '4XX' }]).map(({ status }) => status)).not.toContain('422')
+  })
+
+  it('adds nothing for a second spelling of the same range', () => {
+    expect(
+      expandStatusRanges([
+        { status: '2XX', schema: 'Upper' },
+        { status: '2xx', schema: 'Lower' },
+      ]).map(({ schema }) => schema),
+    ).toStrictEqual(Array.from({ length: 7 }, () => 'Upper'))
+  })
+
+  it('keeps a range that expandable turns down as it is', () => {
+    expect(expandStatusRanges([{ status: '2XX' }], () => false)).toStrictEqual([{ status: '2XX' }])
   })
 })
