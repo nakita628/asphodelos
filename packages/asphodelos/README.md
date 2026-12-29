@@ -825,8 +825,9 @@ and `42` a string. Where a branch is a list, an object or a date, such a number 
 
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.
-What is written beside a `not` is not checked. As members of one `allOf` both are, but beside an
-integer or a date the `not` is left out with a warning.
+What is written beside a `not` is not checked. As members of one `allOf` both are, and an object there
+keeps its undeclared keys. Beside an integer, a date or a list the `not` is left out with a warning,
+and in a parameter or a form field beside anything but a string.
 
 Elysia takes one parameter name for a place in the paths. Where the document has several, as in
 `/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use one for all of them:

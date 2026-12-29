@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 
 import type { Schema } from '../../../openapi/index.js'
-import { notType } from './not.js'
+import { notType, withoutNot } from './not.js'
 
 describe('notType', () => {
   // Without a `someOf` before it, Elysia reads the `not` as a list, and throws. With a meta type it
@@ -33,30 +33,121 @@ describe('notType', () => {
     ['bounds', { minimum: 5, maximum: 5 }, 't.Number({minimum:5,maximum:5})'],
     ['a pattern', { pattern: '^a' }, 't.String({pattern:"^a"})'],
     ['a length', { minItems: 2 }, 't.Array(t.Unknown(),{minItems:2})'],
+    [
+      'a bound with a format',
+      { format: 'int32', minimum: 5 },
+      't.Number({format:"int32",minimum:5})',
+    ],
   ])('refuses the type that %s speak of', (_, not, code) => {
     expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
   })
 
-  // Elysia would convert the value for the `not`, and fail where it does not fit.
   it.each<[string, Schema, string]>([
-    ['an integer', { type: 'integer' }, 't.Number({multipleOf:1})'],
-    ['a date', { type: 'string', format: 'date' }, 't.String({format:"date"})'],
     [
-      'one of several types',
-      { type: ['integer', 'string', 'null'], minimum: 1 },
-      't.Union([t.Number({minimum:1,multipleOf:1}),t.String(),t.Null()])',
+      'what it says of any other',
+      { type: 'object', required: ['a'], additionalProperties: { type: 'string' } },
+      't.Object({"a":t.String()},{additionalProperties:t.String()})',
     ],
     [
-      'the items of a list',
-      { type: 'array', items: { oneOf: [{ type: 'integer', multipleOf: 3 }, { const: 'x' }] } },
-      't.Array(t.Union([t.Number({multipleOf:3}),t.Literal("x")]))',
+      'nothing where it allows no other',
+      { type: 'object', required: ['a'], additionalProperties: false },
+      't.Object({"a":t.Never()},{additionalProperties:false})',
     ],
     [
-      'the values of a map',
-      { type: 'object', additionalProperties: { type: 'integer' } },
-      't.Record(t.String(),t.Number({multipleOf:1}))',
+      'each branch of a union for itself',
+      { anyOf: [{ required: ['a'] }, { required: ['b'] }] },
+      't.Union([t.Object({"a":t.Unknown()}),t.Object({"b":t.Unknown()})])',
     ],
-  ])('converts nothing in %s', (_, not, code) => {
+  ])('requires a name that is not declared as %s', (_, not, code) => {
     expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
+  })
+
+  it('reads no keyword that is not written as one', () => {
+    const not = { type: 'object', required: null, properties: null } as unknown as Schema
+    expect(notType(not, { not })).toBe('t.Not(t.Object({}),{someOf:[],elysiaMeta:"Not"})')
+    const old = { properties: { a: { required: true } } } as unknown as Schema
+    expect(notType(old, { not: old })).toBe(
+      't.Not(t.Object({"a":t.Optional(t.Unknown())}),{someOf:[],elysiaMeta:"Not"})',
+    )
+  })
+
+  // `t.Integer` reads a text first, and fails where it is none, which the `not` accepts.
+  it('refuses an integer as a number, further inside as well', () => {
+    const integer = { type: 'integer', minimum: 1, maximum: 9 } as const
+    const code = 't.Number({minimum:1,maximum:9,multipleOf:1})'
+    expect(notType(integer, {})).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
+    expect(notType({ type: 'object', properties: { a: integer } }, {})).toBe(
+      `t.Not(t.Object({"a":t.Optional(${code})}),{someOf:[],elysiaMeta:"Not"})`,
+    )
+  })
+
+  it('refuses the numbers of an int32, and no other', () => {
+    expect(notType({ type: 'integer', format: 'int32' }, {})).toBe(
+      't.Not(t.Number({minimum:-2147483648,maximum:2147483647,multipleOf:1}),{someOf:[],elysiaMeta:"Not"})',
+    )
+  })
+
+  // `not: { required: [a], not: { required: [b] } }`: an `a` needs a `b`.
+  it('refuses what is beside a not in it together with that', () => {
+    const inner = 't.Not(t.Object({"b":t.Unknown()}),{someOf:[],elysiaMeta:"Not"})'
+    expect(notType({ required: ['a'], not: { required: ['b'] } }, {})).toBe(
+      `t.Not(t.Intersect([t.Object({"a":t.Unknown()}),${inner}]),{someOf:[],elysiaMeta:"Not"})`,
+    )
+  })
+
+  it.each<[string, Schema, string]>([
+    ['the items', { items: { required: ['a'] } }, 't.Array(t.Object({"a":t.Unknown()}))'],
+    [
+      'each place',
+      { prefixItems: [{ required: ['a'] }] },
+      't.Tuple([t.Object({"a":t.Unknown()})])',
+    ],
+  ])('gives %s of a list a type', (_, not, code) => {
+    expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
+  })
+
+  // Elysia makes a number in it one that is written as text, which it does not with a meta type.
+  it('lets Elysia walk into the not of a parameter', () => {
+    const context = { text: true, parameterLocation: 'query' } as const
+    expect(notType({ type: 'number' }, {}, context)).toBe('t.Not(t.Number(),{someOf:[]})')
+  })
+})
+
+describe('withoutNot', () => {
+  const not: Schema = { const: 'x' }
+
+  it.each<[string, Schema]>([
+    ['a string', { allOf: [{ type: 'string' }, { not }] }],
+    ['an enum of strings', { allOf: [{ enum: ['x', 'y'] }, { const: 'y' }, { not }] }],
+    ['no not', { allOf: [{ type: 'number' }, { type: 'object' }] }],
+    ['nothing else', { allOf: [{ not }, { not }] }],
+  ])('leaves an allOf with %s as it is', (_, schema) => {
+    expect(withoutNot(schema)).toBeUndefined()
+  })
+
+  it.each<[string, Schema, Schema]>([
+    [
+      'a number',
+      { allOf: [{ type: 'number' }, { not }], default: 1 },
+      { type: 'number', default: 1 },
+    ],
+    ['an enum of numbers', { allOf: [{ enum: [1, 2] }, { not }] }, { enum: [1, 2] }],
+    [
+      'two others',
+      { allOf: [{ type: 'object' }, { not }, { type: 'string' }] },
+      { allOf: [{ type: 'object' }, { type: 'string' }] },
+    ],
+  ])('leaves the not out beside %s, with a warning', (_, schema, left) => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(withoutNot(schema)).toStrictEqual(left)
+      expect(warn.mock.calls).toStrictEqual([
+        [
+          '[asphodelos] not written with other keywords is left out: they cannot be generated as one schema',
+        ],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

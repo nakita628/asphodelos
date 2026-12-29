@@ -19,6 +19,7 @@ import {
   ref,
   string,
   union,
+  withoutNot,
 } from './t/index.js'
 
 export type TypeboxCtx = {
@@ -111,7 +112,11 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   // the value arrives as text, a scalar component is already copied in place (`inlineScalarRefs`),
   // so the reference left here is an object, which never reads the word `null`.
   if (schema.$ref) return wrap(ref(schema), schema, context)
-  if (schema.allOf) return readonly(wrap(intersect(schema.allOf, schema), schema, context), enabled)
+  if (schema.allOf) {
+    const read = isTextInput(context) ? withoutNot(schema) : undefined
+    if (read) return typebox(read, context)
+    return readonly(wrap(intersect(schema.allOf, schema), schema, context), enabled)
+  }
   if (schema.oneOf) {
     return readonly(wrap(union(schema.oneOf, schema, context), schema, context), enabled)
   }
@@ -126,7 +131,7 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
       )
       return typebox({ ...schema, not: undefined }, context)
     }
-    return readonly(wrap(notType(schema.not, schema), schema, context), enabled)
+    return readonly(wrap(notType(schema.not, schema, context), schema, context), enabled)
   }
   if (schema.enum) {
     const literal = readLiteralsFromText(_enum(schema), schema.enum, context)

@@ -599,6 +599,34 @@ describe('applyTogether', () => {
     expect(warnings).toStrictEqual([])
   })
 
+  // Elysia closes the object otherwise, which refuses the undeclared keys that it removes elsewhere.
+  it('marks an intersection of an object with a not', () => {
+    const allOf = [to('Pet'), { not: { required: ['born'] } }]
+    expect(apply({ allOf })).toStrictEqual({ schema: { allOf, ...OPEN }, warnings: [] })
+  })
+
+  // TypeBox hands a list in an intersection over as an object where anything beside it is converted.
+  it('leaves out a not beside a list', () => {
+    const list: Schema = { type: 'array', items: { type: 'string' } }
+    expect(apply({ allOf: [list, { not: { contains: { const: 'x' } } }] })).toStrictEqual({
+      schema: list,
+      warnings: [
+        '[asphodelos] not written with other keywords is left out: they cannot be generated as one schema',
+      ],
+    })
+  })
+
+  it('leaves out a not that would refuse more, as a part of it is left out', () => {
+    const not: Schema = { allOf: [{ required: ['a'] }, { not: { required: ['b'] } }] }
+    expect(apply({ type: 'object', not })).toStrictEqual({
+      schema: { type: 'object' },
+      warnings: [
+        '[asphodelos] required written with other keywords is left out: they cannot be generated as one schema',
+        '[asphodelos] a not is left out with it, as it would refuse more then',
+      ],
+    })
+  })
+
   it('keeps what is joined where it cannot be intersected with a union', () => {
     const union: Schema = { anyOf: [{ type: 'integer' }, { type: 'string' }] }
     const { schema, warnings } = apply({

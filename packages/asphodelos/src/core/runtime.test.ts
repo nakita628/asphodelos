@@ -1532,7 +1532,46 @@ describe('a not', () => {
       openapi: '3.1.0',
       info: { title: 'nots', version: '1.0.0' },
       paths: {
-        '/nots': { get: { operationId: 'nots', responses: { '204': { description: 'OK' } } } },
+        '/nots/{id}': {
+          get: {
+            operationId: 'getNot',
+            parameters: [
+              { name: 'id', in: 'path', required: true, schema: { not: { type: 'integer' } } },
+              { name: 'q', in: 'query', required: true, schema: { not: { type: 'integer' } } },
+              {
+                name: 'size',
+                in: 'query',
+                schema: { allOf: [{ type: 'number' }, { not: { const: 0 } }] },
+              },
+            ],
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/nots': {
+          post: {
+            operationId: 'addNot',
+            requestBody: {
+              required: true,
+              content: {
+                'multipart/form-data': {
+                  schema: {
+                    allOf: [
+                      {
+                        type: 'object',
+                        properties: {
+                          file: { type: 'string', format: 'binary' },
+                          url: { type: 'string' },
+                        },
+                      },
+                      { not: { required: ['file', 'url'] } },
+                    ],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
       },
       components: {
         schemas: {
@@ -1570,16 +1609,30 @@ describe('a not', () => {
     expect((await app.handle(jsonRequest('/written', {}))).status).toBe(422)
   })
 
-  it('is read from a query', async () => {
-    const { dir } = await built()
-    const found: { readonly OtherSchema: TSchema } = await import(
-      path.join(dir, 'src/components/schemas.ts')
-    )
-    const app = new Elysia().get('/', ({ query }) => Response.json(query), {
-      query: t.Object({ q: found.OtherSchema }),
-    })
-    const response = await app.handle(new Request('http://localhost/?q=x'))
-    expect(await response.json()).toStrictEqual({ q: 'x' })
+  it('is read from a query and from the path', async () => {
+    const app = await (await built()).mount('nots')
+    const statusOf = async (url: string) =>
+      (await app.handle(new Request(`http://localhost${url}`))).status
+    expect(await statusOf('/nots/x?q=x')).toBe(200)
+    expect(await statusOf('/nots/7?q=x')).toBe(422)
+    expect(await statusOf('/nots/x?q=7')).toBe(422)
+    // Beside a number it is left out there, as TypeBox compiles no intersection with its transform.
+    expect(await statusOf('/nots/x?q=x&size=7')).toBe(200)
+    expect(await statusOf('/nots/x?q=x&size=x')).toBe(422)
+  })
+
+  it('is read from a form with a file', async () => {
+    const app = await (await built()).mount('nots')
+    const send = async (fields: { readonly [name: string]: string | File }) => {
+      const body = new FormData()
+      for (const [name, value] of Object.entries(fields)) body.append(name, value)
+      return (await app.handle(new Request('http://localhost/nots', { method: 'POST', body })))
+        .status
+    }
+    const file = new File(['x'], 'x.txt')
+    expect(await send({ file })).toBe(200)
+    expect(await send({ url: 'x' })).toBe(200)
+    expect(await send({ file, url: 'x' })).toBe(422)
   })
 })
 

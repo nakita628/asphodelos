@@ -3,71 +3,101 @@ import { schemaType } from '../../../helper/schema.js'
 import { commonOpts, errorCallback, options } from '../../../helper/typebox.js'
 import type { Schema, Type } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
-import { isDate } from '../../components/join.js'
-import { typebox } from '../index.js'
+import { isAsserting, isAssertion, requiredOf } from '../../components/join.js'
+import { isTextInput, typebox } from '../index.js'
+import type { TypeboxCtx } from '../index.js'
+import { integerBounds } from './integer.js'
 
 // The type a keyword speaks of, which a `not` often leaves out: `not: { required: [a, b] }`.
-const SPOKEN: readonly (readonly [Type, readonly (keyof Schema)[]])[] = [
-  ['object', ['required', 'minProperties', 'maxProperties']],
-  ['array', ['minItems', 'maxItems', 'uniqueItems', 'contains']],
-  ['string', ['minLength', 'maxLength', 'pattern', 'format']],
-  ['number', ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf']],
-]
+const SPOKEN = new Map<string, Type>([
+  ...['required', 'minProperties', 'maxProperties'].map((key) => [key, 'object'] as const),
+  ...['minItems', 'maxItems', 'uniqueItems', 'contains'].map((key) => [key, 'array'] as const),
+  ...['minLength', 'maxLength', 'pattern'].map((key) => [key, 'string'] as const),
+  ...['minimum', 'maximum', 'multipleOf'].map((key) => [key, 'number'] as const),
+  ...['exclusiveMinimum', 'exclusiveMaximum'].map((key) => [key, 'number'] as const),
+])
 
 function typeOf(schema: Schema) {
-  const spoken = SPOKEN.find(([, keys]) => keys.some((key) => schema[key] !== undefined))
-  return schemaType(schema) ?? spoken?.[0]
+  const said = Object.entries(schema).filter(isAssertion)
+  return schemaType(schema) ?? said.map(([key]) => SPOKEN.get(key)).find((type) => type)
+}
+
+/** `schema` with every schema in it as a `not` checks it. */
+function eachChecked(schema: Schema): Schema {
+  const { oneOf, anyOf, allOf, prefixItems, items, contains, properties } = schema
+  const declared = Object.entries(properties ?? {}).map(
+    ([name, one]) => [name, checked(one)] as const,
+  )
+  return {
+    ...schema,
+    ...(oneOf ? { oneOf: oneOf.map(checked) } : {}),
+    ...(anyOf ? { anyOf: anyOf.map(checked) } : {}),
+    ...(allOf ? { allOf: allOf.map(checked) } : {}),
+    ...(prefixItems ? { prefixItems: prefixItems.map(checked) } : {}),
+    ...(items ? { items: isSchemaArray(items) ? items.map(checked) : checked(items) } : {}),
+    ...(contains ? { contains: checked(contains) } : {}),
+    ...(declared.length > 0 ? { properties: Object.fromEntries(declared) } : {}),
+  }
 }
 
 /**
  * `schema` as a `not` checks it: with a type and with a declaration of every name it requires, as
- * the generators read no `required` without one. Nothing in it converts the value. Elysia would do
- * that first, and fail for the very values that the `not` accepts.
+ * the generators read no `required` without one. An integer is a number, as `t.Integer` reads a
+ * text first, and fails for the very values that the `not` accepts.
  */
 function checked(schema: Schema): Schema {
-  const { type: listed, oneOf, anyOf, allOf, not, items, properties = {}, required = [] } = schema
+  const { not, ...others } = schema
   if (schema.$ref !== undefined || schema.enum || schema.const !== undefined) return schema
-  if (isTypeArray(listed)) return { anyOf: listed.map((type) => checked({ ...schema, type })) }
-  if (oneOf ?? anyOf ?? allOf ?? not) {
-    return {
-      ...schema,
-      ...(oneOf ? { oneOf: oneOf.map(checked) } : {}),
-      ...(anyOf ? { anyOf: anyOf.map(checked) } : {}),
-      ...(allOf ? { allOf: allOf.map(checked) } : {}),
-      ...(not ? { not: checked(not) } : {}),
-    }
-  }
+  // The generators read nothing beside a `not`.
+  if (not) return isAsserting(others) ? checked({ allOf: [others, { not }] }) : schema
+  const inside = eachChecked(schema)
   const type = typeOf(schema)
-  if (type === 'integer') {
-    const { multipleOf } = schema
-    const step = Number.isInteger(multipleOf) ? multipleOf : 1
-    return { ...schema, type: 'number', format: undefined, multipleOf: step }
+  const isEither = schema.oneOf ?? schema.anyOf ?? schema.allOf ?? isTypeArray(schema.type)
+  if (isEither || type === undefined) return inside
+  const { multipleOf = 1 } = schema
+  if (type === 'integer' && Number.isInteger(multipleOf)) {
+    return { ...inside, ...integerBounds(schema), type: 'number', format: undefined, multipleOf }
   }
-  if (type === 'string' && isDate(schema.format)) {
-    return { 'x-transform': `t.String({format:"${schema.format}"})` }
-  }
-  if (type === 'array' && items && !isSchemaArray(items)) {
-    return { ...schema, type, items: checked(items) }
-  }
-  if (type !== 'object') return { ...schema, ...(type === undefined ? {} : { type }) }
-  const names = [...new Set([...required, ...Object.keys(properties)])]
-  const rest = schema.additionalProperties
-  return {
-    ...schema,
-    type,
-    properties: Object.fromEntries(names.map((name) => [name, checked(properties[name] ?? {})])),
-    ...(typeof rest === 'object' ? { additionalProperties: checked(rest) } : {}),
-  }
+  if (type !== 'object') return { ...inside, type }
+  // What it says of any other property is said of a name that it only requires. `false` is none.
+  const { additionalProperties: rest = true } = schema
+  const other: Schema = rest === false ? { enum: [] } : rest === true ? {} : checked(rest)
+  const names = Object.fromEntries(
+    requiredOf(schema).map((name): [string, Schema] => [name, other]),
+  )
+  return { ...inside, type, properties: { ...names, ...inside.properties } }
 }
 
-export function notType(inner: Schema, parent: Schema) {
+export function notType(inner: Schema, parent: Schema, context: TypeboxCtx = {}) {
+  // Elysia reads a `not` as a list where it does not find a `someOf` before it, and throws. It
+  // closes no object in a schema with an `elysiaMeta`, so one that a `not` refuses may have more. A
+  // text it has to read, though: there it makes a number in the `not` one that is written as text.
+  const meta = isTextInput(context) ? [] : [['elysiaMeta', 'Not'] as const]
   const opts = options([
-    // Elysia reads a `not` as a list where it does not find a `someOf` before it, and throws. It
-    // closes no object in a schema with an `elysiaMeta`, so one that a `not` refuses may have more.
     ['someOf', []],
-    ['elysiaMeta', 'Not'],
+    ...meta,
     ...filterDefined([errorCallback(parent, 'composition')]),
     ...commonOpts(parent),
   ])
   return `t.Not(${typebox(checked(inner))},${opts})`
+}
+
+function isString(schema: Schema) {
+  const values = schema.enum ?? (schema.const === undefined ? undefined : [schema.const])
+  return values?.every((value) => typeof value === 'string') ?? schemaType(schema) === 'string'
+}
+
+/**
+ * An `allOf` whose value arrives as text, without a `not` that cannot be checked there, `undefined`
+ * where it has none. Elysia reads anything but a string from the text by a transform, and TypeBox
+ * compiles no intersection with one.
+ */
+export function withoutNot(schema: Schema): Schema | undefined {
+  const { allOf = [], ...beside } = schema
+  const others = allOf.filter(({ not }) => not === undefined)
+  if (others.length === allOf.length || others.every(isString)) return undefined
+  console.warn(
+    '[asphodelos] not written with other keywords is left out: they cannot be generated as one schema',
+  )
+  return others.length === 1 ? { ...beside, ...others[0] } : { ...beside, allOf: others }
 }

@@ -29,12 +29,23 @@ function autoMinimum(
   return undefined
 }
 
+/** The bounds a document sets for an integer, and where it sets none, those of its format. */
+export function integerBounds(schema: Schema) {
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum } = normalizeBounds(schema)
+  return {
+    minimum: autoMinimum(schema.format, minimum, exclusiveMinimum),
+    maximum: autoMaximum(schema.format, maximum, exclusiveMaximum),
+    exclusiveMinimum,
+    exclusiveMaximum,
+  }
+}
+
 export function integer(schema: Schema, context: TypeboxCtx = {}) {
-  const bounds = normalizeBounds(schema)
+  const bounds = integerBounds(schema)
   const opts = options([
     ['format', schema.format],
-    ['minimum', autoMinimum(schema.format, bounds.minimum, bounds.exclusiveMinimum)],
-    ['maximum', autoMaximum(schema.format, bounds.maximum, bounds.exclusiveMaximum)],
+    ['minimum', bounds.minimum],
+    ['maximum', bounds.maximum],
     ['exclusiveMinimum', bounds.exclusiveMinimum],
     ['exclusiveMaximum', bounds.exclusiveMaximum],
     ['multipleOf', schema.multipleOf],
