@@ -119,6 +119,23 @@ describe('types: a list of types', () => {
   })
 })
 
+// A `oneOf` is generated as the union an `anyOf` is, so a value of more than one branch passes. A
+// check for exactly one would refuse `"42"` below, which `t.Integer` reads as well as `t.String`.
+describe('oneOf: a union of its branches', () => {
+  it.each([
+    ['overlap', '"a"', { valueType: 'string', valueText: 'a' }],
+    ['overlap', '"abc"', { valueType: 'string', valueText: 'abc' }],
+    ['overlap', '"abcdef"', { valueType: 'string', valueText: 'abcdef' }],
+    ['idOrName', '"42"', { valueType: 'string', valueText: '42' }],
+    ['idOrName', '42', { valueType: 'number', valueText: '42' }],
+    ['extended', '{"a":"x"}', { valueType: 'object', valueText: '{"a":"x"}' }],
+  ])('%s accepts %s', async (name, json, echo) => {
+    const { status, body } = await post('/types', `{"${name}":${json}}`)
+    expect(status).toBe(200)
+    expect(body).toStrictEqual({ [name]: echo })
+  })
+})
+
 describe('formats: strings with a format', () => {
   it.each([
     // `date-time` and `date` are generated as `t.Date()`, so they arrive as a Date.

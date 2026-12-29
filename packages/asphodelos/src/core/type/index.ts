@@ -36,9 +36,26 @@ function primitiveTypeToTs(type: string) {
 // What a type is not called here besides the reserved words: a type or an operator of TypeScript,
 // or what the file itself is written with.
 const TAKEN = new Set([
-  ...['any', 'bigint', 'boolean', 'never', 'number', 'object', 'string', 'symbol'],
-  ...['undefined', 'unknown', 'infer', 'keyof', 'readonly', 'unique'],
-  ...['App', 'ArrayBuffer', 'Blob', 'Elysia', 'File', 'Record'],
+  'any',
+  'bigint',
+  'boolean',
+  'never',
+  'number',
+  'object',
+  'string',
+  'symbol',
+  'undefined',
+  'unknown',
+  'infer',
+  'keyof',
+  'readonly',
+  'unique',
+  'App',
+  'ArrayBuffer',
+  'Blob',
+  'Elysia',
+  'File',
+  'Record',
 ])
 
 /** The alias a component is declared under. No other alias ends in the `$` a taken name gets. */
