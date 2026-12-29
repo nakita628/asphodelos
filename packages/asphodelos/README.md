@@ -861,8 +861,8 @@ no property at all, as `{ type: object }`. Elysia copies such an object with all
 return plain data there: the `toJSON` of a class instance is not called, and what that hides would be
 in the reply. In a `oneOf` or an `anyOf` such an object takes what another branch declares too, and a
 date of that branch stays text. An `additionalProperties: false` object never sees an extra key and
-drops it instead of rejecting it. Create the app with `new Elysia({ normalize: false })` to have such
-a key rejected.
+drops it instead of rejecting it, and so does an object that is a `const` or a member of an `enum`.
+Create the app with `new Elysia({ normalize: false })` to have such a key rejected.
 
 A `oneOf` is generated as `t.Union`, as an `anyOf` is, so a value is not refused for matching more
 than one of its branches. A check for exactly one would refuse valid values: by default the
@@ -875,6 +875,12 @@ and `42` a string. Where a branch is a list, an object or a date, such a number 
 
 The schema `false`, which fits no value, is generated as `t.Never(…)`: a body, a parameter, a property
 or an item that has it is refused. `true` is `t.Unknown()`.
+
+A property that an object requires has to be there, also one that it does not declare, which takes
+the schema of its `additionalProperties` or of a `patternProperties` that matches it. Where nothing
+says what the value is, it is generated as `t.Not(t.Undefined(), …)`, any value but none, as a
+`t.Unknown()` passes without one. A name that an object requires and forbids, often a typo in the
+document, is named in a warning, as no value fits the object.
 
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.

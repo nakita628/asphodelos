@@ -14,16 +14,24 @@ function isUnionEnumValue(v: unknown): v is string | number {
 // t.Literal only accepts string | number | boolean. A composite const/enum value
 // (array/object — valid JSON Schema) must become the structural literal so it
 // typechecks: array → t.Tuple of element literals, object → t.Object of property
-// literals. `null` is t.Null().
+// literals and no other. `null` is t.Null().
 export function literalSchema(value: unknown): string {
   if (value === null) return 't.Null()'
   if (Array.isArray(value)) return `t.Tuple([${value.map(literalSchema).join(',')}])`
   if (isRecord(value)) {
-    return `t.Object({${Object.entries(value)
-      .map(([key, v]) => `${JSON.stringify(key)}:${literalSchema(v)}`)
-      .join(',')}})`
+    const properties = Object.entries(value).map(
+      ([key, v]) => `${JSON.stringify(key)}:${literalSchema(v)}`,
+    )
+    return `t.Object({${properties.join(',')}},{additionalProperties:false})`
   }
   return `t.Literal(${JSON.stringify(value)})`
+}
+
+/** How far up a member of an `enum` is written: the scalars first, then the largest objects. */
+function sizeOf(value: unknown) {
+  return typeof value === 'object' && value !== null
+    ? JSON.stringify(value).length
+    : Number.MAX_SAFE_INTEGER
 }
 
 export function _enum(schema: Schema) {
@@ -49,7 +57,8 @@ export function _enum(schema: Schema) {
     ])
     return `t.UnionEnum(${list},${unionOpts})`
   }
-  return opts
-    ? `t.Union([${values.map(literalSchema).join(',')}],${opts})`
-    : `t.Union([${values.map(literalSchema).join(',')}])`
+  // Elysia drops the keys that the first member does not have, where it fits without them, so
+  // `{ mode, limit }` comes before `{ mode }`.
+  const members = values.toSorted((one, other) => sizeOf(other) - sizeOf(one)).map(literalSchema)
+  return opts ? `t.Union([${members.join(',')}],${opts})` : `t.Union([${members.join(',')}])`
 }

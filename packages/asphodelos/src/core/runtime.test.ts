@@ -11,7 +11,7 @@ import { Elysia, t } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Schema } from '../openapi/index.js'
-import { applyTogether, elysia, schemas, withPlainSchemas } from './index.js'
+import { applyTogether, elysia, schemas, withPlainSchemas, withRequiredNames } from './index.js'
 
 /**
  * End-to-end coverage for the code asphodelos emits: every case below generates a real module
@@ -1253,6 +1253,34 @@ describe('a schema that is false', () => {
   })
 })
 
+describe('a required property that is not declared', () => {
+  const built = generateOnce(
+    withRequiredNames(
+      checkDocument([
+        {
+          key: 'counts',
+          schema: { type: 'object', required: ['id'], additionalProperties: { type: 'integer' } },
+        },
+        { key: 'anything', schema: { type: 'object', required: ['id'] } },
+        { key: 'none', schema: { type: 'object', required: ['id'], additionalProperties: false } },
+      ]),
+    ),
+  )
+
+  it.each<[string, unknown, number]>([
+    ['counts', {}, 422],
+    ['counts', { n: 2 }, 422],
+    ['counts', { id: 'x' }, 422],
+    ['counts', { id: 0 }, 200],
+    ['anything', {}, 422],
+    ['anything', { id: null }, 200],
+    ['none', { id: 1 }, 422],
+  ])('of %s in %j is answered with %i', async (key, body, status) => {
+    const app = await (await built()).mount('check')
+    expect((await app.handle(jsonRequest(`/check/${key}`, body))).status).toBe(status)
+  })
+})
+
 // Elysia removes the keys that a schema says nothing of, from a body and from a response.
 describe('keys an object does not declare', () => {
   const sent = { id: 'a', other: { deep: [1, 'b'] } }
@@ -1303,6 +1331,48 @@ describe('keys an object does not declare', () => {
       .get('/', () => sent as never, { response: response as never })
       .handle(new Request('http://localhost/'))
     expect(await written.json()).toStrictEqual(kept)
+  })
+})
+
+describe('a constant that is an object', () => {
+  const built = generateOnce(
+    checkDocument([
+      { key: 'const', schema: { const: { x: 1, in: { y: [2] } } } },
+      {
+        key: 'enum',
+        schema: {
+          enum: [{ x: 1 }, { x: 1, in: { y: 2 } }, 'none'] as unknown as readonly string[],
+        },
+      },
+    ]),
+  )
+  const constant = { x: 1, in: { y: [2] } }
+
+  // By default Elysia removes the keys that an object does not declare before it validates.
+  it.each<[string, unknown, unknown, number]>([
+    ['const', constant, constant, 200],
+    ['const', { x: 1 }, undefined, 422],
+    ['const', { ...constant, x: 2 }, undefined, 422],
+    ['const', { ...constant, z: 3 }, constant, 422],
+    ['const', { x: 1, in: { y: [2], z: 3 } }, constant, 422],
+    ['enum', { x: 1 }, { x: 1 }, 200],
+    ['enum', { x: 1, z: 3 }, { x: 1 }, 422],
+    ['enum', { x: 1, in: { y: 2, z: 3 } }, { x: 1, in: { y: 2 } }, 422],
+  ])('of an %s reads %j as %j, and answers %i as it is sent', async (key, body, read, asSent) => {
+    const { dir } = await built()
+    const all: { readonly [name: string]: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = all[key === 'const' ? 'ConstInputSchema' : 'EnumInputSchema']
+    const send = (config: { readonly normalize?: false }) =>
+      new Elysia(config)
+        .post('/', (context) => ({ read: context.body }), { body: schema })
+        .handle(jsonRequest('/', body))
+    const response = await send({})
+    const answer = (await response.json()) as { readonly read?: unknown }
+    expect(answer.read).toStrictEqual(read)
+    expect(response.status).toBe(read === undefined ? 422 : 200)
+    expect((await send({ normalize: false })).status).toBe(asSent)
   })
 })
 

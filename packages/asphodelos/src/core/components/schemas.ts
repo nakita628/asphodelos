@@ -15,6 +15,7 @@ export {
   applyTogether,
   uniqueComponentKeys,
   withPlainSchemas,
+  withRequiredNames,
 } from '../../generator/components/index.js'
 
 function baseFileNameOf(group: readonly { name: string; schema: Schema }[]) {

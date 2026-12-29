@@ -216,6 +216,21 @@ describe('schemaToFaker — composites', () => {
     expect(schemaToFaker(schema)).toBe(expected)
   })
 
+  it('fills an object up to as many properties as it has to have', () => {
+    const required = {
+      type: 'object',
+      properties: { a: { type: 'boolean' } },
+      required: ['a'],
+    } as const
+    const additionalProperties = { type: 'boolean' } as const
+    expect(schemaToFaker({ ...required, minProperties: 3, additionalProperties })).toBe(
+      '{ a: faker.datatype.boolean(), ...Object.fromEntries(Array.from({ length: 2 }, () => [faker.string.alpha(8), faker.datatype.boolean()] satisfies [string, unknown])) }',
+    )
+    const own = '{ a: faker.datatype.boolean() }'
+    expect(schemaToFaker({ ...required, minProperties: 1 })).toBe(own)
+    expect(schemaToFaker({ ...required, minProperties: 3, additionalProperties: false })).toBe(own)
+  })
+
   it('oneOf → arrayElement of variants', () => {
     expect(schemaToFaker({ oneOf: [{ type: 'string' }, { type: 'integer' }] })).toBe(
       'faker.helpers.arrayElement([faker.string.alpha({ length: { min: 5, max: 20 } }), faker.number.int({ min: 1, max: 1000 })])',
