@@ -175,14 +175,14 @@ describe('mergeSource — edge cases', () => {
     expect(mergeSource('', '')).toBe('')
   })
 
-  it('puts a generated statement in front of the one that follows it, or at the end', () => {
+  it('puts a generated statement in front of the one that follows it, or behind the one before', () => {
     expect(
       mergeSource(
         `export const a = "EX_A"\nexport const userExtra = "X"\n`,
         `export const c = "C"\nexport const a = "GEN_A"\nexport const b = "B"\n`,
       ),
     ).toBe(
-      `export const c = "C"\n\nexport const a = "EX_A"\nexport const userExtra = "X"\n\nexport const b = "B"\n`,
+      `export const c = "C"\n\nexport const a = "EX_A"\n\nexport const b = "B"\nexport const userExtra = "X"\n`,
     )
   })
 
@@ -211,6 +211,39 @@ export const items = new Elysia().get('/items', () => {})
     expect(mergeSource(existing, generated)).toBe(existing)
   })
 
+  it.each<[string, string, string]>([
+    [
+      'in front of a statement that would go on with it',
+      "import { Elysia } from 'elysia'\n\n;[1].map(String)\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\n\n;\nimport { b } from './b';[1].map(String)\nexport const app = new Elysia()\n",
+    ],
+    [
+      'beside a statement on the same line',
+      "import { Elysia } from 'elysia'; const port = 1\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia';\nimport { b } from './b'; const port = 1\nexport const app = new Elysia()\n",
+    ],
+    [
+      'below a hashbang',
+      '#!/usr/bin/env bun\nexport const app = 1\n',
+      "#!/usr/bin/env bun\nimport { Elysia } from 'elysia'\nimport { b } from './b'\n\n\nexport const app = 1\n",
+    ],
+    [
+      'and a declaration above the code that reads it',
+      "import { Elysia } from 'elysia'\n\nexport default app\n",
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n\nexport default app\n",
+    ],
+    [
+      'below a comment without a statement',
+      '// my app',
+      "// my app\nimport { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n",
+    ],
+  ])('adds an import %s', (_, existing, merged) => {
+    const generated =
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n"
+    expect(mergeSource(existing, generated)).toBe(merged)
+    expect(mergeSource(merged, generated)).toBe(merged)
+  })
+
   it('merges function declarations by name (existing wins, new from spec appended in order)', () => {
     expect(
       mergeSource(
@@ -218,7 +251,7 @@ export const items = new Elysia().get('/items', () => {})
         `function helper() { return "GEN" }\nfunction newSpec() { return "N" }\n`,
       ),
     ).toBe(
-      `function helper() { return "EX" }\nfunction userOnly() { return "U" }\n\nfunction newSpec() { return "N" }\n`,
+      `function helper() { return "EX" }\n\nfunction newSpec() { return "N" }\nfunction userOnly() { return "U" }\n`,
     )
   })
 
@@ -254,7 +287,7 @@ describe('mergeSource — type aliases & interfaces', () => {
         `export type App = typeof app\nexport type Generated = number\n`,
       ),
     ).toBe(
-      `export type App = typeof app\nexport type Helper = string\n\nexport type Generated = number\n`,
+      `export type App = typeof app\n\nexport type Generated = number\nexport type Helper = string\n`,
     )
   })
 
