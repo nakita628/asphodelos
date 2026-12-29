@@ -160,7 +160,17 @@ export type FakerOptions = {
   readonly arrayMax?: number
   /** Use a schema's own scalar `example` / `examples[0]` (`useExamples: 'all'`). */
   readonly useExamples?: boolean
+  /**
+   * The components that lead back to the one being mocked. Their factories take the `depth` they
+   * are called at, and past it an array or a map stays empty and an optional value is left out.
+   */
+  readonly cycle?: ReadonlySet<string>
 }
+
+// How many calls of a cycle a mock follows, and how many it makes where every step of the cycle is
+// required, so that no value could end it.
+const DEEPER = 'depth < 2'
+const TOO_DEEP = 'depth > 5'
 
 // Reads a schema's own example: `example` (OpenAPI 3.0), else the first entry of JSON Schema's
 // `examples` array (OpenAPI 3.1).
@@ -213,6 +223,42 @@ function entrySchema(schema: Schema) {
   return typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined
 }
 
+/** Whether mocking a schema calls a factory that leads back here. */
+function isRecursive(schema: Schema, { cycle }: FakerOptions) {
+  return cycle !== undefined && shallowRefs(schema).some((name) => cycle.has(name))
+}
+
+/** How many values of `schema` a list or a map is filled with. */
+function countFaker(schema: Schema, count: string, options: FakerOptions) {
+  return isRecursive(schema, options) ? `${DEEPER} ? ${count} : 0` : count
+}
+
+/** The mock of a value that can be left out as `absent`. */
+function optionalFaker(schema: Schema, value: string, absent: string, options: FakerOptions) {
+  if (!isRecursive(schema, options)) return `faker.helpers.arrayElement([${value}, ${absent}])`
+  const deeper = `(${DEEPER} ? faker.helpers.maybe(() => (${value})) : undefined)`
+  return absent === 'undefined' ? deeper : `${deeper} ?? ${absent}`
+}
+
+/** The mock of one of several schemas; past the depth, of one that ends. */
+function unionFaker(
+  union: readonly Schema[],
+  render: (s: Schema) => string,
+  options: FakerOptions,
+) {
+  const recursive = union.filter((schema) => isRecursive(schema, options))
+  if (recursive.length === 0) return `faker.helpers.arrayElement([${union.map(render).join(', ')}])`
+  // Only the chosen one is made, as each may be a tree of its own.
+  const lazy = (schemas: readonly Schema[]) =>
+    schemas.map((schema) => `() => (${render(schema)})`).join(', ')
+  const ending = union.filter((schema) => !recursive.includes(schema))
+  const variants =
+    ending.length === 0
+      ? lazy(union)
+      : `${lazy(ending)}, ...(${DEEPER} ? [${lazy(recursive)}] : [])`
+  return `faker.helpers.arrayElement<() => unknown>([${variants}])()`
+}
+
 export function schemaToFaker(
   schema: Schema,
   propertyName?: string,
@@ -231,14 +277,14 @@ export function schemaToFaker(
   }
   if (schema.$ref) {
     const refName = schema.$ref.split('/').pop() || 'unknown'
-    return `${mockName(refName)}()`
+    return `${mockName(refName)}(${options.cycle?.has(refName) ? 'depth + 1' : ''})`
   }
   // A `type: [..., 'null']` member may also be `null`, as the model's nullable union allows.
   if (isTypeArray(schema.type)) {
     const type = schemaType(schema)
     if (type === undefined || type === 'null') return 'null'
     const value = schemaToFaker({ ...schema, type }, propertyName, options)
-    return schema.type.includes('null') ? `faker.helpers.arrayElement([${value}, null])` : value
+    return schema.type.includes('null') ? optionalFaker(schema, value, 'null', options) : value
   }
   // The keywords beside a combination do not type it, for the model either.
   const isCombined = schema.allOf ?? schema.oneOf ?? schema.anyOf
@@ -249,7 +295,8 @@ export function schemaToFaker(
   }
   if (type === 'array' && schema.items && !isSchemaArray(schema.items)) {
     const itemFaker = schemaToFaker(schema.items, undefined, options)
-    return `Array.from({ length: ${arrayLengthExpr(schema, options)} }, () => (${itemFaker}))`
+    const length = countFaker(schema.items, arrayLengthExpr(schema, options), options)
+    return `Array.from({ length: ${length} }, () => (${itemFaker}))`
   }
   const renderProps = (
     properties: { readonly [k: string]: Schema },
@@ -263,10 +310,10 @@ export function schemaToFaker(
         // A `type: [..., 'null']` member already yields `null` from its own value.
         const isNullable = v.nullable === true || isNullType(v.type)
         if (!(requiredSet.has(k) || isNullable)) {
-          return `${key}: faker.helpers.arrayElement([${value}, undefined])`
+          return `${key}: ${optionalFaker(v, value, 'undefined', options)}`
         }
         if (v.nullable) {
-          return `${key}: faker.helpers.arrayElement([${value}, null])`
+          return `${key}: ${optionalFaker(v, value, 'null', options)}`
         }
         return `${key}: ${value}`
       })
@@ -281,7 +328,8 @@ export function schemaToFaker(
     const value = schemaToFaker(entry, undefined, options)
     const max = schema.maxProperties ?? Math.max(schema.minProperties ?? 1, 3)
     const min = schema.minProperties ?? Math.min(1, max)
-    return `Object.fromEntries(Array.from({ length: faker.number.int({ min: ${min}, max: ${max} }) }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
+    const length = countFaker(entry, `faker.number.int({ min: ${min}, max: ${max} })`, options)
+    return `Object.fromEntries(Array.from({ length: ${length} }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
   }
   if (schema.allOf && schema.allOf.length > 0) {
     const merged = schema.allOf
@@ -300,8 +348,7 @@ export function schemaToFaker(
         ? schema.anyOf
         : undefined
   if (union) {
-    const variants = union.map((s) => schemaToFaker(s, propertyName, options)).join(', ')
-    return `faker.helpers.arrayElement([${variants}])`
+    return unionFaker(union, (member) => schemaToFaker(member, propertyName, options), options)
   }
   // An explicit numeric constraint is first-class input that the host (Elysia)
   // enforces, so it must win over the numeric format hints (int32/int64/float/
@@ -384,16 +431,6 @@ function reachesSelf(
   return shallowRefs(schema).some((dep) => reachesSelf(dep, target, schemas, visited))
 }
 
-function detectCircularSchemas(schemas: { [k: string]: Schema }): Set<string> {
-  return new Set(
-    Object.keys(schemas).filter((name) => {
-      const schema = schemas[name]
-      if (!schema) return false
-      return shallowRefs(schema).some((dep) => reachesSelf(dep, name, schemas))
-    }),
-  )
-}
-
 function topologicalOrder(
   usedSchemaNames: Set<string>,
   schemas: { [k: string]: Schema },
@@ -420,7 +457,8 @@ function topologicalOrder(
 
 // One `function mockX() { return <faker> }` per used component schema, ordered so
 // a factory is declared before the factories that call it. Schemas on a reference
-// cycle get a `: any` return type to escape TypeScript's infinite type expansion.
+// cycle get a `: any` return type to escape TypeScript's infinite type expansion,
+// and the depth they are called at, for the mock to end.
 export function makeMockFunctions(
   spec: OpenAPI,
   usedSchemaNames: Set<string>,
@@ -428,13 +466,16 @@ export function makeMockFunctions(
 ) {
   if (!spec.components?.schemas || usedSchemaNames.size === 0) return ''
   const schemas = spec.components.schemas
-  const circular = detectCircularSchemas(schemas)
   return topologicalOrder(usedSchemaNames, schemas)
     .map((name) => {
       const schema = schemas[name]
-      const returnType = circular.has(name) ? ': any' : ''
-      const value = schema ? schemaToFaker(schema, undefined, options) : 'undefined'
-      return `function ${mockName(name)}()${returnType} {\n  return ${value}\n}`
+      if (!schema) return `function ${mockName(name)}() {\n  return undefined\n}`
+      const cycle = new Set(shallowRefs(schema).filter((dep) => reachesSelf(dep, name, schemas)))
+      if (cycle.size === 0) {
+        return `function ${mockName(name)}() {\n  return ${schemaToFaker(schema, undefined, options)}\n}`
+      }
+      const value = schemaToFaker(schema, undefined, { ...options, cycle })
+      return `function ${mockName(name)}(depth = 0): any {\n  if (${TOO_DEEP}) return undefined\n  return ${value}\n}`
     })
     .join('\n\n')
 }

@@ -82,11 +82,11 @@ export function schemaToTs(schema: Schema | undefined): string {
   }
   const primary = schemaType(schema)
   if (primary === 'array') {
-    if (Array.isArray(schema.prefixItems) && schema.prefixItems.length > 0) {
-      return wrap(`[${schema.prefixItems.map(schemaToTs).join(', ')}]`)
-    }
-    const items = isSchemaArray(schema.items) ? schema.items[0] : schema.items
-    return wrap(`${schemaToTs(items)}[]`)
+    const { prefixItems, items } = schema
+    // A tuple is a `prefixItems` or, before JSON Schema 2020-12, a list of `items`.
+    const places = prefixItems ?? (isSchemaArray(items) ? items : undefined)
+    if (places) return wrap(`[${places.map(schemaToTs).join(', ')}]`)
+    return wrap(`${schemaToTs(isSchemaArray(items) ? undefined : items)}[]`)
   }
   if (primary === 'object' || schema.properties || schema.additionalProperties !== undefined) {
     const props = schema.properties ?? {}
@@ -109,6 +109,8 @@ export function schemaToTs(schema: Schema | undefined): string {
     return wrap(propsTs === '' ? '{}' : propsTs)
   }
   if (primary === 'null') return 'null'
+  // The model reads it as `t.File()`.
+  if (primary === 'string' && schema.format === 'binary') return wrap('File')
   if (primary !== undefined) return wrap(primitiveTypeToTs(primary))
   return wrap('unknown')
 }

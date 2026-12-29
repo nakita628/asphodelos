@@ -544,6 +544,74 @@ describe('generated mock server — bodies satisfy the generated TypeBox models'
   })
 })
 
+// A reference back to a component ends after a few steps: a list or a map is left empty, an
+// optional value out, and a union takes a member that ends.
+describe('generated mock server — components that refer to themselves', () => {
+  const to = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const object = (
+    properties: { readonly [k: string]: unknown },
+    required: readonly string[] = [],
+  ) => ({
+    type: 'object',
+    required,
+    properties,
+  })
+  const recursive = {
+    Tree: object({ id: { type: 'integer' }, children: { type: 'array', items: to('Tree') } }, [
+      'children',
+    ]),
+    Untyped: {
+      required: ['id'],
+      properties: { id: { type: 'integer' }, all: { items: to('Untyped') } },
+    },
+    Node: object({ next: to('Node'), inner: object({ node: to('Node') }, ['node']) }),
+    Folder: { type: 'object', additionalProperties: to('Folder') },
+    Sum: object({ left: to('Term'), right: to('Term') }, ['left', 'right']),
+    Term: { oneOf: [to('Sum'), { type: 'number' }] },
+    Author: object({ name: { type: 'string' }, books: { type: 'array', items: to('Book') } }, [
+      'books',
+    ]),
+    Book: object({ author: to('Author') }, ['author']),
+    Edge: object({ ends: { type: 'array', prefixItems: [{ type: 'string' }, to('Edge')] } }),
+  }
+  const spec = {
+    openapi: '3.1.0',
+    info: { title: 'Recursive', version: '1.0.0' },
+    paths: Object.fromEntries(
+      Object.keys(recursive).map((name) => [
+        `/${name}`,
+        {
+          get: {
+            operationId: `get${name}`,
+            responses: {
+              '200': { description: 'OK', content: { 'application/json': { schema: to(name) } } },
+            },
+          },
+        },
+      ]),
+    ),
+    components: { schemas: recursive },
+  } as unknown as OpenAPI
+
+  it('answers each with a body the model accepts', async () => {
+    const server = await mountMock(spec, {})
+    const models = await generateModels(spec)
+    for (const name of Object.keys(recursive)) {
+      const model = models[`${name}Schema`]
+      expect(model).toBeDefined()
+      for (let i = 0; i < 20; i += 1) {
+        const response = await server.request(`/${name}`)
+        const text = await response.text()
+        const body: unknown = response.headers.get('content-type')?.includes('json')
+          ? JSON.parse(text)
+          : Number(text)
+        expect(response.status).toBe(200)
+        expect(model && Value.Check(model, body)).toBe(true)
+      }
+    }
+  })
+})
+
 describe('generated mock server — seed', () => {
   it('answers the same body for a route regardless of request order', async () => {
     const server = await mountMock(EDGE_SPEC, { seed: 42, locale: 'ja' })

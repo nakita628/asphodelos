@@ -89,6 +89,15 @@ describe('schemaToTs', () => {
 
   it('reads an array without a type by its items', () => {
     expect(schemaToTs({ items: { type: 'string' } })).toBe('string[]')
+    expect(schemaToTs({ items: [{ type: 'string' }, { type: 'integer' }] })).toBe(
+      '[string, number]',
+    )
+  })
+
+  it('emits File for a binary string, as the model reads it', () => {
+    expect(schemaToTs({ type: 'array', items: { type: 'string', format: 'binary' } })).toBe(
+      'File[]',
+    )
   })
 
   it('emits a tuple type when prefixItems is present', () => {
@@ -706,7 +715,7 @@ describe('makeAppType (full Elysia<...> shape)', () => {
     }
     const { appType } = makeAppType(openAPI)
     expect(appType).toBe(
-      `export type App = Elysia<"", { decorator: {}; store: {}; derive: {}; resolve: {} }, { typebox: {}; error: {} }, { schema: {}; standaloneSchema: {}; macro: {}; macroFn: {}; parser: {}; response: {} }, { "upload": { post: { body: { "file": string }; params: {}; query: unknown; headers: unknown; response: { 200: unknown; 422: ${VALIDATION_ENVELOPE} } } } }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }>`,
+      `export type App = Elysia<"", { decorator: {}; store: {}; derive: {}; resolve: {} }, { typebox: {}; error: {} }, { schema: {}; standaloneSchema: {}; macro: {}; macroFn: {}; parser: {}; response: {} }, { "upload": { post: { body: { "file": File }; params: {}; query: unknown; headers: unknown; response: { 200: unknown; 422: ${VALIDATION_ENVELOPE} } } } }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }, { derive: {}; resolve: {}; schema: {}; standaloneSchema: {}; response: {} }>`,
     )
   })
 
