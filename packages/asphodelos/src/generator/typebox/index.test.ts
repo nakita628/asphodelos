@@ -126,6 +126,16 @@ describe('typebox', () => {
       )
     })
 
+    it('reads the word null for a nullable union of those, and not for one with a string', () => {
+      const flag = { type: 'boolean' } as const
+      expect(typebox({ anyOf: [{ type: 'number' }, flag], nullable: true }, { text: true })).toBe(
+        't.Transform(t.Union([t.Literal("null"),t.Union([t.Union([t.Number(),t.Boolean()]),t.Null()])])).Decode((v)=>(v==="null"?null:v)).Encode((v)=>v)',
+      )
+      expect(typebox({ anyOf: [flag, { type: 'string' }], nullable: true }, { text: true })).toBe(
+        't.Union([t.Union([t.Boolean(),t.String()]),t.Null()])',
+      )
+    })
+
     it('keeps the word null as text for a nullable string, and leaves a JSON body alone', () => {
       expect(typebox({ type: ['string', 'null'] }, { text: true })).toBe(
         't.Union([t.String(),t.Null()])',

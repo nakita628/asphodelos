@@ -242,6 +242,8 @@ describe('combinators: the text is read once', () => {
     ['allof', 'x', ['allof']],
     ['oneof', 'x', ['oneof']],
     ['anyof', 'x', ['anyof']],
+    ['allof_ranges', '5', ['']],
+    ['allof_ranges', '-1', ['']],
     ['ranges', 'x', ['ranges']],
     // Elysia names no parameter for a number that is out of its bounds.
     ['ranges', '5', ['']],

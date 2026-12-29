@@ -710,8 +710,8 @@ component itself stays typed for the JSON bodies that share it.
 Wherever a value arrives as text — a query, path, header or cookie parameter, or a form field — a
 `number` or `boolean` `enum` or `const` accepts the spelling of each member beside the member and
 reads it into the literal (`?level=2` reaches the handler as `2`, typed `1 | 2 | 3`), and a nullable
-`integer`, `number` or `boolean` reads the word `null` as `null`. A nullable `string` keeps the word
-as text. An array header or cookie is one comma-separated value, read by `t.ArrayQuery()`.
+`integer`, `number` or `boolean`, or a union of those, reads the word `null` as `null`. A nullable
+`string` keeps the word as text. An array header or cookie is one comma-separated value, read by `t.ArrayQuery()`.
 
 A parameter declared with `content` instead of `schema` takes the schema of its one document; an
 `application/json` document is read as one JSON value (`t.ObjectString()` / `t.ArrayString()`). A
