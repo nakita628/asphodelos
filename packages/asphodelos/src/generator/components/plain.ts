@@ -58,14 +58,20 @@ function read(value: unknown, kind: Kind): unknown {
     return items.some((item, index) => item !== list[index]) ? items : list
   }
   if (!isRecord(value)) return kind === 'schema' ? plain(value) : value
-  const entries = Object.entries(value).map(([key, member]) => {
+  // A `not` that is `false` refuses nothing. The generators read no other keyword beside a `not`.
+  const members = Object.entries(value).filter(
+    ([key, member]) => !(kind === 'schema' && key === 'not' && member === false),
+  )
+  const entries = members.map(([key, member]) => {
     if (kind === 'schemas') return [key, read(member, 'schema')] as const
     if (kind === 'names') return [key, read(member, 'other')] as const
     const isData = DATA_KEYS.has(key) || DATA_MAPS.has(key) || key.startsWith('x-')
     const isFlag = typeof member === 'boolean' && FLAGS.has(key)
     return [key, isData || isFlag ? member : read(member, kindOf(key))] as const
   })
-  const isSame = entries.every(([key, member]) => member === value[key])
+  const isSame =
+    entries.length === Object.keys(value).length &&
+    entries.every(([key, member]) => member === value[key])
   const node = isSame ? value : Object.fromEntries(entries)
   return kind === 'schema' ? plain(node) : node
 }
