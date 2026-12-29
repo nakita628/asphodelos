@@ -101,7 +101,7 @@ export function servedBy(project: Project, file: File, name: string): Served {
     const forms = formsOf(joined(stand?.front ?? '', route.path ?? '*') ?? '')
     const isEnd = stand?.front === undefined
     const own = at.path === file.path ? stand : undefined
-    answers.push({ ...route, forms, isEnd, text, file: at.path, place: own })
+    answers.push({ ...route, link, forms, isEnd, text, file: at.path, place: own })
   }
 
   function follow(found: Found | undefined, read: (code: Code) => void) {

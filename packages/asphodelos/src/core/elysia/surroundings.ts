@@ -3,13 +3,13 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { readFile } from '../../fsp/index.js'
-import { fileOf, importedBy, moduleOf, servedBy } from '../../merge/index.js'
+import { fileOf, importedBy, isData, moduleOf, servedBy } from '../../merge/index.js'
 import type { File, Roots, Surroundings } from '../../merge/index.js'
 
 // A declaration file comes last, as it is for the code of another one.
 const ENDINGS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.d.ts']
 
-/** Reads what an import leads to, a file or the index of a directory. */
+/** Reads what an import leads to, a file or the index of a directory, `undefined` for data. */
 function readModule(target: string) {
   return Effect.gen(function* () {
     for (const file of [target, path.join(target, 'index')]) {
@@ -18,7 +18,7 @@ function readModule(target: string) {
         if (code !== null) return fileOf(`${file}${ending}`, code)
       }
     }
-    return { path: target }
+    return isData(target) ? undefined : { path: target }
   })
 }
 
@@ -41,6 +41,7 @@ export function readSurroundings(entry: string, controllers: readonly string[], 
       // A module that is not there yet is written by this run.
       if (files.has(target) || roots.modules.has(target)) continue
       const file = yield* readModule(target)
+      if (!file) continue
       files.set(target, file)
       queue.push(...importedBy(file, roots))
     }

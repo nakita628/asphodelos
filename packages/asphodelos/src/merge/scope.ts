@@ -17,10 +17,12 @@ export type Project = {
   readonly aliases: ReadonlyMap<string, string>
   /** The generated code of each module, by what an import of it leads to. */
   readonly modules: ReadonlyMap<string, string>
+  /** The constants of the components of the document, and what the modules import them by. */
+  readonly components: { readonly from: string; readonly names: ReadonlySet<string> }
 }
 
-/** What tells where an import leads to. */
-export type Roots = Pick<Project, 'aliases' | 'modules'>
+/** What tells where an import leads to, and what the document has. */
+export type Roots = Omit<Project, 'files'>
 
 /** Code with the file that it is in. */
 export type Code = { readonly file: File; readonly node: Node }
@@ -143,6 +145,13 @@ export function exportOf(
   return undefined
 }
 
+/** Whether an import seems to be one of data, which mounts nothing: `../package.json`. */
+export function isData(from: string) {
+  return /\.(?:jsonc?|json5|toml|ya?ml|txt|md|html?|css|sql|svg|png|jpe?g|gif|webp|ico|wasm|node)$/iu.test(
+    from,
+  )
+}
+
 /** What an import binds, `undefined` where that is of a package or not exported. */
 export function lookInto(
   look: Look,
@@ -153,8 +162,10 @@ export function lookInto(
   const target = targetOf(from, file.path, look)
   const step = `${name} ${target}`
   if (target === undefined || trail.includes(step)) return undefined
-  look.reached.add(target)
   const other = look.files.get(target)
+  // `api.node.ts` is code all the same.
+  if (isData(from) && !other) return undefined
+  look.reached.add(target)
   if (other?.source) return exportOf(look, other, name, [...trail, step])
   // A module that this run writes has nothing of the user yet.
   return !other && look.modules.has(target) ? undefined : { unread: from }

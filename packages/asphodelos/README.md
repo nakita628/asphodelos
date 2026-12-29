@@ -201,8 +201,29 @@ controller even where its neighbors are in another file, or where a route for an
 entry, `.get('/*', …)`, has answered it so far. A warning says so then. A package that you mount is
 not looked into.
 
-The validators of a route that is there stay as they are, and so does a route that the document no
-longer has: change or remove them by hand.
+A route that is there follows the document too, in its checks (`params`, `query`, `headers`, `cookie`,
+`body` and `response`) and in the names of the parameters in its path. Only what asphodelos writes
+there changes: a part of the model such as `ItemsModel.listQuery`, the name of a component and
+`t.Void()`. A check of your own stays, such as `query: t.Object({ … })` or the name of a model of
+yours, and so do the handler, the hooks and the `detail` of a route. A check that you take out comes
+back. These get a warning:
+
+- a route whose handler or hooks may read a parameter by its old name
+- a route without options, `.get('/items', list)`. It gets no checks, as Elysia lets a hook that is
+  behind such a route hold for it, and with options it may be open. `{ detail: {} }` is enough
+- a route where a new check would change the request for your code. That is one in place of a guard's,
+  and a `body` where a handler or a hook reads that of the `request` itself. It is a `query`, `headers`
+  or `cookie` too where one reads those, as Elysia leaves only what the check declares. asphodelos
+  follows a function of yours into the file that has it. Code that it cannot follow counts as reading
+  all, and a package that you use as reading `headers` and `cookie`. Write such a check by hand
+- a route whose options or path are written elsewhere, or that cannot have the new name of a
+  parameter, as another route or a check of yours has the old one
+- a route in another file of yours whose checks or names are not those of the document
+- a route that would name a component which its app has not: another model of yours has the name, or
+  the app is made by a function and registers it nowhere in the file
+
+A component that the document no longer has goes from `.model({ … })` too, and a warning names the
+routes and guards that still name it. A route that it no longer has stays: remove it by hand.
 
 `model.ts` and the outputs of the other options are written again on every run.
 

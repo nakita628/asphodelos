@@ -1,5 +1,5 @@
 import type { Place } from './app.js'
-import type { Route } from './chain.js'
+import type { Link, Route } from './chain.js'
 import { segmentsOf, unnamed } from './path.js'
 import type { Form } from './path.js'
 
@@ -9,6 +9,7 @@ export type Answer = Route & {
   readonly forms: readonly Form[]
   /** Whether those are only the end of the whole ones, as the place of its app cannot be told. */
   readonly isEnd: boolean
+  readonly link: Link
   /** The call as it is written, and where it stands if that is known and in the file itself. */
   readonly text: string
   readonly file: string
@@ -27,7 +28,7 @@ export type Answers = {
   /** Those that are for more, or at a place that cannot be told. */
   readonly open: readonly Answer[]
   /** Those that have a parameter, by the method, what is in front of it and its name. */
-  readonly named: ReadonlyMap<string, ReadonlyMap<string, Answer>>
+  readonly named: ReadonlyMap<string, ReadonlyMap<string, readonly Answer[]>>
 }
 
 export function keyOf(method: string | undefined, segments: readonly string[]) {
@@ -37,7 +38,7 @@ export function keyOf(method: string | undefined, segments: readonly string[]) {
 export function answersOf(all: readonly Answer[]): Answers {
   const plain = new Map<string, Answer>()
   const paths = new Map<string, Answer>()
-  const named = new Map<string, Map<string, Answer>>()
+  const named = new Map<string, Map<string, Answer[]>>()
   const open: Answer[] = []
   for (const one of all) {
     const isPlain = !one.isEnd && one.forms.every(({ isOpen }) => !isOpen)
@@ -49,8 +50,10 @@ export function answersOf(all: readonly Answer[]): Answers {
       for (const [at, segment] of segments.entries()) {
         if (!segment.startsWith(':')) continue
         const front = `${one.method} ${segments.slice(0, at).join('/')}`
-        const names = named.get(front) ?? new Map<string, Answer>()
-        named.set(front, names.set(segment, names.get(segment) ?? one))
+        const names = named.get(front) ?? new Map<string, Answer[]>()
+        const those = names.get(segment) ?? []
+        those.push(one)
+        named.set(front, names.set(segment, those))
       }
     }
   }
@@ -102,12 +105,22 @@ function isClashing({ method, forms }: Answer, { method: wanted, segments: route
   )
 }
 
-/** A call that has another name for a parameter of a route at one place, which Elysia throws at. */
-export function clashingWith(route: Wanted, { named, open }: Answers) {
+/**
+ * A call that has another name for a parameter of a route at one place, which Elysia throws at.
+ * `isSettled` tells of one whether this run gives it the names of the document.
+ */
+export function clashingWith(
+  route: Wanted,
+  { named, open }: Answers,
+  isSettled: (one: Answer) => boolean,
+) {
   for (const [at, segment] of route.segments.entries()) {
     if (!segment.startsWith(':')) continue
     const names = named.get(`${route.method} ${route.segments.slice(0, at).join('/')}`) ?? []
-    for (const [name, one] of names) if (name !== segment) return one
+    for (const [name, those] of names) {
+      const one = name === segment ? undefined : those.find((other) => !isSettled(other))
+      if (one) return one
+    }
   }
   return open.find((one) => one.isEnd && isClashing(one, route))
 }

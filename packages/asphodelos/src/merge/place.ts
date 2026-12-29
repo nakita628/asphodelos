@@ -1,6 +1,7 @@
 import type { NewExpression } from 'oxc-parser'
 
 import { slashOf, standOf } from './answer.js'
+import { withParents } from './app.js'
 import type { Place } from './app.js'
 import { wantedOf } from './call.js'
 import type { Merge } from './call.js'
@@ -37,11 +38,6 @@ function writtenBelow(
   if (outer.some((segment, index) => segment !== segments[index])) return undefined
   const rest = segments.slice(outer.length).map((segment) => `/${segment}`)
   return `${code.slice(start, first.start)}${JSON.stringify(`${rest.join('')}${slash}`)}${code.slice(first.end, end)}`
-}
-
-/** A call with those that it is written in, from the inside out. */
-function withParents(place: Place | undefined): readonly Place[] {
-  return place ? [place, ...withParents(place.parent)] : []
 }
 
 /**

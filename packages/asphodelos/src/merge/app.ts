@@ -22,6 +22,11 @@ export type Place = {
   readonly parent?: Place
 }
 
+/** A call with those that it is written in, from the inside out. */
+export function withParents(place: Place | undefined): readonly Place[] {
+  return place ? [place, ...withParents(place.parent)] : []
+}
+
 /** The `Elysia` that a file declares, with the calls that are written in a chain on it. */
 export type App = {
   readonly root: NewExpression
