@@ -740,9 +740,9 @@ count: t.Integer({ minimum: 0, maximum: 5 })
 
 The generated schema is a copy of the component with the keywords in it: the stricter of two
 bounds, the members two enums share, the properties of both and the ones either requires. The
-models, the types and the mock all read the result. The objects an `allOf` lists stay an
-intersection, `t.Intersect([PetSchema, …])`, unless one of them only narrows a property that another
-declares.
+models, the types and the mock all read the result. The objects and the unions an `allOf` lists stay
+an intersection, `t.Intersect([PetSchema, …])`, unless one of them only narrows a property that
+another declares.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

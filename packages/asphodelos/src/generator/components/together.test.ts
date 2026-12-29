@@ -266,7 +266,7 @@ describe('applyTogether', () => {
         { ...to('Counts'), items: to('Count') },
         { Counts: { type: 'array', items: { type: 'number' } } },
       ).schema?.items,
-    ).toStrictEqual(SCHEMAS.Count)
+    ).toStrictEqual(to('Count'))
   })
 
   it('requires what another member of an allOf declares', () => {
@@ -322,20 +322,83 @@ describe('applyTogether', () => {
       },
     ],
     ['an enum and a format', { allOf: [to('Color'), { type: 'string', format: 'email' }] }],
+    ['a not', { allOf: [to('Rate'), { not: { const: 5 } }] }],
+    ['a not of a nullable integer', { allOf: [to('Maybe'), { not: { const: 0 } }] }],
+    ['a union and a type', { allOf: [to('Either'), { type: 'string' }] }],
   ])('returns %s as it is', (_, schema) => {
-    expect(apply(schema).schema).toBe(schema)
+    const { schema: joined, warnings } = apply(schema, {
+      Rate: { type: 'number' },
+      Maybe: { type: ['integer', 'null'] },
+      Either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+    })
+    expect(joined).toBe(schema)
+    expect(warnings).toStrictEqual([])
+  })
+
+  it('keeps what is joined where it cannot be intersected with a union', () => {
+    const union: Schema = { anyOf: [{ type: 'integer' }, { type: 'string' }] }
+    const { schema, warnings } = apply({
+      description: 'x',
+      allOf: [to('Count'), { maximum: 5 }, union],
+    })
+    expect(schema).toStrictEqual({ type: 'integer', minimum: 0, maximum: 5, description: 'x' })
+    expect(warnings).toStrictEqual([
+      '[asphodelos] anyOf written with Count is left out: they cannot be generated as one schema',
+    ])
+  })
+
+  it('joins the members beside a union and intersects them with it', () => {
+    const union: Schema = {
+      oneOf: [{ required: ['a'], properties: { a: {} } }, { type: 'object' }],
+    }
+    const tagged: Schema = { type: 'object', properties: { tag: {} }, required: ['tag', 'born'] }
+    const { schema, warnings } = apply({ description: 'x', allOf: [to('Pet'), union, tagged] })
+    expect(schema).toStrictEqual({
+      description: 'x',
+      allOf: [
+        {
+          type: 'object',
+          required: ['name', 'tag', 'born'],
+          properties: { ...SCHEMAS.Pet?.properties, tag: {} },
+        },
+        union,
+      ],
+    })
+    expect(warnings).toStrictEqual([])
   })
 
   it('keeps what a member with nothing to check says of the schema', () => {
-    expect(
-      apply({ allOf: [to('Count'), { description: 'how many' }, { default: 7 }] }).schema,
-    ).toStrictEqual({ ...to('Count'), description: 'how many', default: 7 })
+    expect(apply({ allOf: [to('Count'), { description: 'how many' }] }).schema).toStrictEqual({
+      ...to('Count'),
+      description: 'how many',
+    })
     expect(
       apply({ allOf: [{ type: 'integer' }, { minimum: 1 }, { default: 7 }] }).schema,
     ).toStrictEqual({ type: 'integer', minimum: 1, default: 7 })
     expect(
       apply({ title: 'Pet', allOf: [{ title: 'It' }, to('Pet'), { type: 'object' }] }).schema,
     ).toStrictEqual({ ...to('Pet'), title: 'Pet' })
+  })
+
+  // The generators read no `default` beside a reference.
+  it('copies a component to give it the default of an allOf', () => {
+    const members = [to('Count'), { description: 'how many' }]
+    const joined = { ...SCHEMAS.Count, description: 'how many', default: 7 }
+    expect(apply({ allOf: members, default: 7 }).schema).toStrictEqual(joined)
+    expect(apply({ allOf: [...members, { default: 7 }] }).schema).toStrictEqual(joined)
+    const Either: Schema = { oneOf: [{ type: 'string' }, { type: 'integer' }] }
+    const union: Schema = { allOf: [to('Either'), { description: 'any' }], default: 'x' }
+    expect(apply(union, { Either }).schema).toBe(union)
+  })
+
+  it.each<[string, Schema, Schema]>([
+    ['is wider than', { type: ['number', 'null'], minimum: 1 }, { type: 'integer', minimum: 1 }],
+    ['refuses no null for', { type: 'integer', nullable: true }, { type: 'integer' }],
+    ['does not name', { minimum: 1 }, { type: 'integer', minimum: 1 }],
+  ])('reads a type in a member of an allOf that the component %s', (_, Rate, joined) => {
+    expect(apply({ allOf: [to('Rate'), { type: 'integer' }] }, { Rate }).schema).toStrictEqual(
+      joined,
+    )
   })
 
   it('uses a verbatim transform for the whole schema', () => {
@@ -373,6 +436,7 @@ describe('applyTogether', () => {
     })
     expect(apply({ ...to('Size'), maximum: 3 }, { Size }).schema).not.toHaveProperty('examples')
     expect(apply({ ...to('Size'), maximum: 9 }, { Size }).schema?.default).toBe(8)
+    expect(apply({ ...to('Count'), maximum: 5, default: 8 }).schema).not.toHaveProperty('default')
   })
 
   it('leaves out a null default where null is refused', () => {
@@ -454,6 +518,16 @@ describe('applyTogether', () => {
     expect(message({ 'x-enum-message': 'red only' })).toBe('red only')
   })
 
+  it('keeps the message of a const', () => {
+    const only: Schema = { const: 'red', 'x-const-message': 'red only' }
+    expect(apply({ allOf: [to('Color'), only] }).schema).toStrictEqual({
+      type: 'string',
+      enum: ['red'],
+      'x-const-message': 'red only',
+      'x-enum-message': 'red only',
+    })
+  })
+
   it('reads what a string starts with, includes and ends with as a pattern', () => {
     const Code: Schema = { type: 'string', 'x-startsWith': 'A' }
     expect(apply({ ...to('Code'), maxLength: 3 }, { Code }).schema).toStrictEqual({
@@ -491,12 +565,9 @@ describe('applyTogether', () => {
   it.each<[string, Schema, string]>([
     ['another format', { ...to('Email'), format: 'uuid' }, 'format written with Email'],
     ['another pattern', { ...to('Slug'), pattern: 'b$' }, 'pattern written with Slug'],
-    // Where it arrives as text a number is read through a transform, which no intersection holds.
-    [
-      'the texts of a number',
-      { allOf: [to('Rate'), { enum: ['a', 'b'] }] },
-      'enum written with Rate',
-    ],
+    // A date is read without the checks of a string.
+    ['a date', { ...to('Slug'), format: 'date' }, 'format written with Slug'],
+    ['the length of a date', { ...to('Day'), maxLength: 9 }, 'maxLength written with Day'],
     ['a union', { ...to('Either'), maxLength: 3 }, 'maxLength written with Either'],
     [
       'a closed object',
@@ -515,7 +586,7 @@ describe('applyTogether', () => {
     const { schema: joined, warnings } = apply(schema, {
       Email: { type: 'string', format: 'email' },
       Slug: { type: 'string', pattern: '^a' },
-      Rate: { type: 'number' },
+      Day: { type: 'string', format: 'date' },
       Either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
       Closed: { type: 'object', properties: { a: {} }, additionalProperties: false },
       Custom: { type: 'string', 'x-transform': 't.String()' },
@@ -524,6 +595,18 @@ describe('applyTogether', () => {
     expect(warnings).toStrictEqual([
       `[asphodelos] ${reported} is left out: they cannot be generated as one schema`,
     ])
+  })
+
+  // Main merged scalars without a component, so no app had to load an intersection of them; a
+  // number in one does not load where it arrives as text.
+  it('keeps one of two scalars that contradict each other', () => {
+    const allOf: readonly Schema[] = [{ type: 'number' }, { type: 'string', enum: ['a', 'b'] }]
+    expect(apply({ allOf })).toStrictEqual({
+      schema: { type: 'number' },
+      warnings: [
+        '[asphodelos] enum written with other keywords is left out: they cannot be generated as one schema',
+      ],
+    })
   })
 
   it('does not copy a component into itself', () => {
