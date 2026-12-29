@@ -360,26 +360,47 @@ export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Sch
     isNull ||
     (parts.some(isNullable) && parts.every((part) => isNullable(part) || !isRefusingNull(part)))
   // A literal is all the generators check where there is one, so it answers to the rest here.
-  const { enum: listed, default: fallback, example, examples, ...rest } = joined
+  const {
+    enum: listed,
+    default: _default,
+    example: _example,
+    examples: _examples,
+    ...rest
+  } = joined
   const allowed = isNullKept && types ? [...types, 'null' as const] : types
-  const literals = listed?.filter(
-    (value) => isFitting(value, rest, allowed) && isOfFormat(value, rest.format),
-  )
+  const isValid = (value: unknown) =>
+    isFitting(value, rest, allowed) && isOfFormat(value, rest.format)
+  const literals = listed?.filter(isValid)
   if (literals?.length === 0) return undefined
-  const isKept = (value: unknown) =>
+  // A value one part gives stays while it fits the others, and the last such value where several
+  // do. A string of a part that names its type and not the format is of no known format.
+  const isKept = (value: unknown, part: Schema) =>
     value !== undefined &&
-    isFitting(value, rest, allowed) &&
-    (literals?.some((literal) => isSame(literal, value)) ?? true)
-  const samples = Array.isArray(examples) ? examples.filter(isKept) : examples
-  const isShown = Array.isArray(samples) ? samples.length > 0 : samples !== undefined
+    isValid(value) &&
+    (literals?.some((literal) => isSame(literal, value)) ?? true) &&
+    (typeof value !== 'string' ||
+      part.format === rest.format ||
+      isDate(rest.format) ||
+      typesOf(part) === undefined)
+  const last = (key: 'default' | 'example') =>
+    parts.findLast((part) => isKept(part[key], part))?.[key]
+  const fallback = last('default')
+  const example = last('example')
+  const samples = parts
+    .map((part) =>
+      Array.isArray(part.examples)
+        ? part.examples.filter((value: unknown) => isKept(value, part))
+        : part.examples,
+    )
+    .findLast((list) => (Array.isArray(list) ? list.length > 0 : list !== undefined))
   const [type, ...others] = types ?? []
   return {
     ...(type === undefined ? {} : { type: others.length > 0 ? [type, ...others] : type }),
     ...rest,
     ...(literals ? { enum: literals } : {}),
-    ...(isKept(fallback) ? { default: fallback } : {}),
-    ...(isKept(example) ? { example } : {}),
-    ...(isShown ? { examples: samples } : {}),
+    ...(fallback === undefined ? {} : { default: fallback }),
+    ...(example === undefined ? {} : { example }),
+    ...(samples === undefined ? {} : { examples: samples }),
     ...(isNullKept ? { nullable: true } : {}),
   }
 }

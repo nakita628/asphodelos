@@ -758,9 +758,11 @@ export const DogSchema = t.Object({ name: t.String(), bark: t.Optional(t.String(
 ```
 
 Elysia does not read `t.Intersect([PetSchema, …])` as one object: it can refuse the properties one
-member declares because another does not, and it converts no date that two of them declare. The title,
-the description and the examples of a component stay with the component when another schema adds
-properties to it. A union an `allOf` lists stays in an intersection with the rest.
+member declares because another does not, and it converts no date that two of them declare. What
+describes a component (its title, description, examples and `x-error-message`) stays with the
+component when another schema adds properties to it. An object that extends a map takes the keys of
+the map, but its static type names only the declared properties, as that of any object with
+`additionalProperties` does. A union an `allOf` lists stays in an intersection with the rest.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

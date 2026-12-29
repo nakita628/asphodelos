@@ -1,6 +1,7 @@
 import { isRecord, isSchemaArray } from '../../guard/index.js'
 import { refSchemaName } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
+import { filterDefined } from '../../utils/index.js'
 import {
   ASSERTIONS,
   commonTypes,
@@ -288,11 +289,14 @@ const EFFECTS = ['default', 'x-error-message', 'x-readonly'] as const
 
 // What names and describes a component. A schema that declares more than the component does is
 // another one, which this says nothing of.
-const DESCRIPTIONS = new Set(['title', 'description', 'externalDocs', 'example', 'examples'])
-
-function withoutDescription(schema: Schema): Schema {
-  return Object.fromEntries(Object.entries(schema).filter(([key]) => !DESCRIPTIONS.has(key)))
-}
+const DESCRIPTIONS = new Set([
+  'title',
+  'description',
+  'externalDocs',
+  'example',
+  'examples',
+  'x-error-message',
+])
 
 /**
  * One schema for `members`, with the components they name copied in, and for the keywords and the
@@ -327,13 +331,19 @@ function copy(
     return together({ allOf: [a, b] }, { ...inner, depth: isDeeper ? depth + 1 : depth }, true)
   }
   const all = new Set([...names, ...Object.keys(own.keywords.properties ?? {})])
+  // What is written here describes the schema, before what a component says of itself.
+  const written = parts.filter(({ from }) => from.length === 0).map(({ schema }) => schema)
+  const said = new Set([...written, own.beside].flatMap(Object.keys))
   // The components are read here for the first time; the rest of the schema already is.
   const read = ({ schema, from }: Part, components: Member['components']): Schema => {
     const declared = components.get(from.at(-1) ?? '')?.names
     if (!declared) return schema
-    const part = declared.length < all.size ? withoutDescription(schema) : schema
+    const isExtended = declared.length < all.size
+    const entries = Object.entries(schema).filter(([key]) =>
+      DESCRIPTIONS.has(key) ? !isExtended && !said.has(key) : key !== 'default' || !said.has(key),
+    )
     const inner = { ...context, within: new Set([...within, ...from]), depth: depth + 1 }
-    return visitNested(part, inner)
+    return visitNested(Object.fromEntries(entries), inner)
   }
   const copies = members.flatMap((member) =>
     (member.parts ?? []).map((part) => read(part, member.components)),
@@ -352,10 +362,24 @@ function isContrary(members: readonly Member[], context: Context) {
   return conflicts.size > 0
 }
 
+/** What `notes` say of a schema as a whole, the last one where two of them say it. */
+function noted(notes: readonly Member[]): Schema {
+  const {
+    type: _type,
+    nullable: _nullable,
+    ...said
+  }: Schema = Object.fromEntries(notes.flatMap(({ schema }) => Object.entries(split(schema)[1])))
+  return said
+}
+
 /** What is written together in a schema. */
 type Group = {
   /** What says something of the value: a component, a member of an `allOf`, the keywords beside. */
   readonly members: readonly Member[]
+  /** The members of an `allOf` with nothing to check: a `description`, a `default`. */
+  readonly notes: readonly Member[]
+  /** The component and the members of the `allOf`, those with nothing to check among them. */
+  readonly listed: readonly Member[]
   /** The keywords beside, where there are any. */
   readonly keywords: Schema | undefined
   /** What describes the schema as a whole. */
@@ -394,16 +418,15 @@ function gather(schema: Schema, schemas: Context['schemas']): Group | undefined 
       asserting.includes(member) ||
       (member.schema.type !== undefined && !isRepeated(member.schema, asserting)),
   )
-  // A member with nothing to check (a `description`, a `default`) speaks for the schema.
-  const notes = written.filter((member) => !members.includes(member))
-  const annotations = [...notes.map((member) => split(member.schema)[1]), rest].map(
-    ({ type: _type, nullable: _nullable, ...others }): Schema => others,
-  )
-  const beside: Schema = Object.fromEntries(
-    [...annotations, isNullable(own) ? NULLABLE : {}].flatMap((part) => Object.entries(part)),
-  )
   const isSaid = members.some((member) => member.schema === keywords)
-  return { members, keywords: isSaid ? keywords : undefined, beside }
+  const { type: _type, nullable: _nullable, ...others } = rest
+  return {
+    members,
+    notes: written.filter((member) => member.schema !== keywords && !members.includes(member)),
+    listed: written.filter((member) => member.schema !== keywords),
+    keywords: isSaid ? keywords : undefined,
+    beside: { ...others, ...(isNullable(own) ? NULLABLE : {}) },
+  }
 }
 
 /**
@@ -422,32 +445,37 @@ function gather(schema: Schema, schemas: Context['schemas']): Group | undefined 
 function together(schema: Schema, context: Context, isNested = false): Schema {
   const group = gather(schema, context.schemas)
   if (!group) return schema
-  const { members, keywords, beside } = group
+  const { members, notes, listed, keywords, beside } = group
   const [first] = members
-  if (!first) return isNested ? beside : schema
+  const described = { ...noted(notes), ...beside }
+  if (!first) return isNested ? described : schema
   // A verbatim transform stands for the whole schema, so there is nothing to join.
-  const transform = beside['x-transform']
+  const transform = described['x-transform']
   if (transform !== undefined) return { ...schema, 'x-transform': transform }
-  const alone = (member: Schema) => together({ ...member, ...beside }, context)
-  const isCarried = first.schema.$ref === undefined || !EFFECTS.some((key) => key in beside)
-  if (members.length === 1 && isCarried) return alone(first.schema)
+  const alone = (member: Schema) => together({ ...member, ...described }, context)
+  const isReference = first.schema.$ref !== undefined
+  const isCarried = !isReference || !EFFECTS.some((key) => key in described)
+  // Beside a reference the notes are read where they are; anything else is joined with them.
+  const isNoted = notes.length > 0 && !isReference
+  if (members.length === 1 && isCarried && !isNoted) return alone(first.schema)
   const others = members.filter((member) => member.schema !== keywords)
   const listing = (kept: readonly Schema[]) =>
-    kept.length === schema.allOf?.length && !keywords ? schema : { ...beside, allOf: kept }
+    kept.length === schema.allOf?.length && !keywords ? schema : { ...described, allOf: kept }
   // Beside a `$ref` the generators read no `allOf`, so its members were never intersected.
   const isBeside = schema.$ref !== undefined
   // An intersection holds a value to a union, so the rest is joined without it.
   const unions = others.filter((member) => isSome(member, isUnion))
   const single = others.filter((member) => !unions.includes(member))
   const joining = keywords && !isOpaque(keywords) ? keywords : undefined
-  const isAdding = joining !== undefined || !isCarried
-  const isMore = single.length > 1 || (single.length === 1 && isAdding)
+  const isWhole = unions.length === 0
+  const added = [joining, isCarried ? undefined : described, isNoted && isWhole ? notes : undefined]
+  const isMore = single.length + filterDefined(added).length > 1
   const warnings = new Set<string>()
   const conflicts = new Set<string>()
   const copied = isMore
     ? copy(
-        single,
-        { keywords: joining ?? {}, beside: unions.length > 0 ? {} : beside },
+        isWhole ? listed : single,
+        { keywords: joining ?? {}, beside: isWhole ? beside : {} },
         { ...context, warnings },
         conflicts,
       )

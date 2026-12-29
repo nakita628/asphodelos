@@ -330,15 +330,78 @@ describe('applyTogether', () => {
   })
 
   it('describes a schema as a component only while it declares no more', () => {
-    const Pet: Schema = { ...SCHEMAS.Pet, title: 'Pet', description: 'a pet', deprecated: true }
+    const says = { title: 'Pet', description: 'a pet', 'x-error-message': 'no pet' }
+    const Pet: Schema = { ...SCHEMAS.Pet, ...says, deprecated: true }
     const described = (own: Schema) => {
       const { schema } = apply({ allOf: [to('Pet'), own] }, { Pet, Dog: DOG })
-      return [schema?.title, schema?.description, schema?.deprecated]
+      return [schema?.title, schema?.description, schema?.['x-error-message'], schema?.deprecated]
     }
-    expect(described({ required: ['born'] })).toStrictEqual(['Pet', 'a pet', true])
-    expect(described(TAGGED)).toStrictEqual([undefined, undefined, true])
-    expect(described(to('Dog'))).toStrictEqual([undefined, 'a dog', true])
-    expect(described({ ...TAGGED, title: 'Tagged' })).toStrictEqual(['Tagged', undefined, true])
+    expect(described({ required: ['born'] })).toStrictEqual(['Pet', 'a pet', 'no pet', true])
+    expect(described(TAGGED)).toStrictEqual([undefined, undefined, undefined, true])
+    expect(described(to('Dog'))).toStrictEqual([undefined, 'a dog', undefined, true])
+    expect(described({ ...TAGGED, title: 'It' })).toStrictEqual(['It', undefined, undefined, true])
+  })
+
+  it('describes a property as the last declaration of it does', () => {
+    const at = (id: Schema): Schema => ({ type: 'object', properties: { id } })
+    const base = at({ type: 'string', description: 'any', 'x-error-message': 'bad id' })
+    const own = at({
+      type: 'string',
+      minLength: 3,
+      description: 'long',
+      'x-error-message': 'short',
+    })
+    const id = (...allOf: readonly Schema[]) => apply({ allOf }).schema?.properties?.id
+    expect(id(base, own)).toMatchObject({ description: 'long', 'x-error-message': 'short' })
+    expect(id(own, base)).toMatchObject({ description: 'any', 'x-error-message': 'bad id' })
+  })
+
+  it.each<[string, Schema, Schema, Partial<Schema>]>([
+    [
+      'the default that fits',
+      { enum: ['dog'], default: 'dog' },
+      { default: 'a' },
+      { default: 'dog' },
+    ],
+    [
+      'the last of two',
+      { default: 'a', example: 'b' },
+      { default: 'c' },
+      { default: 'c', example: 'b' },
+    ],
+    ['no example of another format', { example: '123' }, { format: 'uuid' }, {}],
+    [
+      'an example that is a date',
+      { example: '2020-01-01' },
+      { format: 'date' },
+      { example: '2020-01-01' },
+    ],
+    ['no example that is none', { example: 'soon' }, { format: 'date' }, {}],
+    [
+      'no example that is too short',
+      { examples: ['a', 'abc'] },
+      { minLength: 2 },
+      { examples: ['abc'] },
+    ],
+  ])('gives a property that two objects declare %s', (_, first, second, given) => {
+    const allOf = [first, second].map((id): Schema => ({
+      type: 'object',
+      properties: { id: { type: 'string', ...id } },
+    }))
+    const { default: fallback, example, examples } = apply({ allOf }).schema?.properties?.id ?? {}
+    const found = Object.entries({ default: fallback, example, examples })
+    expect(Object.fromEntries(found.filter(([, value]) => value !== undefined))).toStrictEqual(
+      given,
+    )
+  })
+
+  it('keeps an example given for the schema as a whole, whatever its format', () => {
+    const Mail: Schema = { type: 'string', format: 'email', example: 'a@b.c' }
+    const example = 'x@y.z'
+    expect(apply({ ...to('Mail'), maxLength: 9, example }, { Mail }).schema?.example).toBe(example)
+    expect(
+      apply({ allOf: [{ example }, to('Mail'), { maxLength: 9 }] }, { Mail }).schema?.example,
+    ).toBe(example)
   })
 
   it('requires what another member of an allOf declares', () => {
