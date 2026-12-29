@@ -440,7 +440,9 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
         const status = /^\d{3}$/u.test(entry.key)
           ? entry.key
           : `prefer.status ?? ${/^[1-5]XX$/u.test(entry.key) ? `${entry.key.slice(0, 1)}00` : '200'}`
-        return indent(returnStatement(status, responseBody(entry.response, example, fakerOptions, components)))
+        return indent(
+          returnStatement(status, responseBody(entry.response, example, fakerOptions, components)),
+        )
       }
       // Every named-example branch comes before the plain per-response branches, so a request
       // naming an example is never caught by its response's default answer. An entry that is

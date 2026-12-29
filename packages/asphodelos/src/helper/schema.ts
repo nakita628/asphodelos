@@ -53,7 +53,8 @@ const BYTES: ReadonlySet<string | undefined> = new Set(['binary', 'byte'])
 function isBytes(schema: Schema, components?: Components, seen: readonly Schema[] = []): boolean {
   const { format, contentEncoding, contentMediaType, oneOf = [], anyOf = [], allOf = [] } = schema
   if (seen.includes(schema)) return false
-  if (BYTES.has(format) || contentEncoding !== undefined || contentMediaType !== undefined) return true
+  if (BYTES.has(format) || contentEncoding !== undefined || contentMediaType !== undefined)
+    {return true}
   const target = components?.schemas?.[refSchemaName(schema) ?? '']
   const parts = [target ? [target] : [], oneOf, anyOf, allOf].flat()
   return parts.some((part) => isBytes(part, components, [...seen, schema]))

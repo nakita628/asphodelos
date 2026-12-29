@@ -253,11 +253,7 @@ function paramsTs(
 
 const VALIDATION_ERROR_TS = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
 
-function makeResponseTs(
-  operation: Operation,
-  method: string,
-  components: OpenAPI['components'],
-) {
+function makeResponseTs(operation: Operation, method: string, components: OpenAPI['components']) {
   const schemaOf = ({ status, resp }: { readonly status: string; readonly resp: Responses }) =>
     responseSchema(resolveResponse(resp, components)?.content, {
       components,
@@ -281,11 +277,7 @@ function makeResponseTs(
   return `{ ${entries.join('; ')} }`
 }
 
-function makeOperationTs(
-  operation: Operation,
-  method: string,
-  components: OpenAPI['components'],
-) {
+function makeOperationTs(operation: Operation, method: string, components: OpenAPI['components']) {
   const params = operation.parameters ?? []
   const body = requestBodyTs(operation.requestBody, components)
   const pathParams = paramsTs(params, 'path', components)
