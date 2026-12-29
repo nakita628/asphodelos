@@ -41,17 +41,20 @@ describe('notType', () => {
 
     // Elysia would convert the value for the `not` as well, and fail where it does not fit.
     it.each<[string, Schema, string]>([
-      ['an integer', { type: 'integer' }, 't.Number({multipleOf:1})'],
+      ['an integer', { type: 'integer', maximum: 9 }, 't.Number({maximum:9,multipleOf:1})'],
       ['a date', { type: 'string', format: 'date' }, 't.String({format:"date"})'],
       [
         'what is inside',
-        { type: 'array', items: { oneOf: [{ type: 'integer', multipleOf: 3 }, { const: 'x' }] } },
-        't.Array(t.Union([t.Number({multipleOf:3}),t.Literal("x")]))',
+        {
+          type: 'array',
+          items: { oneOf: [{ type: 'integer', maximum: 9, multipleOf: 3 }, { const: 'x' }] },
+        },
+        't.Array(t.Union([t.Number({maximum:9,multipleOf:3}),t.Literal("x")]))',
       ],
       [
         'the values of a map',
-        { type: 'object', additionalProperties: { type: 'integer' } },
-        't.Record(t.String(),t.Number({multipleOf:1}))',
+        { type: 'object', additionalProperties: { type: 'integer', maximum: 9 } },
+        't.Record(t.String(),t.Number({maximum:9,multipleOf:1}))',
       ],
     ])('converts nothing: %s', (_, not, code) => {
       expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
@@ -65,8 +68,11 @@ describe('notType', () => {
       expect(typebox({ type: 'string', minLength: 1, not: { const: 'x' } })).toBe(
         `t.Intersect([t.String({minLength:1}),${literal('"x"')}])`,
       )
-      expect(typebox({ type: 'integer', minimum: 1, not: { const: 5 } })).toBe(
-        `t.Intersect([t.Number({minimum:1,multipleOf:1}),${literal('5')}])`,
+      expect(typebox({ type: 'integer', format: 'int32', not: { const: 5 } })).toBe(
+        `t.Intersect([t.Number({minimum:-2147483648,maximum:2147483647,multipleOf:1}),${literal('5')}])`,
+      )
+      expect(typebox({ type: ['integer', 'string'], maximum: 9, not: { const: 5 } })).toBe(
+        `t.Intersect([t.Union([t.Integer({maximum:9}),t.String()]),${literal('5')}])`,
       )
     })
 
