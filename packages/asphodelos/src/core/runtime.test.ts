@@ -1165,6 +1165,34 @@ const STATUS_RANGE_DOCUMENT = {
   },
 } satisfies OpenAPI
 
+describe('request body media type', () => {
+  const item = { type: 'object', required: ['title'], properties: { title: { type: 'string' } } }
+  const keys = ['application/json', 'application/JSON', 'application/json; charset=utf-8']
+  const built = generateOnce({
+    openapi: '3.1.0',
+    info: { title: 'items', version: '1.0.0' },
+    paths: Object.fromEntries(
+      keys.map((key, index) => [
+        `/items/${index}`,
+        {
+          post: {
+            operationId: `addItem${index}`,
+            requestBody: { required: true, content: { [key]: { schema: item } } },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      ]),
+    ),
+  } as unknown as OpenAPI)
+
+  it.each(keys)('checks a body declared as %s', async (key) => {
+    const app = await (await built()).mount('items')
+    const send = (body: unknown) => app.handle(jsonRequest(`/items/${keys.indexOf(key)}`, body))
+    expect((await send({})).status).toBe(422)
+    expect((await send({ title: 'x' })).status).toBe(200)
+  })
+})
+
 describe('response status range', () => {
   const built = generateOnce(STATUS_RANGE_DOCUMENT)
 

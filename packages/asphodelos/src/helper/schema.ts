@@ -10,7 +10,7 @@ import type {
   Type,
 } from '../openapi/index.js'
 import { VENDOR_EXT_KEYS } from '../openapi/vendor-ext.js'
-import { pascalCase } from '../utils/index.js'
+import { filterDefined, pascalCase } from '../utils/index.js'
 
 function pickVendorExtensions(source: { readonly [k: string]: unknown } | undefined): {
   readonly [K in (typeof VENDOR_EXT_KEYS)[number]]?: string
@@ -35,16 +35,6 @@ export function isIgnoredParameter(p: { readonly in?: string; readonly name?: st
     typeof p.name === 'string' &&
     ['accept', 'content-type', 'authorization'].includes(p.name.toLowerCase())
   )
-}
-
-export function jsonSchema(
-  content:
-    | {
-        readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
-      }
-    | undefined,
-) {
-  return content?.['application/json']?.schema
 }
 
 /** A media type without its parameters, in lower case: `application/json; charset=utf-8` → `application/json`. */
@@ -96,19 +86,37 @@ const BODY_MEDIA_PRIORITY = [
   'application/octet-stream',
 ] as const
 
-function pickBodyMedia(
+/**
+ * The entry of a request body that is read, with its media type: the best of those that declare a
+ * schema. A key is compared without its parameters. The plain `application/json` goes before
+ * `application/json; charset=utf-8`, and without it a body can be either of two versions,
+ * `application/json;version=1` and `application/json;version=2`.
+ */
+export function pickBodyMedia(
   content:
     | {
         readonly [k: string]: { readonly schema?: Schema; readonly $ref?: string } | undefined
       }
     | undefined,
 ) {
-  if (!content) return undefined
-  for (const m of BODY_MEDIA_PRIORITY) {
-    const entry = content[m]
-    if (entry?.schema) return { mediaType: m, schema: entry.schema }
+  for (const mediaType of BODY_MEDIA_PRIORITY) {
+    const keys = Object.keys(content ?? {}).filter((key) => mediaEssence(key) === mediaType)
+    const written = keys.flatMap((key) => content?.[key] ?? []).filter(({ schema }) => schema)
+    const plain = content?.[mediaType]
+    const media = plain?.schema ? plain : written[0]
+    if (!media?.schema) continue
+    const versions = new Map(written.map(({ schema }) => [JSON.stringify(schema), schema]))
+    const anyOf = filterDefined([...versions.values()])
+    const schema = media === plain || anyOf.length < 2 ? media.schema : { anyOf }
+    return { mediaType, media, schema }
   }
   return undefined
+}
+
+/** The schema of the JSON content of a request body. */
+export function jsonSchema(content: Parameters<typeof pickBodyMedia>[0]) {
+  const picked = pickBodyMedia(content)
+  return picked?.mediaType === 'application/json' ? picked.schema : undefined
 }
 
 /** The name of the component a schema refers to, `null` when it refers to none. */
@@ -207,8 +215,7 @@ export function bodyInfo(operation: Operation, components?: Components) {
   const component = ref && isForm ? components?.schemas?.[ref] : undefined
   if (ref && !component) return { ref }
   const schema = isForm ? inlinePropertyRefs(component ?? picked.schema, components) : picked.schema
-  const media = body.content?.[mediaType]
-  const mediaExt = media && !isReference(media) ? pickVendorExtensions(media) : {}
+  const mediaExt = isReference(picked.media) ? {} : pickVendorExtensions(picked.media)
   const bodyExt = pickVendorExtensions(body)
   const schemaExt = pickVendorExtensions(schema)
   const inline: Schema = {
