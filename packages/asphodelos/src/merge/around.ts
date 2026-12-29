@@ -131,18 +131,17 @@ export function doneAround(self: File, project: Project): Doing {
   const key = moduleOf(self.path)
   const { guards, reads, importers, bases } = everyoneIn(project)
   const holding = closure([key], (one) => (importers.get(one) ?? []).map((other) => other.key))
-  const checked = [...guards].flatMap(([one, { checked: all, passed }]) => {
-    if (one === key) return []
-    return [...holding.has(one) || bases.has(one) ? all : passed]
-  })
   // Any guard of the file itself may have the names of its parameters.
   const own = guardsIn(self, project)
   const isNaming = own.checked.has('params') || own.checked.has('*')
-  const others = [...reads].filter(([one]) => one !== key).flatMap(([, those]) => those)
-  return {
-    checked: new Set([...checked, ...(isNaming ? ['params'] : [])]),
-    reads: new Set([...readIn(self, own, project), ...others]),
+  const checked = new Set(isNaming ? ['params'] : [])
+  const read = new Set(readIn(self, own, project))
+  for (const [one, { checked: all, passed }] of guards) {
+    if (one === key) continue
+    for (const part of holding.has(one) || bases.has(one) ? all : passed) checked.add(part)
+    for (const part of reads.get(one) ?? []) read.add(part)
   }
+  return { checked, reads: read }
 }
 
 /** What the guards around a route in its file and in front of it check of a request. */
