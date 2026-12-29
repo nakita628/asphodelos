@@ -8,6 +8,7 @@ import {
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
+  readParams,
   renameOperationParams,
   routedPaths,
 } from './path-params.js'
@@ -219,6 +220,23 @@ describe('isElysiaRoutePath', () => {
   })
 })
 
+describe('readParams', () => {
+  it.each<[string, readonly string[], readonly string[], boolean]>([
+    ['/projects/{project}/documents:search', ['project'], ['search'], true],
+    ['/logs:raw/files:v1.run', [], ['raw', 'v1.run'], true],
+    // No name that the code Elysia compiles from the model can have.
+    ['/logs:by:name/files:raw?beta/items:toString', [], [], true],
+    ['/users/{id:int}/{page}', ['page'], [], true],
+    ['/keys/{name}/versions:name', ['name'], [], true],
+    ['/v{version}/users/:id', ['version', 'id'], [], false],
+    ['/users/{id?}', [], [], true],
+    ['/users/{user-id?}', [], [], true],
+    ['/files/{bucket}/*', ['bucket'], [], true],
+  ])('tells the parameters of %s from its static text', (key, names, texts, isOpen) => {
+    expect(readParams(key)).toStrictEqual({ names: [...names], texts: [...texts], isOpen })
+  })
+})
+
 // Elysia reads `/documents:search` as `/documents` with the parameter `search` after it, and takes one
 // name for a place in the routes of a method.
 describe('colonProblems', () => {
@@ -247,7 +265,7 @@ describe('colonProblems', () => {
   it.each<[string, { readonly [path: string]: readonly string[] }]>([
     ['one path', { '/documents:search': ['get'] }],
     ['two methods', { '/documents:search': ['get'], '/documents:batchWrite': ['post'] }],
-    ['one text', { '/documents:search': ['get'], '/documents:search/{id}': ['get'] }],
+    ['one text', { '/documents:search': ['get'], '/documents:search/pages': ['get'] }],
     ['a parameter of that name', { '/users/:id': ['get'], '/users/{id}/posts': ['get'] }],
     ['an optional one', { '/users/:id?': ['get'], '/users/{id}/posts': ['get'] }],
     ['no colon', { '/users/{user id}': ['get'], '/v{version}/items': ['get'] }],
@@ -277,6 +295,26 @@ describe('colonProblems', () => {
         '/reports:{method}',
         'has a colon before a path parameter in its segment, which Elysia reads as part of the parameter name',
       ],
+    ])
+  })
+
+  // Bun's own router fills in the parameters in order, and would hand the `id` over as `batch`. It
+  // matches no path with a text before a parameter in its segment, nor one with a wildcard.
+  it('names a path with a parameter after such a text', () => {
+    const reason =
+      "has 'batch' after a colon, which Elysia reads as a parameter, and cannot route before a path parameter"
+    expect(
+      problems({
+        '/documents:batch/{id}': ['get'],
+        '/users/{id}/documents:batch/pages/:page': ['get'],
+        '/items:batch/v{version}': ['get'],
+        '/v{version}/items:batch/{id}': ['get'],
+        '/files:raw/{bucket}/*': ['get'],
+        '/users/:id/files/{file}': ['get'],
+      }),
+    ).toStrictEqual([
+      ['/documents:batch/{id}', reason],
+      ['/users/{id}/documents:batch/pages/:page', reason],
     ])
   })
 

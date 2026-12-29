@@ -19,7 +19,8 @@ const SPOKEN = new Map<string, Type>([
 
 function typeOf(schema: Schema) {
   const said = Object.entries(schema).filter(isAssertion)
-  return schemaType(schema) ?? said.map(([key]) => SPOKEN.get(key)).find((type) => type)
+  const [spoken] = said.flatMap(([key]) => SPOKEN.get(key) ?? [])
+  return schemaType(schema) ?? spoken
 }
 
 /** `schema` with every schema in it as a `not` checks it. */
@@ -52,7 +53,8 @@ function checked(schema: Schema): Schema {
   if (not) return isAsserting(others) ? checked({ allOf: [others, { not }] }) : schema
   const inside = eachChecked(schema)
   const type = typeOf(schema)
-  const isEither = schema.oneOf ?? schema.anyOf ?? schema.allOf ?? isTypeArray(schema.type)
+  const lists = [schema.oneOf, schema.anyOf, schema.allOf]
+  const isEither = isTypeArray(schema.type) || lists.some((list) => list !== undefined)
   if (isEither || type === undefined) return inside
   const { multipleOf = 1 } = schema
   if (type === 'integer' && Number.isInteger(multipleOf)) {

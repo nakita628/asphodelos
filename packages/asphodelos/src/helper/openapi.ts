@@ -19,6 +19,7 @@ import {
   isElysiaRoutePath,
   isTreatyPath,
   normalizePath,
+  readParams,
   renameOperationParams,
   warnLeftOut,
 } from './path-params.js'
@@ -318,6 +319,36 @@ export function expandStatusRanges<T extends { readonly status: string }>(
 }
 
 /**
+ * The path parameters of an operation. Elysia closes the model, and refuses every request to a route
+ * whose path has a parameter that it lacks. So it stays open where the document does not declare
+ * them all, and one that is always there is a string. What Elysia reads in static text can be
+ * nothing but this text, or empty where Bun's own router has matched the path:
+ * `/documents:batchGet` is a request to `/documents:search` as well.
+ */
+function pathParams(path: string, { parameters = [] }: Operation, components?: Components) {
+  const declared = makeParamsSchema(parameters, 'path', components)
+  const { properties = {}, required = [] } = declared?.schema ?? {}
+  const { names, texts, isOpen } = readParams(path)
+  const isMissing = (name: string) => !Object.hasOwn(properties, name)
+  const missing = names.filter(isMissing)
+  // Without a model Elysia takes every parameter as it is.
+  if (declared ? missing.length === 0 && !isOpen : texts.length === 0) return declared
+  const strings = missing.map((name): [string, Schema] => [name, { type: 'string' }])
+  const literals = texts
+    .filter(isMissing)
+    // Not an `enum`: Elysia gives one a default, and compiles code for the defaults then.
+    .map((name): [string, Schema] => [name, { anyOf: [{ const: '' }, { const: `:${name}` }] }])
+  const schema: Schema = {
+    type: 'object',
+    ...declared?.schema,
+    properties: { ...properties, ...Object.fromEntries([...strings, ...literals]) },
+    required: [...required, ...missing],
+    additionalProperties: {},
+  }
+  return { ...declared, schema }
+}
+
+/**
  * Exported for its unit tests; nothing outside this module imports it.
  *
  * @internal
@@ -330,7 +361,7 @@ export function makeRoute(
 ) {
   const operationId = resolveOperationId(operation, method, path)
   const tags = operation.tags ?? []
-  const params = makeParamsSchema(operation.parameters ?? [], 'path', components)
+  const params = pathParams(path, operation, components)
   const query = makeParamsSchema(operation.parameters ?? [], 'query', components)
   const headers = makeParamsSchema(operation.parameters ?? [], 'header', components)
   const cookie = makeParamsSchema(operation.parameters ?? [], 'cookie', components)

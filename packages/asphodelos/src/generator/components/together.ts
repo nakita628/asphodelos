@@ -248,13 +248,16 @@ function isScalar(part: Schema) {
   return !isUnion(part) && !types.some((type) => type === 'object' || type === 'array')
 }
 
+function isList(part: Schema) {
+  return typesOf(part)?.includes('array') === true
+}
+
 /** Whether the members cannot be intersected; scalars without a component never needed to be. */
 function isRefused(members: readonly Member[]) {
   const isInline = members.every(
     (member) => member.schema.$ref === undefined && isEvery(member, isScalar),
   )
   // TypeBox makes an object of a list in an intersection where anything in the value is converted.
-  const isList = (part: Schema) => typesOf(part)?.includes('array') === true
   const isBesideNot = members.some((member) => isSome(member, ({ not }) => not !== undefined))
   return members.some(
     (member) =>
@@ -737,9 +740,9 @@ function visitNested(
     context.warnings.add('[asphodelos] a not is left out with it, as it would refuse more then')
     return []
   })
-  const isSame =
+  const isAsWritten =
     entries.length === keys.length && entries.every(([key, member]) => member === node[key])
-  return isSame ? node : Object.fromEntries(entries)
+  return isAsWritten ? node : Object.fromEntries(entries)
 }
 
 /**
