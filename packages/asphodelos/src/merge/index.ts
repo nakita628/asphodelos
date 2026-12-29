@@ -18,51 +18,56 @@ function importedNames(source: Source, declaration: ImportDeclaration) {
 }
 
 /**
+ * An import that only the existing file has, without the names that the generated file now takes from
+ * another module; nothing where none is left.
+ */
+function unclaimed(source: Source, declaration: ImportDeclaration, claimed: ReadonlySet<string>) {
+  const { specifiers, importKind } = declaration
+  const named = specifiers.filter((specifier) => specifier.type === 'ImportSpecifier')
+  const def = specifiers.find((specifier) => specifier.type === 'ImportDefaultSpecifier')
+  const ns = specifiers.find((specifier) => specifier.type === 'ImportNamespaceSpecifier')
+  const survivingNamed = named.filter(
+    (specifier) => !claimed.has(textOf(source.code, specifier.imported)),
+  )
+  const defClaimed = def ? claimed.has(def.local.name) : false
+  const nsClaimed = ns ? claimed.has(ns.local.name) : false
+  if (survivingNamed.length === named.length && !defClaimed && !nsClaimed) {
+    return [textOf(source.code, declaration)]
+  }
+  const clauseParts = [
+    def && !defClaimed ? def.local.name : '',
+    ns && !nsClaimed ? `* as ${ns.local.name}` : '',
+    survivingNamed.length > 0
+      ? `{${survivingNamed.map((specifier) => textOf(source.code, specifier)).join(',')}}`
+      : '',
+  ].filter(Boolean)
+  if (clauseParts.length === 0) return []
+  const keyword = importKind === 'type' ? 'import type' : 'import'
+  return [`${keyword} ${clauseParts.join(',')} from '${declaration.source.value}'`]
+}
+
+/**
  * The import block of the merged file: every import of the generated file, then every import only
- * the existing file has, in that order. The existing file's import wins for a module both import,
- * and an existing import whose names the generated file now takes from another module is pruned
- * of those names, or dropped when nothing is left.
+ * the existing file has, in that order. The existing file's imports win for a module both import,
+ * all that it has of it, and an existing import whose names the generated file now takes from
+ * another module is pruned of those names, or dropped when nothing is left.
  */
 function mergeImports(existing: Source, generated: Source) {
   const generatedImports = generated.program.body.filter(isImport)
-  const claimedByGenerated = new Set(
+  const existingImports = existing.program.body.filter(isImport)
+  const claimed = new Set(
     generatedImports.flatMap((declaration) => importedNames(generated, declaration)),
   )
-  const importBySpec = new Map<string, string>()
-  for (const declaration of generatedImports) {
-    importBySpec.set(declaration.source.value, textOf(generated.code, declaration))
-  }
-  for (const declaration of existing.program.body.filter(isImport)) {
-    const spec = declaration.source.value
-    const text = textOf(existing.code, declaration)
-    if (importBySpec.has(spec)) {
-      importBySpec.set(spec, text)
-      continue
-    }
-    const specifiers = declaration.specifiers
-    const named = specifiers.filter((specifier) => specifier.type === 'ImportSpecifier')
-    const def = specifiers.find((specifier) => specifier.type === 'ImportDefaultSpecifier')
-    const ns = specifiers.find((specifier) => specifier.type === 'ImportNamespaceSpecifier')
-    const survivingNamed = named.filter(
-      (specifier) => !claimedByGenerated.has(textOf(existing.code, specifier.imported)),
-    )
-    const defClaimed = def ? claimedByGenerated.has(def.local.name) : false
-    const nsClaimed = ns ? claimedByGenerated.has(ns.local.name) : false
-    if (survivingNamed.length === named.length && !defClaimed && !nsClaimed) {
-      importBySpec.set(spec, text)
-      continue
-    }
-    const clauseParts = [
-      def && !defClaimed ? def.local.name : '',
-      ns && !nsClaimed ? `* as ${ns.local.name}` : '',
-      survivingNamed.length > 0
-        ? `{${survivingNamed.map((specifier) => textOf(existing.code, specifier)).join(',')}}`
-        : '',
-    ].filter(Boolean)
-    if (clauseParts.length === 0) continue
-    importBySpec.set(spec, `import ${clauseParts.join(',')} from '${spec}'`)
-  }
-  return [...importBySpec.values()]
+  const generatedSpecs = new Set(generatedImports.map(({ source }) => source.value))
+  const fromGenerated = generatedImports.flatMap((declaration) => {
+    const own = existingImports.filter(({ source }) => source.value === declaration.source.value)
+    if (own.length === 0) return [textOf(generated.code, declaration)]
+    return own.map((one) => textOf(existing.code, one))
+  })
+  const fromExistingOnly = existingImports
+    .filter(({ source }) => !generatedSpecs.has(source.value))
+    .flatMap((declaration) => unclaimed(existing, declaration, claimed))
+  return [...new Set([...fromGenerated, ...fromExistingOnly])]
 }
 
 /** Every top-level statement that is not an import, with its key and its text. */

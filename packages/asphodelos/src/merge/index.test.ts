@@ -38,6 +38,27 @@ describe('mergeSource — imports', () => {
     ).toBe(`import { a, b } from "shared"\n\nconst z = 1\n`)
   })
 
+  it.each<[string, string, string]>([
+    [
+      'the generated file imports too',
+      "import { Elysia } from 'elysia'",
+      "import { t } from 'elysia'",
+    ],
+    [
+      'only the existing file imports',
+      "import { a } from './own'",
+      "import { b as c } from './own'",
+    ],
+    ['it imports a type from', "import { a } from './own'", "import type { B } from './own'"],
+  ])('keeps both existing imports of a module that %s', (_, first, second) => {
+    const existing = `${first}\nimport { x } from './x'\n${second}\n\nconst z = 1\n`
+    const generated = "import { Elysia } from 'elysia'\nconst z = 2\n"
+    const merged = mergeSource(existing, generated)
+    expect(merged).toContain(`${first}\n`)
+    expect(merged).toContain(`${second}\n`)
+    expect(mergeSource(merged, generated)).toBe(merged)
+  })
+
   it('drops a stale existing named import when generated imports the same name from a different spec', () => {
     expect(
       mergeSource(
@@ -55,6 +76,17 @@ describe('mergeSource — imports', () => {
       ),
     ).toBe(
       `import { Pet } from "../components/schemas"\nimport {helper} from '../components'\n\nconst z = 1\n`,
+    )
+  })
+
+  it('keeps a pruned type import one of types', () => {
+    expect(
+      mergeSource(
+        `import type { Pet, Owner } from "../types"\nconst z = 1\n`,
+        `import { Pet } from "../components"\nconst z = 2\n`,
+      ),
+    ).toBe(
+      `import { Pet } from "../components"\nimport type {Owner} from '../types'\n\nconst z = 1\n`,
     )
   })
 })
