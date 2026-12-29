@@ -796,7 +796,9 @@ Create the app with `new Elysia({ normalize: false })` to have such a key reject
 A `oneOf` is generated as `t.Union`, as an `anyOf` is, so a value is not refused for matching more
 than one of its branches. A check for exactly one would refuse valid values: by default the
 undeclared keys that set two objects apart are gone before it runs, and `t.Integer()` reads a string
-of digits that `t.String()` takes too.
+of digits that `t.String()` takes too. In a parameter or a form field, the first branch that accepts
+the text gives the value: for `oneOf: [{ type: integer, maximum: 10 }, { type: string }]`, `7` is a
+number and `42` a string.
 
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.

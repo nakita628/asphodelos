@@ -6,6 +6,7 @@ import { describe, expect, it } from 'bun:test'
 
 import { assertType } from '../types/assert.js'
 import type { Equal, HasKey } from '../types/assert.js'
+import type { CombinatorsModel } from './__generated__/modules/combinators/model.js'
 import type { ContentModel } from './__generated__/modules/content/model.js'
 import type { DefaultsModel } from './__generated__/modules/defaults/model.js'
 import type { InheritedModel } from './__generated__/modules/inherited/model.js'
@@ -20,6 +21,7 @@ import type { TextModel } from './__generated__/modules/text/model.js'
 
 type Params = ParamsModel['queryParamsQuery']
 type Literals = LiteralsModel['queryLiteralsQuery']
+type Combinators = CombinatorsModel['queryCombinatorsQuery']
 type Optional = OptionalModel['queryOptionalQuery']
 type Defaults = DefaultsModel['queryDefaultsQuery']
 type Required = RequiredModel['queryRequiredQuery']
@@ -58,6 +60,12 @@ describe('query parameter types', () => {
     assertType<Equal<Literals['senum_arr'], ('asc' | 'desc')[] | undefined>>(true)
     assertType<Equal<Literals['sconst'], 'fixed' | undefined>>(true)
     assertType<Equal<Literals['numericsenum'], '1' | '02' | 'true' | undefined>>(true)
+    expect(true).toBe(true)
+  })
+
+  it('types a union as its branches', () => {
+    assertType<Equal<Combinators['ranges'], number | undefined>>(true)
+    assertType<Equal<Combinators['number_or_name'], string | number | undefined>>(true)
     expect(true).toBe(true)
   })
 

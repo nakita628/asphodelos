@@ -255,6 +255,17 @@ paths:
             schema: { oneOf: [{ type: integer }, { type: string, enum: [all] }] },
           }
         - { name: anyof, in: query, schema: { anyOf: [{ type: integer }, { type: boolean }] } }
+        # Either branch reads a number, and only one of them accepts it.
+        - {
+            name: ranges,
+            in: query,
+            schema: { oneOf: [{ type: number, maximum: 1 }, { type: number, minimum: 10 }] },
+          }
+        - {
+            name: number_or_name,
+            in: query,
+            schema: { oneOf: [{ type: integer, maximum: 10 }, { type: string }] },
+          }
         - { name: trim, in: query, schema: { type: string, x-trim: true } }
         - { name: lower, in: query, schema: { type: string, x-toLowerCase: true } }
         - {

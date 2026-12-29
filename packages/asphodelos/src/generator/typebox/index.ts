@@ -1,7 +1,7 @@
 import { isTypeArray } from '../../guard/index.js'
 import { schemaType } from '../../helper/schema.js'
 import { brand, commonOpts, errorCallback, options, readonly, wrap } from '../../helper/typebox.js'
-import type { Schema } from '../../openapi/index.js'
+import type { Schema, Type } from '../../openapi/index.js'
 import { filterDefined } from '../../utils/index.js'
 import {
   _enum,
@@ -52,7 +52,7 @@ export type TypeboxCtx = {
 }
 
 /** Whether the value this schema describes reaches Elysia as text. */
-function isTextInput(context: TypeboxCtx) {
+export function isTextInput(context: TypeboxCtx) {
   return context.text === true
 }
 
@@ -88,6 +88,11 @@ function readLiteralsFromText(expr: string, values: readonly unknown[], context:
   return `t.Transform(t.Union([${asText},${expr}])).Decode((v):${type}=>(typeof v==='string'?JSON.parse(v):v)).Encode((v)=>v)`
 }
 
+/** `schema` as one of the types it lists; `null` among them goes around the union of those. */
+function ofType(schema: Schema, type: Type): Schema {
+  return { ...schema, type, nullable: undefined }
+}
+
 export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   const enabled = schema['x-readonly'] === true
   const rawTransform = schema['x-transform']
@@ -99,8 +104,12 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   // so the reference left here is an object, which never reads the word `null`.
   if (schema.$ref) return wrap(ref(schema), schema, context)
   if (schema.allOf) return readonly(wrap(intersect(schema.allOf, schema), schema, context), enabled)
-  if (schema.oneOf) return readonly(wrap(union(schema.oneOf, schema), schema, context), enabled)
-  if (schema.anyOf) return readonly(wrap(union(schema.anyOf, schema), schema, context), enabled)
+  if (schema.oneOf) {
+    return readonly(wrap(union(schema.oneOf, schema, context), schema, context), enabled)
+  }
+  if (schema.anyOf) {
+    return readonly(wrap(union(schema.anyOf, schema, context), schema, context), enabled)
+  }
   if (schema.not) return readonly(wrap(notType(schema.not, schema), schema, context), enabled)
   if (schema.enum) {
     const literal = readLiteralsFromText(_enum(schema), schema.enum, context)
@@ -127,10 +136,8 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   // that apply to it; `null` among them is added by `wrap`, as it is for a single type.
   const listed = isTypeArray(schema.type) ? schema.type.filter((kind) => kind !== 'null') : []
   if (listed.length > 1) {
-    const members = listed.map((kind) =>
-      typebox({ ...schema, type: kind, nullable: undefined }, context),
-    )
-    return readonly(wrap(`t.Union([${members.join(',')}])`, schema, context), enabled)
+    const members = listed.map((type) => ofType(schema, type))
+    return readonly(wrap(union(members, undefined, context), schema, context), enabled)
   }
   // Bound to a const so TypeScript can see the switch below is exhaustive over `Type`.
   const primary = schemaType(schema)

@@ -82,6 +82,13 @@ describe('urlencoded: every kind of field is read from text', () => {
     ['either', 'x', { valueType: 'string', valueText: 'x' }],
     // What the integer member does not read, the string member takes.
     ['either', '1.5', { valueType: 'string', valueText: '1.5' }],
+    // Each branch of a union reads the text as a field of its own would.
+    ['percent', '12.5', { valueType: 'number', valueText: '12.5' }],
+    ['percent', '', { valueType: 'string', valueText: '' }],
+    ['level_or_all', '2', { valueType: 'number', valueText: '2' }],
+    ['level_or_all', 'true', { valueType: 'boolean', valueText: 'true' }],
+    ['ranges', '0', { valueType: 'number', valueText: '0' }],
+    ['ranges', '12', { valueType: 'number', valueText: '12' }],
   ])('%s reads %s', async (name, value, echo) => {
     const { status, body } = await post('/urlencoded', `${name}=${value}`, URLENCODED)
     expect(status).toBe(200)

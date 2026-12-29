@@ -43,6 +43,9 @@ paths:
                 maybe: { type: [integer, 'null'] }
                 label: { type: [string, 'null'] }
                 either: { type: [integer, string] }
+                percent: { anyOf: [{ type: number }, { type: string, enum: [''] }] }
+                level_or_all: { oneOf: [{ type: integer, enum: [1, 2] }, { type: boolean }] }
+                ranges: { oneOf: [{ type: number, maximum: 1 }, { type: number, minimum: 10 }] }
       responses:
         '200': { description: OK }
   /multipart:

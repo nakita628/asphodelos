@@ -103,6 +103,24 @@ describe('modelFile', () => {
     ).toContain(`import {Value} from '@sinclair/typebox/value'`)
   })
 
+  it('imports what a union needs whose branches read a text in turn', () => {
+    const q: Schema = {
+      oneOf: [
+        { type: 'number', maximum: 1 },
+        { type: 'number', minimum: 9 },
+      ],
+    }
+    const schema: Schema = { type: 'object', properties: { q } }
+    const context = { parameterLocation: 'query' } as const
+    const file = modelFile('items', [{ name: 'listQuery', schema, context }])
+    expect(file).toContain(`import {t,ValidationError,type UnwrapSchema} from 'elysia'`)
+    expect(file).toContain(`import {Value} from '@sinclair/typebox/value'`)
+    // A JSON body needs neither.
+    const body = modelFile('items', [{ name: 'itemBody', schema }])
+    expect(body).toContain(`import {t,type UnwrapSchema} from 'elysia'`)
+    expect(body).not.toContain('Value}')
+  })
+
   it('imports Value when a schema checks another with it', () => {
     const schema: Schema = {
       type: 'object',
