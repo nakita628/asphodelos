@@ -769,8 +769,17 @@ describes a component (its title, description, examples and `x-error-message`) s
 component when another schema adds properties to it. Keys that the object does not declare are
 removed, as from any object, also where it is nested in another one. An object that extends a map
 takes the keys of the map, but its static type names only the declared properties, as that of any
-object with `additionalProperties` does. A union an `allOf` lists stays in an intersection with the
-rest.
+object with `additionalProperties` does.
+
+A `oneOf` or an `anyOf` among the members stays in an intersection with the rest,
+`t.Intersect([BaseSchema, t.Union([OpenedSchema, ClosedSchema])], { elysiaMeta: 'Intersect' })`.
+Where the objects in it declare different properties, the meta type keeps Elysia from closing each
+of them at the top of a body or a response, as one would refuse the properties of another. Such a
+value keeps the keys that no member declares, which Elysia removes from an object, and a date that
+only some of the branches declare stays a string. With `normalize: 'typebox'`, and in a response
+with `aot: false`, TypeBox cleans the value instead, and keeps of the union only what the first
+branch to accept the value declares. Elysia reads no such value from the text of a query or a header
+parameter, so a request that sends one gets a 422.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

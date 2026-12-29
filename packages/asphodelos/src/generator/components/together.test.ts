@@ -24,6 +24,9 @@ const DOG: Schema = {
 }
 const TAGGED: Schema = { type: 'object', properties: { tag: { type: 'string' } } }
 
+/** What an intersection has whose objects Elysia must not close. */
+const OPEN = { elysiaMeta: 'Intersect' } as const
+
 /** What a schema of the document becomes, and what is reported on the way. */
 function apply(schema: Schema, schemas: { readonly [name: string]: Schema } = {}) {
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
@@ -480,7 +483,7 @@ describe('applyTogether', () => {
     const literal: Schema = { type: 'object', const: { size: 1 } }
     const small: Schema = { type: 'object', properties: { size: { type: 'number', maximum: 0 } } }
     const allOf = [literal, small]
-    expect(apply({ allOf })).toStrictEqual({ schema: { allOf }, warnings: [] })
+    expect(apply({ allOf })).toStrictEqual({ schema: { allOf, ...OPEN }, warnings: [] })
   })
 
   it('stays an intersection where a property would be a copy of the object it is in', () => {
@@ -522,7 +525,7 @@ describe('applyTogether', () => {
     const { schema, warnings } = apply(object({ text: { type: 'string' }, author }), {
       User: object({ pinned: { ...to('It'), required: ['text'] } }),
     })
-    expect(schema?.properties?.author).toStrictEqual(author)
+    expect(schema?.properties?.author).toStrictEqual({ ...author, ...OPEN })
     expect(warnings).toStrictEqual([])
   })
 
@@ -538,7 +541,7 @@ describe('applyTogether', () => {
         Base: object({ customer: { ...to('Customer'), required: ['address'] } }),
       },
     )
-    expect(schema).toStrictEqual({ allOf })
+    expect(schema).toStrictEqual({ allOf, ...OPEN })
     expect(warnings).toStrictEqual([])
   })
 
@@ -624,8 +627,28 @@ describe('applyTogether', () => {
         },
         union,
       ],
+      ...OPEN,
     })
     expect(warnings).toStrictEqual([])
+  })
+
+  // At the top of a body or a response Elysia closes each object, which refuses what another
+  // declares then. The schema says so for `t.Intersect` to keep them open.
+  it.each<[string, readonly Schema[], boolean]>([
+    ['a branch declares more', [to('Pet'), { oneOf: [TAGGED, to('Owner')] }], true],
+    ['a branch is an object without any', [to('Pet'), { anyOf: [{ type: 'object' }] }], true],
+    ['a branch is a component with a union', [to('Pet'), { anyOf: [to('Kinds')] }], true],
+    ['a branch is a map', [to('Pet'), { anyOf: [{ additionalProperties: TAGGED }] }], true],
+    ['a branch cannot be read', [to('Pet'), { anyOf: [to('Owner/properties/pet')] }], true],
+    ['the branches only require', [to('Pet'), { anyOf: [{ required: ['born'] }] }], false],
+    ['they declare the same', [to('Pet'), { anyOf: [SCHEMAS.Pet ?? {}] }], false],
+    ['all are maps', [to('Tagged'), { anyOf: [{ additionalProperties: TAGGED }] }], false],
+    ['none is an object', [{ anyOf: [to('Count'), to('Name')] }, { oneOf: [to('Name')] }], false],
+  ])('marks an intersection with a union where %s', (_, allOf, isOpen) => {
+    const Kinds: Schema = { oneOf: [TAGGED, to('Kinds')] }
+    const Tagged: Schema = { type: 'object', additionalProperties: TAGGED }
+    const { schema } = apply({ allOf }, { Kinds, Tagged })
+    expect(schema).toEqual({ allOf, ...(isOpen ? OPEN : {}) })
   })
 
   it('keeps what a member with nothing to check says of the schema', () => {
@@ -962,7 +985,7 @@ describe('applyTogether', () => {
   ])('reports what an intersection does not check of a member that %s', (_, member, keyword) => {
     const listed: Schema = { allOf: [to('Pet'), member] }
     const { schema, warnings } = apply(listed)
-    expect(schema).toBe(listed)
+    expect(schema).toStrictEqual({ ...listed, ...OPEN })
     expect(warnings).toStrictEqual([
       `[asphodelos] ${keyword} written with Pet is left out: they cannot be generated as one schema`,
     ])
@@ -1018,7 +1041,7 @@ describe('applyTogether', () => {
       { allOf },
       { Id: { oneOf: [{ type: 'string' }, { type: 'integer' }] }, Kinds: { anyOf: [to('Pet')] } },
     )
-    expect(schema).toStrictEqual(allOf.length > 2 ? to('Id') : { allOf })
+    expect(schema).toStrictEqual(allOf.length > 2 ? to('Id') : { allOf, ...OPEN })
     expect(warnings).toStrictEqual([
       `[asphodelos] ${reported} is left out: they cannot be generated as one schema`,
     ])

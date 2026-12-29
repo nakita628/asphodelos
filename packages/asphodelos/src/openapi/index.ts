@@ -410,6 +410,11 @@ type ExternalDocs = {
 }
 
 export type Schema = {
+  /**
+   * No keyword of a document: `applyTogether` writes it beside an `allOf` whose objects Elysia must
+   * not close, and it is generated as the option of that name.
+   */
+  readonly elysiaMeta?: 'Intersect'
   readonly discriminator?: Discriminator
   readonly xml?: {
     readonly nodeType?: string

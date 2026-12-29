@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import type { Schema } from '../../../openapi/index.js'
 import { intersect } from './intersect.js'
 
 describe('intersect', () => {
@@ -7,6 +8,13 @@ describe('intersect', () => {
     expect(
       intersect([{ $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/B' }]),
     ).toBe('t.Intersect([ASchema,BSchema])')
+  })
+
+  it('says that Elysia must not close the objects where the document pass found so', () => {
+    const allOf: readonly Schema[] = [{ $ref: '#/components/schemas/A' }, { oneOf: [] }]
+    expect(intersect(allOf, { allOf, elysiaMeta: 'Intersect' })).toBe(
+      't.Intersect([ASchema,t.Never()],{elysiaMeta:"Intersect"})',
+    )
   })
 
   it('keeps t.Intersect for members that are objects or references', () => {

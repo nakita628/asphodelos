@@ -452,6 +452,57 @@ function noted(notes: readonly Member[]): Schema {
   return said
 }
 
+/** An object in an intersection. */
+type Shape = {
+  /** The properties it declares. */
+  readonly names: readonly string[]
+  /** Whether it takes properties of any name, as a map does. */
+  readonly isAny: boolean
+  /** Whether Elysia closes it. */
+  readonly isClosed: boolean
+}
+
+/**
+ * The objects in `list`, those among the branches of a union as well. What no generator reads is
+ * one that takes any value. `seen` are the components met before, which declare nothing new.
+ */
+function objectsIn(
+  list: readonly Schema[],
+  schemas: Context['schemas'],
+  seen = new Set<string>(),
+): readonly Shape[] {
+  return list.flatMap((schema) => {
+    const found = flatten(schema, schemas, { from: [], isNull: false }, new Map())
+    if (!found) return [{ names: [], isAny: true, isClosed: false }]
+    const parts = found.parts.filter(({ from }) => !from.some((name) => seen.has(name)))
+    for (const { from } of parts) for (const name of from) seen.add(name)
+    const written = parts.map((part) => part.schema)
+    // One that says what any other property is keeps that.
+    const others = written.map(({ additionalProperties = true }) => additionalProperties)
+    const isAny = others.some((other) => typeof other === 'object')
+    const isClosed = others.every((other) => other === true)
+    const isShown = written.some(
+      (part) => part.properties !== undefined || typesOf(part)?.includes('object') === true,
+    )
+    const own = isShown || isAny ? [{ names: found.names, isAny, isClosed }] : []
+    const branches = written.flatMap(({ oneOf = [], anyOf = [] }) => [oneOf, anyOf].flat())
+    return [own, objectsIn(branches, schemas, seen)].flat()
+  })
+}
+
+/**
+ * Whether Elysia would have one object of an intersection refuse what another declares: at the top
+ * of a body or a response it closes each of them.
+ */
+function isRefusing(list: readonly Schema[], { schemas }: Context) {
+  const objects = objectsIn(list, schemas)
+  const isAny = objects.some((object) => object.isAny)
+  const all = new Set(objects.flatMap(({ names }) => names))
+  return objects.some(
+    ({ names, isClosed }) => isClosed && (isAny || new Set(names).size < all.size),
+  )
+}
+
 /** Two declarations of a property, of which `unnamed` is what one object says of any other. */
 type Nested = { readonly unnamed: unknown }
 
@@ -634,7 +685,10 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
   if (joined && kept.length === 0) return alone(joined)
   const [only, ...more] = kept
   if (joined || !only || more.length > 0) {
-    const both = listing([...(joined ? [joined] : []), ...kept.map((member) => member.schema)])
+    const list = [...(joined ? [joined] : []), ...kept.map((member) => member.schema)]
+    const both = isRefusing(list, context)
+      ? { ...listing(list), elysiaMeta: 'Intersect' as const }
+      : listing(list)
     // Elysia fills in no default from inside an intersection.
     const fallback = isNested ? fallbackOf(members) : undefined
     return fallback === undefined ? both : { default: fallback, ...both }
