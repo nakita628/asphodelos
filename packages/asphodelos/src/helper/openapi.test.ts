@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 
 import type { OpenAPI, Operation } from '../openapi/index.js'
 import {
+  elysiaRouted,
   expandStatusRanges,
   HTTP_METHODS,
   inheritPathItemParameters,
@@ -13,6 +14,7 @@ import {
   treatyReachable,
   withoutExtensionKeys,
 } from './openapi.js'
+import { routedPaths } from './path-params.js'
 
 describe('resolveOperationId', () => {
   it('uses a non-empty string operationId verbatim', () => {
@@ -201,6 +203,21 @@ describe('operationsByResource', () => {
         '/Accounts/{AccountSid}/Calls.json',
         '/v{version}/items',
       ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  // Elysia cannot route `:user id`, which a URL escapes, so the name has to be that of the other path.
+  it('names a place by a path that is left out for a colon too', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const get = { get: { responses: { '204': { description: 'ok' } } } }
+    const paths = { '/crews/{user id}': get, '/crews/{userId}/documents:{method}': get }
+    const api = { openapi: '3.1.0', info: { title: 'T', version: '0' }, paths }
+    try {
+      const routed = [...operationsByResource(api).values()].flat().map(({ route }) => route.path)
+      expect(routed).toStrictEqual(['/crews/{userId}'])
+      expect(routedPaths(paths, elysiaRouted(api)).map(({ path }) => path)).toStrictEqual(routed)
     } finally {
       warn.mockRestore()
     }

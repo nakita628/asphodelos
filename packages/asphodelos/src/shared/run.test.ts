@@ -514,6 +514,111 @@ describe('makeJob — every job actually runs', () => {
   })
 })
 
+// Elysia reads a parameter from a colon to the end of its segment, so two paths that differ after
+// one put two names at one place, and an app with both routes does not start. Nor does one with a
+// single such path whose text a URL escapes.
+describe('makeJob — the paths Elysia cannot route', () => {
+  const responses = { '204': { description: 'OK' } }
+  const METHODS = {
+    openapi: '3.1.0',
+    info: { title: 'Custom methods', version: '1' },
+    paths: {
+      '/documents': { get: { operationId: 'listDocuments', responses } },
+      '/documents:batchGet': { get: { operationId: 'batchGetDocuments', responses } },
+      '/documents:search': { $ref: '#/components/pathItems/Search' },
+      '/documents:batchWrite': { post: { operationId: 'batchWriteDocuments', responses } },
+      '/beans:type=Cache': { get: { operationId: 'getCache', responses } },
+    },
+    webhooks: {
+      'document:created': { post: { operationId: 'documentCreated', responses } },
+      'document:deleted': { post: { operationId: 'documentDeleted', responses } },
+      'beans:type=Cache': { put: { operationId: 'cacheChanged', responses } },
+      archived: { post: { operationId: 'archived', responses } },
+    },
+    components: {
+      pathItems: { Search: { get: { operationId: 'searchDocuments', responses } } },
+    },
+  } as unknown as OpenAPI
+
+  it('leaves them out of every generated file, and the app starts with the others', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const run = await runJobs(
+        {
+          output: 'src/index.ts',
+          types: { output: 'src/types.ts' },
+          mock: { output: 'src/mock.ts' },
+          client: { output: 'src/client.ts', baseUrl: { env: 'API_URL', source: 'process.env' } },
+          eden: { output: 'src/eden.ts' },
+          swr: { output: 'src/swr.ts' },
+        },
+        undefined,
+        '.',
+        METHODS,
+      )
+      for (const file of ['src/index.ts', 'src/mock.ts']) {
+        const { app }: { readonly app: { handle: (request: Request) => Promise<Response> } } =
+          await import(path.join(run.dir, file))
+        const statusOf = async (method: string, url: string) =>
+          (await app.handle(new Request(`http://localhost${url}`, { method }))).status
+        expect(await statusOf('GET', '/documents:search')).toBe(404)
+        expect(await statusOf('GET', '/documents')).not.toBe(404)
+        expect(await statusOf('POST', '/documents:batchWrite')).not.toBe(404)
+      }
+      for (const file of ['src/types.ts', 'src/eden.ts', 'src/swr.ts']) {
+        expect(run.read(file)).toContain('documents:batchWrite')
+        expect(run.read(file)).not.toContain('documents:batchGet')
+        expect(run.read(file)).not.toContain('documents:search')
+        expect(run.read(file)).not.toContain('beans')
+      }
+      expect(run.read('src/modules/webhooks/index.ts')).toContain("'/webhooks/archived'")
+      expect(run.read('src/modules/webhooks/index.ts')).not.toContain('document:')
+      expect(run.read('src/modules/webhooks/index.ts')).not.toContain('beans')
+      const read = (name: string) =>
+        `has '${name}' after a colon, which Elysia reads as a parameter`
+      const escaped = `${read('type=Cache')}, and cannot route as a URL escapes it`
+      const beside = (name: string, other: string) =>
+        `${read(name)}, and cannot route beside '${other}'`
+      const warned = [
+        ['/beans:type=Cache', escaped],
+        ['/webhooks/beans:type=Cache', escaped],
+        ['/documents:batchGet', beside('batchGet', '/documents:search')],
+        ['/documents:search', beside('search', '/documents:batchGet')],
+        ['/webhooks/document:created', beside('created', '/webhooks/document:deleted')],
+        ['/webhooks/document:deleted', beside('deleted', '/webhooks/document:created')],
+      ].map(
+        ([left, reason]) =>
+          `[asphodelos] path '${left}' ${reason}; it is left out of the app, its types, the mock, the Eden wrappers and the hooks`,
+      )
+      // Once each, by whichever of the generators asks first.
+      expect(warn.mock.calls).toHaveLength(warned.length)
+      expect(new Set(warn.mock.calls.map(([message]) => message))).toStrictEqual(new Set(warned))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('still writes the app of a document whose every path is left out', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const run = await runJobs({ output: 'src/index.ts' }, undefined, '.', {
+        openapi: '3.1.0',
+        info: { title: 'Custom methods only', version: '1' },
+        paths: {
+          '/reports:batchGet': { get: { responses } },
+          '/reports:search': { get: { responses } },
+        },
+      })
+      expect(run.logs).toContain(
+        'Generated the app with no module, every operation being left out → src/',
+      )
+      expect(warn.mock.calls).toHaveLength(2)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
 // Keys that differ only in case share a pascal-cased name, and every generator names a schema by
 // its key. The second key is renamed once, over the whole document, so they all name it alike.
 // Treaty types a key named `subscribe` as its WebSocket, and a key spelled like a method the path

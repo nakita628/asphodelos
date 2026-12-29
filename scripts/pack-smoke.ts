@@ -205,14 +205,14 @@ const server = await createServer({
   server: { middlewareMode: true, ws: false },
   plugins: [asphodelosVite()],
 })
+// The files are written side by side, in any order.
+const areWritten = () => ['src/index.ts', 'src/client.ts', 'src/hooks.ts'].every(existsSync)
 const deadline = Date.now() + 60_000
-while (!existsSync('src/hooks.ts') && Date.now() < deadline) {
+while (!areWritten() && Date.now() < deadline) {
   await new Promise((resolve) => setTimeout(resolve, 100))
 }
 await server.close()
-if (!existsSync('src/index.ts') || !existsSync('src/client.ts') || !existsSync('src/hooks.ts')) {
-  process.exit(1)
-}
+if (!areWritten()) process.exit(1)
 `,
     )
     run('node', ['vite-smoke.mjs'], project)
