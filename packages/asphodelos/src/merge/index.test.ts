@@ -9,7 +9,7 @@ describe('mergeSource — service.ts patterns', () => {
         `export abstract class Pet { static addPet() { return null } }\n`,
         `export abstract class Pet {}\n`,
       ),
-    ).toBe(`\n\nexport abstract class Pet { static addPet() { return null } }\n`)
+    ).toBe(`export abstract class Pet { static addPet() { return null } }\n`)
   })
 
   it('preserves multi-method existing class', () => {
@@ -18,7 +18,7 @@ describe('mergeSource — service.ts patterns', () => {
         `export abstract class P { static a() {} static b() {} }\n`,
         `export abstract class P {}\n`,
       ),
-    ).toBe(`\n\nexport abstract class P { static a() {} static b() {} }\n`)
+    ).toBe(`export abstract class P { static a() {} static b() {} }\n`)
   })
 })
 
@@ -26,7 +26,7 @@ describe('mergeSource — imports', () => {
   it('unions imports across both files', () => {
     expect(
       mergeSource(`import { a } from "x"\nconst z = 1\n`, `import { b } from "y"\nconst z = 2\n`),
-    ).toBe(`import { b } from "y"\nimport { a } from "x"\n\nconst z = 1\n`)
+    ).toBe(`import { a } from "x"\nimport { b } from "y"\nconst z = 1\n`)
   })
 
   it('existing import wins for the same module specifier', () => {
@@ -35,7 +35,7 @@ describe('mergeSource — imports', () => {
         `import { a, b } from "shared"\nconst z = 1\n`,
         `import { c } from "shared"\nconst z = 2\n`,
       ),
-    ).toBe(`import { a, b } from "shared"\n\nconst z = 1\n`)
+    ).toBe(`import { a, b } from "shared"\nconst z = 1\n`)
   })
 
   it.each<[string, string, string]>([
@@ -65,7 +65,7 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components"\nconst z = 1\n`,
         `import { Pet } from "../components/schemas"\nconst z = 2\n`,
       ),
-    ).toBe(`import { Pet } from "../components/schemas"\n\nconst z = 1\n`)
+    ).toBe(`\nimport { Pet } from "../components/schemas"\nconst z = 1\n`)
   })
 
   it('keeps unrelated bindings on a partially-pruned existing import', () => {
@@ -75,7 +75,7 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components/schemas"\nconst z = 2\n`,
       ),
     ).toBe(
-      `import { Pet } from "../components/schemas"\nimport {helper} from '../components'\n\nconst z = 1\n`,
+      `import {helper} from "../components"\nimport { Pet } from "../components/schemas"\nconst z = 1\n`,
     )
   })
 
@@ -84,29 +84,29 @@ describe('mergeSource — imports', () => {
       'takes a name out of an import of a module that both files import',
       "import { b } from './users'\nimport { users } from './users'",
       "import { users } from './users'\nimport { b } from './b'",
-      "import { users } from './users'\nimport { b } from './b'",
+      "\nimport { users } from './users'\nimport { b } from './b'",
     ],
     [
       'leaves an import whose alias is another name',
       "import { Pet as Own } from './own'",
       "import { Pet } from './schemas'",
-      "import { Pet } from './schemas'\nimport { Pet as Own } from './own'",
+      "import { Pet as Own } from './own'\nimport { Pet } from './schemas'",
     ],
     [
       'leaves a name that the generated file takes from a module already imported',
-      "import { Owner } from './schemas'\nimport { Pet } from './own'",
+      "import { Pet } from './own'\nimport { Owner } from './schemas'",
       "import { Owner, Pet } from './schemas'",
-      "import { Owner } from './schemas'\nimport { Pet } from './own'",
+      "import { Pet } from './own'\nimport { Owner } from './schemas'",
     ],
     [
       'prunes the default import beside a namespace',
       "import Pet, * as own from './own'",
       "import { Pet } from './schemas'",
-      "import { Pet } from './schemas'\nimport * as own from './own'",
+      "import * as own from './own'\nimport { Pet } from './schemas'",
     ],
   ])('%s', (_, existing, generated, merged) => {
     expect(mergeSource(`${existing}\nconst z = 1\n`, `${generated}\nconst z = 2\n`)).toBe(
-      `${merged}\n\nconst z = 1\n`,
+      `${merged}\nconst z = 1\n`,
     )
   })
 
@@ -117,7 +117,7 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components"\nconst z = 2\n`,
       ),
     ).toBe(
-      `import { Pet } from "../components"\nimport type {Owner} from '../types'\n\nconst z = 1\n`,
+      `import type {Owner} from "../types"\nimport { Pet } from "../components"\nconst z = 1\n`,
     )
   })
 })
@@ -129,7 +129,7 @@ describe('mergeSource — describe / test patterns', () => {
         `describe("API", () => {})\ndescribe("USER", () => { it("x", () => {}) })\n`,
         `describe("API", () => {})\n`,
       ),
-    ).toBe(`\n\ndescribe("API", () => {})\n\ndescribe("USER", () => { it("x", () => {}) })\n`)
+    ).toBe(`describe("API", () => {})\ndescribe("USER", () => { it("x", () => {}) })\n`)
   })
 
   it('keeps user modifications inside an existing describe block', () => {
@@ -138,7 +138,7 @@ describe('mergeSource — describe / test patterns', () => {
         `describe("API", () => { it("/a", () => { /* USER */ }) })\n`,
         `describe("API", () => { it("/a", () => {}) })\n`,
       ),
-    ).toBe(`\n\ndescribe("API", () => { it("/a", () => { /* USER */ }) })\n`)
+    ).toBe(`describe("API", () => { it("/a", () => { /* USER */ }) })\n`)
   })
 
   it('adds new describe blocks introduced by generated', () => {
@@ -147,7 +147,7 @@ describe('mergeSource — describe / test patterns', () => {
         `describe("API", () => {})\n`,
         `describe("API", () => {})\ndescribe("NEW", () => {})\n`,
       ),
-    ).toBe(`\n\ndescribe("API", () => {})\n\ndescribe("NEW", () => {})\n`)
+    ).toBe(`describe("API", () => {})\n\ndescribe("NEW", () => {})\n`)
   })
 
   it('preserves user mock helper while existing version of generated mock wins', () => {
@@ -157,37 +157,117 @@ describe('mergeSource — describe / test patterns', () => {
         `function mockShared() { return "GENERATED" }\nfunction mockNew() { return "NEW" }\n`,
       ),
     ).toBe(
-      `\n\nfunction mockShared() { return "EXISTING" }\n\nfunction mockNew() { return "NEW" }\n\nfunction userHelper() { return "x" }\n`,
+      `function userHelper() { return "x" }\nfunction mockShared() { return "EXISTING" }\n\nfunction mockNew() { return "NEW" }\n`,
     )
   })
 })
 
 describe('mergeSource — edge cases', () => {
   it('uses generated when existing is empty', () => {
-    expect(mergeSource('', `export const x = 1\n`)).toBe(`\n\nexport const x = 1\n`)
+    expect(mergeSource('', `export const x = 1\n`)).toBe(`export const x = 1\n`)
   })
 
   it('keeps existing when generated is empty', () => {
-    expect(mergeSource(`export const x = 1\n`, '')).toBe(`\n\nexport const x = 1\n`)
+    expect(mergeSource(`export const x = 1\n`, '')).toBe(`export const x = 1\n`)
   })
 
-  it('returns only the leading separator newlines when both inputs are empty', () => {
-    // mergeSource always emits the 2-blank-line separator between the
-    // import block and the body, even when neither side has content.
-    // This documents the existing whitespace contract so a future cleanup
-    // can't silently change it without updating callers.
-    expect(mergeSource('', '')).toBe(`\n\n\n`)
+  it('returns nothing when both inputs are empty', () => {
+    expect(mergeSource('', '')).toBe('')
   })
 
-  it('orders entities by generated order then appends existing-only at the end', () => {
+  it('puts a generated statement in front of the one that follows it, or behind the one before', () => {
     expect(
       mergeSource(
         `export const a = "EX_A"\nexport const userExtra = "X"\n`,
         `export const c = "C"\nexport const a = "GEN_A"\nexport const b = "B"\n`,
       ),
     ).toBe(
-      `\n\nexport const c = "C"\n\nexport const a = "EX_A"\n\nexport const b = "B"\n\nexport const userExtra = "X"\n`,
+      `export const c = "C"\n\nexport const a = "EX_A"\n\nexport const b = "B"\nexport const userExtra = "X"\n`,
     )
+  })
+
+  // The chain reads `auth` as the module loads, so that has to stay above it.
+  it('leaves a file as it is that has all the generated one has', () => {
+    const existing = `// @ts-nocheck
+import './instrument'
+import { Elysia } from 'elysia' // the framework
+
+// Plugins of ours.
+import { cors } from './cors'
+
+// Only for signed-in users.
+const auth = new Elysia({ name: 'auth' }) // see ./auth.md
+
+export const items = new Elysia().use(cors).use(auth).get('/items', () => 'mine')
+
+export default items
+
+// TODO: the other routes
+`
+    const generated = `import { Elysia } from 'elysia'
+
+export const items = new Elysia().get('/items', () => {})
+`
+    expect(mergeSource(existing, generated)).toBe(existing)
+  })
+
+  it.each<[string, string, string]>([
+    [
+      'above a comment and the `;` in front of its statement',
+      "import { Elysia } from 'elysia'\n\n// a; b\n;[1].map(String)\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\n// a; b\n;[1].map(String)\nexport const app = new Elysia()\n",
+    ],
+    [
+      'beside a statement on the same line',
+      "import { Elysia } from 'elysia'; const port = 1\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia';\nimport { b } from './b'; const port = 1\nexport const app = new Elysia()\n",
+    ],
+    [
+      'and a declaration in front of a statement that would go on with it',
+      "import { Elysia } from 'elysia'\n// one\n;(function () {})()\n",
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n// one\n;(function () {})()\n",
+    ],
+    [
+      'on top of a statement that would go on with it',
+      '[1].map(String)\nexport const app = new Elysia()\n',
+      "import { Elysia } from 'elysia'\nimport { b } from './b';\n\n[1].map(String)\nexport const app = new Elysia()\n",
+    ],
+    [
+      'instead of one that binds its name',
+      "import { Elysia } from 'elysia'\nimport { a as b } from './a'\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\n\nimport { b } from './b'\nexport const app = new Elysia()\n",
+    ],
+    [
+      'below a hashbang',
+      '#!/usr/bin/env bun\nexport const app = 1\n',
+      "#!/usr/bin/env bun\nimport { Elysia } from 'elysia'\nimport { b } from './b'\n\n\nexport const app = 1\n",
+    ],
+    [
+      'and a declaration above the code that reads it',
+      "import { Elysia } from 'elysia'\n\nexport default app\n",
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n\nexport default app\n",
+    ],
+    [
+      'below a comment without a statement',
+      '// my app',
+      "// my app\nimport { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n",
+    ],
+  ])('adds an import %s', (_, existing, merged) => {
+    const generated =
+      "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n"
+    expect(mergeSource(existing, generated)).toBe(merged)
+    expect(mergeSource(merged, generated)).toBe(merged)
+  })
+
+  it('adds the import of a module again whose own import loses its names', () => {
+    const existing =
+      "import { users as people } from './modules/users'\nexport const app = new Elysia().use(people)\n"
+    const generated =
+      "import { people } from './modules/people'\nimport { users } from './modules/users'\n\nexport const app = new Elysia().use(people).use(users)\n"
+    const merged =
+      "\nimport { people } from './modules/people'\nimport { users } from './modules/users'\nexport const app = new Elysia().use(people)\n"
+    expect(mergeSource(existing, generated)).toBe(merged)
+    expect(mergeSource(merged, generated)).toBe(merged)
   })
 
   it('merges function declarations by name (existing wins, new from spec appended in order)', () => {
@@ -197,7 +277,7 @@ describe('mergeSource — edge cases', () => {
         `function helper() { return "GEN" }\nfunction newSpec() { return "N" }\n`,
       ),
     ).toBe(
-      `\n\nfunction helper() { return "EX" }\n\nfunction newSpec() { return "N" }\n\nfunction userOnly() { return "U" }\n`,
+      `function helper() { return "EX" }\n\nfunction newSpec() { return "N" }\nfunction userOnly() { return "U" }\n`,
     )
   })
 
@@ -207,7 +287,7 @@ describe('mergeSource — edge cases', () => {
         `export const Service = { foo: "EXISTING" }\n`,
         `export const Service = { foo: "GENERATED" }\n`,
       ),
-    ).toBe(`\n\nexport const Service = { foo: "EXISTING" }\n`)
+    ).toBe(`export const Service = { foo: "EXISTING" }\n`)
   })
 })
 
@@ -216,13 +296,13 @@ describe('mergeSource — type aliases & interfaces', () => {
   // and end up duplicated on every regeneration. Keying them as `type:Name` fixed it.
   it('dedupes `type X = ...` shared by both files (existing wins)', () => {
     expect(mergeSource(`type App = { v: 1 }\n`, `type App = { v: 2 }\n`)).toBe(
-      `\n\ntype App = { v: 1 }\n`,
+      `type App = { v: 1 }\n`,
     )
   })
 
   it('dedupes `export type X = ...` shared by both files', () => {
     expect(mergeSource(`export type App = typeof app\n`, `export type App = typeof app\n`)).toBe(
-      `\n\nexport type App = typeof app\n`,
+      `export type App = typeof app\n`,
     )
   })
 
@@ -233,14 +313,14 @@ describe('mergeSource — type aliases & interfaces', () => {
         `export type App = typeof app\nexport type Generated = number\n`,
       ),
     ).toBe(
-      `\n\nexport type App = typeof app\n\nexport type Generated = number\n\nexport type Helper = string\n`,
+      `export type App = typeof app\n\nexport type Generated = number\nexport type Helper = string\n`,
     )
   })
 
   it('dedupes `interface X { ... }` declared on both sides', () => {
     expect(
       mergeSource(`interface Config { port: number }\n`, `interface Config { port: string }\n`),
-    ).toBe(`\n\ninterface Config { port: number }\n`)
+    ).toBe(`interface Config { port: number }\n`)
   })
 
   it('treats type-alias and var of the same name as different statements', () => {
@@ -255,12 +335,12 @@ describe('mergeSource — type aliases & interfaces', () => {
 
 describe('mergeSource — variable kinds', () => {
   it('keys `let` declarations the same as `const` (existing wins)', () => {
-    expect(mergeSource(`let counter = 5\n`, `let counter = 0\n`)).toBe(`\n\nlet counter = 5\n`)
+    expect(mergeSource(`let counter = 5\n`, `let counter = 0\n`)).toBe(`let counter = 5\n`)
   })
 
   it('keys `var` declarations the same as `const` (existing wins)', () => {
     expect(mergeSource(`var legacy = "user"\n`, `var legacy = "gen"\n`)).toBe(
-      `\n\nvar legacy = "user"\n`,
+      `var legacy = "user"\n`,
     )
   })
 
@@ -268,7 +348,7 @@ describe('mergeSource — variable kinds', () => {
     // `const a = 1, b = 2` — only `a` is the keyed name. Both sides
     // declare `a` so existing wins, which carries `b` along too.
     expect(mergeSource(`const a = 1, b = 2\n`, `const a = 99, b = 99\n`)).toBe(
-      `\n\nconst a = 1, b = 2\n`,
+      `const a = 1, b = 2\n`,
     )
   })
 })
@@ -283,7 +363,7 @@ describe('mergeSource — import edge cases', () => {
         `import elysia from 'elysia'\nconst x = 1\n`,
         `import { Elysia } from 'elysia'\nconst x = 2\n`,
       ),
-    ).toBe(`import elysia from 'elysia'\n\nconst x = 1\n`)
+    ).toBe(`import elysia from 'elysia'\nconst x = 1\n`)
   })
 
   it('keeps namespace imports (`import * as`)', () => {
@@ -292,12 +372,12 @@ describe('mergeSource — import edge cases', () => {
         `import * as E from 'elysia'\nconst x = 1\n`,
         `import { Elysia } from 'elysia'\nconst x = 2\n`,
       ),
-    ).toBe(`import * as E from 'elysia'\n\nconst x = 1\n`)
+    ).toBe(`import * as E from 'elysia'\nconst x = 1\n`)
   })
 
   it('keeps `import type { X }` distinct from a value import', () => {
     expect(mergeSource(`import type { App } from './types'\nconst x = 1\n`, `const x = 2\n`)).toBe(
-      `import type { App } from './types'\n\nconst x = 1\n`,
+      `import type { App } from './types'\nconst x = 1\n`,
     )
   })
 
@@ -377,7 +457,7 @@ describe('mergeSource — async / class methods / arrow', () => {
         `async function load() { await db.connect(); return db }\n`,
         `async function load() { /* TODO */ }\n`,
       ),
-    ).toBe(`\n\nasync function load() { await db.connect(); return db }\n`)
+    ).toBe(`async function load() { await db.connect(); return db }\n`)
   })
 
   it('preserves arrow-function variable assignments', () => {
@@ -499,14 +579,7 @@ const app = new Elysia().listen(3000)
 
 console.log(\`hello\`)
 `
-    expect(mergeSource('', generated)).toBe(
-      `import { Elysia } from 'elysia'
-
-const app = new Elysia().listen(3000)
-
-console.log(\`hello\`)
-`,
-    )
+    expect(mergeSource('', generated)).toBe(generated)
   })
 
   it('keeps a user-edited console.log message instead of generator default', () => {
@@ -600,7 +673,6 @@ console.log('c')
 const app = new Elysia().listen(3000)
 
 console.log('a')
-
 console.log('b')
 `,
     )
@@ -613,14 +685,7 @@ const app = new Elysia().listen(3000)
 
 console.log(\`🦊 Elysia is running at \${app.server?.hostname}:\${app.server?.port}\`)
 `
-    expect(mergeSource('', generated)).toBe(
-      `import { Elysia } from 'elysia'
-
-const app = new Elysia().listen(3000)
-
-console.log(\`🦊 Elysia is running at \${app.server?.hostname}:\${app.server?.port}\`)
-`,
-    )
+    expect(mergeSource('', generated)).toBe(generated)
   })
 
   it('emits generated expr:* when existing has only imports (no statement body)', () => {
@@ -658,7 +723,6 @@ const app = new Elysia().listen(3000)
       `import { Elysia } from 'elysia'
 
 const app = new Elysia().listen(3000)
-
 if (process.env.DEBUG) {
   console.log('debug')
 }
@@ -709,21 +773,21 @@ export const app = new Elysia().listen(3000)
     expect(mergeSource(existing, generated)).toBe(
       `import { Elysia } from 'elysia'
 
+// The port comes from the environment in production.
+const port = Number(process.env.PORT ?? 3000)
+
 /**
  * The assembled app.
  */
 export const app = new Elysia().listen(port)
-
-// The port comes from the environment in production.
-const port = Number(process.env.PORT ?? 3000)
 `,
     )
   })
 
-  it('does not carry a comment that trails the previous statement on its own line', () => {
+  it('leaves a comment that trails a statement on its line', () => {
     const existing = `const a = 1 // one\nconst b = 2\n`
     expect(mergeSource(existing, `const a = 0\nconst b = 0\n`)).toBe(
-      `\n\nconst a = 1\n\nconst b = 2\n`,
+      `const a = 1 // one\nconst b = 2\n`,
     )
   })
 
@@ -738,7 +802,7 @@ export const app = new Elysia()
 
   it('keys a destructuring declaration by its pattern', () => {
     expect(mergeSource(`const { a, b } = env()\n`, `const { a, b } = defaults()\n`)).toBe(
-      `\n\nconst { a, b } = env()\n`,
+      `const { a, b } = env()\n`,
     )
   })
 
