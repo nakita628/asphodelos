@@ -165,6 +165,8 @@ export type FakerOptions = {
    * are called at, and past it an array or a map stays empty and an optional value is left out.
    */
   readonly cycle?: ReadonlySet<string>
+  /** Whether the depth has been checked around what is mocked. */
+  readonly isDeeper?: boolean
 }
 
 // How many calls of a cycle a mock follows, and how many it makes where every step of the cycle is
@@ -228,34 +230,40 @@ function isRecursive(schema: Schema, { cycle }: FakerOptions) {
   return cycle !== undefined && shallowRefs(schema).some((name) => cycle.has(name))
 }
 
-/** How many values of `schema` a list or a map is filled with. */
-function countFaker(schema: Schema, count: string, options: FakerOptions) {
-  return isRecursive(schema, options) ? `${DEEPER} ? ${count} : 0` : count
+type Render = (schema: Schema, options: FakerOptions) => string
+
+/** `count` values of `schema`: how many a list or a map is filled with, and what with. */
+function fill(schema: Schema, count: string, options: FakerOptions, render: Render) {
+  if (!isRecursive(schema, options)) return [count, render(schema, options)] as const
+  const length = options.isDeeper ? count : `${DEEPER} ? ${count} : 0`
+  return [length, render(schema, { ...options, isDeeper: true })] as const
 }
 
-/** The mock of a value that can be left out as `absent`. */
-function optionalFaker(schema: Schema, value: string, absent: string, options: FakerOptions) {
-  if (!isRecursive(schema, options)) return `faker.helpers.arrayElement([${value}, ${absent}])`
-  const deeper = `(${DEEPER} ? faker.helpers.maybe(() => (${value})) : undefined)`
+/** The mock of a value that can be `absent`. */
+function maybe(schema: Schema, absent: string, options: FakerOptions, render: Render) {
+  if (!isRecursive(schema, options)) {
+    return `faker.helpers.arrayElement([${render(schema, options)}, ${absent}])`
+  }
+  const value = `faker.helpers.maybe(() => (${render(schema, { ...options, isDeeper: true })}))`
+  const deeper = options.isDeeper ? value : `(${DEEPER} ? ${value} : undefined)`
   return absent === 'undefined' ? deeper : `${deeper} ?? ${absent}`
 }
 
 /** The mock of one of several schemas; past the depth, of one that ends. */
-function unionFaker(
-  union: readonly Schema[],
-  render: (s: Schema) => string,
-  options: FakerOptions,
-) {
-  const recursive = union.filter((schema) => isRecursive(schema, options))
-  if (recursive.length === 0) return `faker.helpers.arrayElement([${union.map(render).join(', ')}])`
+function choose(schemas: readonly Schema[], options: FakerOptions, render: Render) {
+  const recursive = schemas.filter((schema) => isRecursive(schema, options))
+  if (recursive.length === 0) {
+    const variants = schemas.map((schema) => render(schema, options)).join(', ')
+    return `faker.helpers.arrayElement([${variants}])`
+  }
   // Only the chosen one is made, as each may be a tree of its own.
-  const lazy = (schemas: readonly Schema[]) =>
-    schemas.map((schema) => `() => (${render(schema)})`).join(', ')
-  const ending = union.filter((schema) => !recursive.includes(schema))
+  const lazy = (from: readonly Schema[], isDeeper = options.isDeeper) =>
+    from.map((schema) => `() => (${render(schema, { ...options, isDeeper })})`).join(', ')
+  const ending = schemas.filter((schema) => !recursive.includes(schema))
   const variants =
-    ending.length === 0
-      ? lazy(union)
-      : `${lazy(ending)}, ...(${DEEPER} ? [${lazy(recursive)}] : [])`
+    options.isDeeper || ending.length === 0
+      ? lazy(schemas)
+      : `${lazy(ending)}, ...(${DEEPER} ? [${lazy(recursive, true)}] : [])`
   return `faker.helpers.arrayElement<() => unknown>([${variants}])()`
 }
 
@@ -283,20 +291,24 @@ export function schemaToFaker(
   if (isTypeArray(schema.type)) {
     const type = schemaType(schema)
     if (type === undefined || type === 'null') return 'null'
-    const value = schemaToFaker({ ...schema, type }, propertyName, options)
-    return schema.type.includes('null') ? optionalFaker(schema, value, 'null', options) : value
+    const render: Render = (member, inner) => schemaToFaker(member, propertyName, inner)
+    const typed: Schema = { ...schema, type }
+    return schema.type.includes('null')
+      ? maybe(typed, 'null', options, render)
+      : render(typed, options)
   }
+  const unnamed: Render = (member, inner) => schemaToFaker(member, undefined, inner)
   // The keywords beside a combination do not type it, for the model either.
   const isCombined = schema.allOf ?? schema.oneOf ?? schema.anyOf
   const type = isCombined ? schema.type : schemaType(schema)
   const places = tuplePlaces(schema)
   if (type === 'array' && places) {
-    return `[${places.map((place) => schemaToFaker(place, undefined, options)).join(', ')}]`
+    return `[${places.map((place) => unnamed(place, options)).join(', ')}]`
   }
   if (type === 'array' && schema.items && !isSchemaArray(schema.items)) {
-    const itemFaker = schemaToFaker(schema.items, undefined, options)
-    const length = countFaker(schema.items, arrayLengthExpr(schema, options), options)
-    return `Array.from({ length: ${length} }, () => (${itemFaker}))`
+    const count = arrayLengthExpr(schema, options)
+    const [length, item] = fill(schema.items, count, options, unnamed)
+    return `Array.from({ length: ${length} }, () => (${item}))`
   }
   const renderProps = (
     properties: { readonly [k: string]: Schema },
@@ -306,16 +318,16 @@ export function schemaToFaker(
     return Object.entries(properties)
       .map(([k, v]) => {
         const key = safeObjectKey(k)
-        const value = schemaToFaker(v, k, options)
+        const render: Render = (member, inner) => schemaToFaker(member, k, inner)
         // A `type: [..., 'null']` member already yields `null` from its own value.
         const isNullable = v.nullable === true || isNullType(v.type)
         if (!(requiredSet.has(k) || isNullable)) {
-          return `${key}: ${optionalFaker(v, value, 'undefined', options)}`
+          return `${key}: ${maybe(v, 'undefined', options, render)}`
         }
         if (v.nullable) {
-          return `${key}: ${optionalFaker(v, value, 'null', options)}`
+          return `${key}: ${maybe(v, 'null', options, render)}`
         }
-        return `${key}: ${value}`
+        return `${key}: ${render(v, options)}`
       })
       .join(', ')
   }
@@ -325,10 +337,10 @@ export function schemaToFaker(
   const entry = entrySchema(schema)
   if (type === 'object' && entry) {
     // A map (`t.Record(t.String(), X)`) gets a few entries so consumers see its shape.
-    const value = schemaToFaker(entry, undefined, options)
     const max = schema.maxProperties ?? Math.max(schema.minProperties ?? 1, 3)
     const min = schema.minProperties ?? Math.min(1, max)
-    const length = countFaker(entry, `faker.number.int({ min: ${min}, max: ${max} })`, options)
+    const count = `faker.number.int({ min: ${min}, max: ${max} })`
+    const [length, value] = fill(entry, count, options, unnamed)
     return `Object.fromEntries(Array.from({ length: ${length} }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
   }
   if (schema.allOf && schema.allOf.length > 0) {
@@ -348,7 +360,7 @@ export function schemaToFaker(
         ? schema.anyOf
         : undefined
   if (union) {
-    return unionFaker(union, (member) => schemaToFaker(member, propertyName, options), options)
+    return choose(union, options, (member, inner) => schemaToFaker(member, propertyName, inner))
   }
   // An explicit numeric constraint is first-class input that the host (Elysia)
   // enforces, so it must win over the numeric format hints (int32/int64/float/
