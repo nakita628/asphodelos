@@ -102,11 +102,11 @@ export function declaredIn({ program }: Source) {
       return statement.specifiers.flatMap(({ exported }) => namesIn(exported))
     }
     const node = declarationOf(statement)
-    if (node.type === 'VariableDeclaration')
+    if (node.type === 'VariableDeclaration') {
       return node.declarations.flatMap(({ id }) => namesIn(id))
-    return node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration'
-      ? namesIn(node.id)
-      : []
+    }
+    const isNamed = node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration'
+    return isNamed ? namesIn(node.id) : []
   })
 }
 
