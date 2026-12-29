@@ -1339,7 +1339,7 @@ describe('a constant that is an object', () => {
   const built = generateOnce(
     checkDocument([
       { key: 'const', schema: { const: { x: 1, in: { y: [2] } } } },
-      { key: 'enum', schema: { enum: [{ x: 1 }, 'none'] } },
+      { key: 'enum', schema: { enum: [{ x: 1 }, 'none'] as unknown as readonly string[] } },
     ]),
   )
   const constant = { x: 1, in: { y: [2] } }
