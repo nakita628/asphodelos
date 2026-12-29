@@ -165,7 +165,7 @@ describe('object', () => {
   // Elysia fills in `undefined` for one that is not there, which passes as unknown.
   it('asks for a required property without a type to be there', () => {
     expect(object({ properties: { a: {}, b: {} }, required: ['a'] })).toBe(
-      't.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"}),"b":t.Optional(t.Unknown())})',
+      't.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined}),"b":t.Optional(t.Unknown())})',
     )
   })
 

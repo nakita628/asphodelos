@@ -48,8 +48,9 @@ function restCtxFor(parentCtx: TypeboxCtx, additional: Schema): TypeboxCtx {
 }
 
 // Any value but none. Elysia fills in `undefined` for a property that is not there, and TypeBox takes
-// that for a `t.Unknown`. The options keep Elysia from reading the `not` as a list, which throws.
-const PRESENT = 't.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})'
+// that for a `t.Unknown`. The options keep Elysia from reading the `not` as a list, which throws, and
+// the default is for the value that it shows as `expected` in an error.
+const PRESENT = 't.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined})'
 
 export function object(schema: Schema, context: TypeboxCtx = {}) {
   const properties = schema.properties ?? {}

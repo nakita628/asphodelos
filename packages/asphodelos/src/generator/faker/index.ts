@@ -454,18 +454,25 @@ export function schemaToFaker(
       })
       .join(', ')
   }
+  /** Between `min` and `max` entries of a map, by names of no meaning. */
+  const renderEntries = (entry: Schema, min: number, max: number) => {
+    const count = min === max ? `${min}` : `faker.number.int({ min: ${min}, max: ${max} })`
+    const filled = fill(entry, { count, least: schema.minProperties ?? 0 }, options, unnamed)
+    if (!filled) return '{}'
+    return `Object.fromEntries(Array.from({ length: ${filled.length} }, () => [faker.string.alpha(8), ${filled.value}] satisfies [string, unknown]))`
+  }
   if (type === 'object' && schema.properties) {
-    return `{ ${renderProps(schema.properties, schema.required)} }`
+    const own = renderProps(schema.properties, schema.required)
+    const { minProperties = 0, additionalProperties: other = true } = schema
+    const lacking = minProperties - (schema.required ?? []).length
+    if (lacking <= 0 || other === false) return `{ ${own} }`
+    return `{ ${own}, ...${renderEntries(other === true ? {} : other, lacking, lacking)} }`
   }
   const entry = entrySchema(schema)
   if (type === 'object' && entry) {
     // A map (`t.Record(t.String(), X)`) gets a few entries so consumers see its shape.
     const max = schema.maxProperties ?? Math.max(schema.minProperties ?? 1, 3)
-    const min = schema.minProperties ?? Math.min(1, max)
-    const count = `faker.number.int({ min: ${min}, max: ${max} })`
-    const filled = fill(entry, { count, least: schema.minProperties ?? 0 }, options, unnamed)
-    if (!filled) return '{}'
-    return `Object.fromEntries(Array.from({ length: ${filled.length} }, () => [faker.string.alpha(8), ${filled.value}] satisfies [string, unknown]))`
+    return renderEntries(entry, schema.minProperties ?? Math.min(1, max), max)
   }
   const members = mockedMembers(schema)
   const [only] = members

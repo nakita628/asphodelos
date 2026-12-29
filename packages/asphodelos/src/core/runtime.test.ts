@@ -11,7 +11,7 @@ import { Elysia, t } from 'elysia'
 
 import { fileSystemLayer } from '../fsp/index.js'
 import type { OpenAPI, Schema } from '../openapi/index.js'
-import { applyTogether, elysia, schemas, withPlainSchemas } from './index.js'
+import { applyTogether, elysia, schemas, withPlainSchemas, withRequiredNames } from './index.js'
 
 /**
  * End-to-end coverage for the code asphodelos emits: every case below generates a real module
@@ -1256,7 +1256,7 @@ describe('a schema that is false', () => {
 
 describe('a required property that is not declared', () => {
   const built = generateOnce(
-    withPlainSchemas(
+    withRequiredNames(
       checkDocument([
         {
           key: 'counts',

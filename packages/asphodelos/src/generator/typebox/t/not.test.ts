@@ -28,7 +28,7 @@ describe('notType', () => {
     [
       'the names an object requires',
       { required: ['a', 'b'], properties: { b: { type: 'string' } } },
-      't.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"}),"b":t.String()})',
+      't.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined}),"b":t.String()})',
     ],
     ['bounds', { minimum: 5, maximum: 5 }, 't.Number({minimum:5,maximum:5})'],
     ['a pattern', { pattern: '^a' }, 't.String({pattern:"^a"})'],
@@ -56,7 +56,7 @@ describe('notType', () => {
     [
       'each branch of a union for itself',
       { anyOf: [{ required: ['a'] }, { required: ['b'] }] },
-      't.Union([t.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})}),t.Object({"b":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})})])',
+      't.Union([t.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined})}),t.Object({"b":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined})})])',
     ],
   ])('requires a name that is not declared as %s', (_, not, code) => {
     expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)
@@ -91,7 +91,7 @@ describe('notType', () => {
 
   // `not: { required: [a], not: { required: [b] } }`: an `a` needs a `b`.
   it('refuses what is beside a not in it together with that', () => {
-    const there = 't.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})'
+    const there = 't.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined})'
     const inner = `t.Not(t.Object({"b":${there}}),{someOf:[],elysiaMeta:"Not"})`
     expect(notType({ required: ['a'], not: { required: ['b'] } }, {})).toBe(
       `t.Not(t.Intersect([t.Object({"a":${there}}),${inner}]),{someOf:[],elysiaMeta:"Not"})`,
@@ -102,12 +102,12 @@ describe('notType', () => {
     [
       'the items',
       { items: { required: ['a'] } },
-      't.Array(t.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})}))',
+      't.Array(t.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined})}))',
     ],
     [
       'each place',
       { prefixItems: [{ required: ['a'] }] },
-      't.Tuple([t.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not"})})])',
+      't.Tuple([t.Object({"a":t.Not(t.Undefined(),{someOf:[],elysiaMeta:"Not",default:undefined})})])',
     ],
   ])('gives %s of a list a type', (_, not, code) => {
     expect(notType(not, { not })).toBe(`t.Not(${code},{someOf:[],elysiaMeta:"Not"})`)

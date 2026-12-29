@@ -855,7 +855,8 @@ or an item that has it is refused. `true` is `t.Unknown()`.
 A property that an object requires has to be there, also one that it does not declare, which takes
 the schema of its `additionalProperties` or of a `patternProperties` that matches it. Where nothing
 says what the value is, it is generated as `t.Not(t.Undefined(), …)`, any value but none, as a
-`t.Unknown()` passes without one.
+`t.Unknown()` passes without one. A name that an object requires and forbids, often a typo in the
+document, is named in a warning, as no value fits the object.
 
 A `not` is generated as `t.Not(…, { someOf: [], elysiaMeta: 'Not' })`: without the empty `someOf`
 Elysia reads the `not` as a list and throws, and without the meta type it closes the objects in it.
