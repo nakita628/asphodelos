@@ -20,7 +20,7 @@ const WORDED = new Set<Schema['format']>([
   'uuid',
 ])
 
-/** The scalars, lists and objects a schema is a choice of, however deep the choice is nested. */
+/** What a schema is a choice of, however deep the choice is nested. */
 function choicesOf(schema: Schema): readonly Schema[] {
   const members = schema.oneOf ?? schema.anyOf
   if (members) return members.flatMap(choicesOf)
@@ -32,59 +32,64 @@ function literalsOf(schema: Schema): readonly unknown[] | undefined {
   return schema.const === undefined ? schema.enum : [schema.const]
 }
 
-function isNumber({ type }: Schema) {
-  return type === 'integer' || type === 'number'
+function isScalar(schema: Schema) {
+  const { $ref, allOf, not, type } = schema
+  if ([$ref, allOf, not, schema['x-transform']].some((value) => value !== undefined)) return false
+  const literals = literalsOf(schema)
+  if (literals) return literals.every((value) => typeof value !== 'object' || value === null)
+  return type !== undefined && type !== 'object' && type !== 'array'
 }
 
-/** Whether a schema reads every number from text, and then refuses some for its bounds. */
-function isBounded(schema: Schema) {
-  const hasBounds = schema.format === 'int32' || BOUNDS.some((key) => schema[key] !== undefined)
-  return isNumber(schema) && hasBounds && literalsOf(schema) === undefined
-}
-
-/** Whether a schema may accept a text that is spelled like a number. */
+/** Whether a scalar may accept a text that is spelled like a number. */
 function isNumeric(schema: Schema) {
   const literals = literalsOf(schema)
   if (literals) return literals.some((value) => value !== '' && !Number.isNaN(Number(value)))
-  return isNumber(schema) || (schema.type === 'string' && !WORDED.has(schema.format))
+  if (schema.type === 'string') return !WORDED.has(schema.format)
+  return schema.type === 'integer' || schema.type === 'number'
 }
 
-/** Whether a number that the bounds of one branch refuse may be accepted by a later one. */
-function isContested(schemas: readonly Schema[]) {
-  const choices = schemas.flatMap(choicesOf)
-  return choices.some(
-    (schema, index) => isBounded(schema) && choices.slice(index + 1).some(isNumeric),
-  )
+/** Whether a value is what its text spells, where one JSON document carries its type. */
+function isSpelled(context: TypeboxCtx) {
+  return isTextInput(context) && context.elysiaKind !== 'json-string'
+}
+
+/** The context of a branch, with the `later` ones for a number that its bounds refuse. */
+export function branchContext(context: TypeboxCtx, later: readonly Schema[]): TypeboxCtx {
+  return isSpelled(context) ? { ...context, later: [...later, ...(context.later ?? [])] } : context
 }
 
 /**
- * A union whose branches read a text in turn, the first that accepts it giving the value. Elysia
- * reads it with the first branch that takes its spelling, and refuses it where that one has other
- * bounds. The union still says what the parameter is, and what the error is when none accepts it.
+ * `number(context)`, the code of a number, which leaves one that its bounds refuse to the branches
+ * after it in a union. Elysia reads a number from any text spelled like one and checks its bounds
+ * only then, when TypeBox has already chosen the branch by the spelling.
  */
-function readInTurn(expr: string) {
-  const read = 'for(const branch of union.anyOf){try{return Value.Decode(branch,v)}catch{}}'
-  // Without branches the union refuses any value, with its own error.
-  const refuse = "throw new ValidationError('property',{...union,anyOf:[]},v)"
-  return `((union)=>t.Transform(t.Any({...union})).Decode((v)=>{${read}${refuse}}).Encode((v)=>v))(${expr})`
+export function orLater(
+  schema: Schema,
+  context: TypeboxCtx,
+  number: (context: TypeboxCtx) => string,
+) {
+  const isBounded = schema.format === 'int32' || BOUNDS.some((key) => schema[key] !== undefined)
+  const later = (context.later ?? []).flatMap(choicesOf).filter(isNumeric)
+  if (!isBounded || later.length === 0) return number(context)
+  // Inside a transform nothing but the schema reads the text.
+  const inner: TypeboxCtx = { ...context, later: undefined, readsText: true }
+  const type = schema.type === 'integer' ? 'integer' : 'number'
+  const text = `t.String({format:"${type === 'integer' ? type : 'numeric'}",default:0})`
+  const rest = 'for(const branch of later){try{return Value.Decode(branch,v)}catch{}}'
+  const read = `try{return Value.Decode(own,v)}catch(error){${rest}throw (error as{error?:unknown}).error??error}`
+  return `((own,later)=>t.Transform(t.Union([${text},own],{type:"${type}"})).Decode((v)=>{${read}}).Encode((v)=>v))(${number(inner)},[${later.map((branch) => typebox(branch, inner)).join(',')}])`
 }
 
 export function union(schemas: readonly Schema[], parent?: Schema, context: TypeboxCtx = {}) {
   if (schemas.length === 0) return 't.Never()'
-  if (schemas.length === 1 && schemas[0]) return typebox(schemas[0], context)
-  const isInTurn = isTextInput(context) && isContested(schemas)
-  const branches = schemas.map((schema) => {
-    if (!isInTurn) return typebox(schema, context)
-    // Inside a transform nothing but the schema reads the text, of an object either.
-    const inner: TypeboxCtx = { ...context, readsText: true }
-    return typebox(
-      schema,
-      schema.type === 'object' ? { ...inner, elysiaKind: 'object-string' } : inner,
-    )
-  })
+  // Elysia reads a list or an object from text by itself, and a union with one by its spelling.
+  const isRead = isSpelled(context) && schemas.flatMap(choicesOf).every(isScalar)
+  const branches = schemas.map((schema, index) =>
+    typebox(schema, isRead ? branchContext(context, schemas.slice(index + 1)) : {}),
+  )
+  if (branches.length === 1) return branches.join('')
   const opts = parent
     ? options([...filterDefined([errorCallback(parent, 'composition')]), ...commonOpts(parent)])
     : ''
-  const expr = `t.Union([${branches.join(',')}]${opts ? `,${opts}` : ''})`
-  return isInTurn ? readInTurn(expr) : expr
+  return opts ? `t.Union([${branches.join(',')}],${opts})` : `t.Union([${branches.join(',')}])`
 }

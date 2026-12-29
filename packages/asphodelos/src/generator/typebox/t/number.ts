@@ -3,6 +3,7 @@ import type { Schema } from '../../../openapi/index.js'
 import { filterDefined } from '../../../utils/index.js'
 import { readsTextItself } from '../index.js'
 import type { TypeboxCtx } from '../index.js'
+import { orLater } from './union.js'
 
 export function number(schema: Schema, context: TypeboxCtx = {}) {
   const bounds = normalizeBounds(schema)
@@ -16,6 +17,8 @@ export function number(schema: Schema, context: TypeboxCtx = {}) {
     ...filterDefined([errorCallback(schema, 'number')]),
     ...commonOpts(schema),
   ])
-  const factory = schema.format === 'numeric' || readsTextItself(context) ? 't.Numeric' : 't.Number'
-  return `${factory}(${opts})`
+  return orLater(schema, context, (inner) => {
+    const isText = schema.format === 'numeric' || readsTextItself(inner)
+    return `${isText ? 't.Numeric' : 't.Number'}(${opts})`
+  })
 }

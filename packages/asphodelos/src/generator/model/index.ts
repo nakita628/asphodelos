@@ -41,8 +41,7 @@ export type ${className}=typeof ${className}
   const valueImport = /\bValue\.(?:Check|Decode)\(/u.test(entries)
     ? `import {Value} from '@sinclair/typebox/value'\n`
     : ''
-  const elysiaImport = /\bnew ValidationError\(/u.test(entries) ? 't,ValidationError' : 't'
-  return `import {${elysiaImport},type UnwrapSchema} from 'elysia'
+  return `import {t,type UnwrapSchema} from 'elysia'
 ${valueImport}${componentImport}
 export const ${className}={${entries}} as const
 

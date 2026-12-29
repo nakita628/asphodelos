@@ -7,6 +7,7 @@ import {
   _enum,
   array,
   boolean,
+  branchContext,
   integer,
   intersect,
   literalSchema,
@@ -49,6 +50,8 @@ export type TypeboxCtx = {
    * `null` is then read from its spelling, where a JSON body would carry the value itself.
    */
   readonly text?: true
+  /** On a branch of a union that arrives as text, the branches after it. */
+  readonly later?: readonly Schema[] | undefined
 }
 
 /** Whether the value this schema describes reaches Elysia as text. */
@@ -136,8 +139,11 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
   // that apply to it; `null` among them is added by `wrap`, as it is for a single type.
   const listed = isTypeArray(schema.type) ? schema.type.filter((kind) => kind !== 'null') : []
   if (listed.length > 1) {
-    const members = listed.map((type) => ofType(schema, type))
-    return readonly(wrap(union(members, undefined, context), schema, context), enabled)
+    const members = listed.map((kind) => ofType(schema, kind))
+    const branches = members.map((member, index) =>
+      typebox(member, branchContext(context, members.slice(index + 1))),
+    )
+    return readonly(wrap(`t.Union([${branches.join(',')}])`, schema, context), enabled)
   }
   // Bound to a const so TypeScript can see the switch below is exhaustive over `Type`.
   const primary = schemaType(schema)
@@ -145,7 +151,7 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
     case 'string':
       return readonly(wrap(brand(string(schema, context), schema), schema, context), enabled)
     case 'integer':
-      return readonly(wrap(brand(integer(schema), schema), schema, context), enabled)
+      return readonly(wrap(brand(integer(schema, context), schema), schema, context), enabled)
     case 'number':
       return readonly(wrap(brand(number(schema, context), schema), schema, context), enabled)
     case 'boolean':

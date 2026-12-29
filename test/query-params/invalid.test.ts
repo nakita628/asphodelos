@@ -242,9 +242,9 @@ describe('combinators: the text is read once', () => {
     ['allof', 'x', ['allof']],
     ['oneof', 'x', ['oneof']],
     ['anyof', 'x', ['anyof']],
-    // The branches read the text in turn, and Elysia hears of it when none accepts it.
+    ['ranges', 'x', ['ranges']],
+    // Elysia names no parameter for a number that is out of its bounds.
     ['ranges', '5', ['']],
-    ['ranges', 'x', ['']],
   ])('%s rejects %j', async (name, value, issues) => {
     await rejects(`/combinators?${name}=${value}`, issues)
   })
