@@ -233,9 +233,9 @@ export const items = new Elysia().get('/items', () => {})
       "import { Elysia } from 'elysia'\nimport { b } from './b';\n\n[1].map(String)\nexport const app = new Elysia()\n",
     ],
     [
-      'instead of one that binds its name',
+      'nowhere where the user has its name for something else',
       "import { Elysia } from 'elysia'\nimport { a as b } from './a'\nexport const app = new Elysia()\n",
-      "import { Elysia } from 'elysia'\n\nimport { b } from './b'\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\nimport { a as b } from './a'\nexport const app = new Elysia()\n",
     ],
     [
       'below a hashbang',
@@ -255,17 +255,6 @@ export const items = new Elysia().get('/items', () => {})
   ])('adds an import %s', (_, existing, merged) => {
     const generated =
       "import { Elysia } from 'elysia'\nimport { b } from './b'\n\nexport const app = new Elysia()\n"
-    expect(mergeSource(existing, generated)).toBe(merged)
-    expect(mergeSource(merged, generated)).toBe(merged)
-  })
-
-  it('adds the import of a module again whose own import loses its names', () => {
-    const existing =
-      "import { users as people } from './modules/users'\nexport const app = new Elysia().use(people)\n"
-    const generated =
-      "import { people } from './modules/people'\nimport { users } from './modules/users'\n\nexport const app = new Elysia().use(people).use(users)\n"
-    const merged =
-      "\nimport { people } from './modules/people'\nimport { users } from './modules/users'\nexport const app = new Elysia().use(people)\n"
     expect(mergeSource(existing, generated)).toBe(merged)
     expect(mergeSource(merged, generated)).toBe(merged)
   })

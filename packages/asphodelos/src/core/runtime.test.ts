@@ -1,8 +1,8 @@
 // `sess_<id>` is the cookie shape the parameter pattern under test expects.
 // cspell:ignore sess
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { TSchema } from '@sinclair/typebox'
@@ -36,9 +36,8 @@ afterAll(() => {
   for (const dir of workdirs) rmSync(dir, { recursive: true, force: true })
 })
 
-/** Generates the app, its resource modules and `components/schemas.ts` into a fresh directory. */
-async function generate(api: OpenAPI) {
-  const dir = mkdtempSync(path.join(PKG_ROOT, 'tmp-runtime-'))
+/** Generates the app, its resource modules and `components/schemas.ts`, into a fresh directory. */
+async function generate(api: OpenAPI, dir = mkdtempSync(path.join(PKG_ROOT, 'tmp-runtime-'))) {
   workdirs.push(dir)
   const componentsOutput = path.join(dir, 'src/components/schemas.ts')
   const components = { schemas: { output: componentsOutput, split: false } }
@@ -1916,6 +1915,116 @@ describe('a path parameter that the document does not declare', () => {
       }
     },
   )
+})
+
+describe('a document that has more than the app was generated from', () => {
+  const item: Schema = {
+    type: 'object',
+    required: ['title'],
+    properties: { title: { type: 'string' } },
+  }
+  const content = { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } } as const
+  const responses = { '204': { description: 'OK' } }
+  const id = { name: 'id', in: 'path', required: true, schema: { type: 'integer' } } as const
+  const documentOf = (paths: OpenAPI['paths']): OpenAPI => ({
+    openapi: '3.1.0',
+    info: { title: 'items', version: '1.0.0' },
+    paths,
+    components: { schemas: { Item: item } },
+  })
+  const read = { get: { operationId: 'readItem', parameters: [id], responses } }
+  const before = documentOf({ '/items/{id}': read })
+  const after = documentOf({
+    '/items': {
+      post: { operationId: 'addItem', requestBody: { required: true, content }, responses },
+    },
+    '/items/{id}': {
+      ...read,
+      delete: { operationId: 'dropItem', parameters: [id], responses },
+    },
+    '/other': { get: { operationId: 'getOther', responses } },
+  })
+
+  async function answers(dir: string) {
+    const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
+    const requests: readonly (readonly [string, string, unknown?])[] = [
+      ['GET', '/items/1'],
+      ['GET', '/items/x'],
+      ['POST', '/items', { title: 'x' }],
+      ['POST', '/items', {}],
+      ['DELETE', '/items/1'],
+      ['DELETE', '/items/x'],
+      ['GET', '/other'],
+    ]
+    const statuses = requests.map(async ([method, url, body]) => {
+      const init = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }
+      const headers = { 'content-type': 'application/json' }
+      const request = new Request(`http://localhost${url}`, { ...init, headers })
+      return (await app.handle(request)).status
+    })
+    return Promise.all(statuses)
+  }
+
+  it('is answered by the app after the next run as by a new one', async () => {
+    const { dir } = await generate(before)
+    await generate(after, dir)
+    const fresh = await generate(after)
+    expect(await answers(dir)).toStrictEqual([200, 422, 200, 422, 200, 422, 200])
+    expect(await answers(fresh.dir)).toStrictEqual(await answers(dir))
+    const chainOf = async (at: string, file: string) =>
+      (await readFile(path.join(at, file), 'utf8')).split('export const').slice(1)
+    for (const file of ['src/index.ts', 'src/modules/items/index.ts']) {
+      expect(await chainOf(dir, file)).toStrictEqual(await chainOf(fresh.dir, file))
+    }
+  })
+
+  it('keeps the handlers and the guard that the user has in other files', async () => {
+    const { dir } = await generate(before)
+    const files = {
+      'src/modules/items/reads.ts': `import { Elysia } from 'elysia'
+export const reads = new Elysia().get('/items/:id', () => 'mine')`,
+      'src/modules/items/index.ts': `import { Elysia } from 'elysia'
+import { reads } from './reads'
+export const items = new Elysia().use(reads)`,
+      'src/api/v1.ts': `import { Elysia } from 'elysia'
+import { items } from '../modules/items/index.js'
+export const v1 = new Elysia()
+  .onBeforeHandle(({ headers, status }) => (headers['key'] ? undefined : status(401)))
+  .use(items)`,
+      'src/api/index.ts': `import { Elysia } from 'elysia'
+import { v1 } from './v1'
+export const api = new Elysia().use(v1)`,
+      'src/index.ts': `import { Elysia } from 'elysia'
+import { api } from './api'
+export const app = new Elysia().get('/health', () => 'ok').use(api)`,
+    }
+    await mkdir(path.join(dir, 'src/api'))
+    const writes = Object.entries(files).map(([file, code]) =>
+      writeFile(path.join(dir, file), code),
+    )
+    await Promise.all(writes)
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const health = { get: { operationId: 'getHealth', responses } }
+    await generate({ ...after, paths: { ...after.paths, '/health': health } }, dir)
+    const warnings = warn.mock.calls.map(([message]) => String(message))
+    warn.mockRestore()
+    const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
+    const ask = async (method: string, url: string, headers = {}) => {
+      const response = await app.handle(new Request(`http://localhost${url}`, { method, headers }))
+      return [response.status, await response.text()]
+    }
+    expect(await ask('GET', '/items/1')).toStrictEqual([401, 'Unauthorized'])
+    expect(await ask('GET', '/items/1', { key: 'a' })).toStrictEqual([200, 'mine'])
+    expect(await ask('DELETE', '/items/1')).toStrictEqual([401, 'Unauthorized'])
+    expect(await ask('DELETE', '/items/1', { key: 'a' })).toStrictEqual([200, ''])
+    expect(await ask('GET', '/health')).toStrictEqual([200, 'ok'])
+    // The module beside it is behind the guard, so the user has to say where it goes.
+    expect(await ask('GET', '/other')).toStrictEqual([404, 'NOT_FOUND'])
+    const entry = path.relative(process.cwd(), path.join(dir, 'src/index.ts'))
+    expect(warnings).toContain(
+      `[asphodelos] left out of ${entry}: .use(other), as .use(items), which is next to it, is mounted in another way`,
+    )
+  })
 })
 
 describe('header / cookie / query parameter wiring', () => {

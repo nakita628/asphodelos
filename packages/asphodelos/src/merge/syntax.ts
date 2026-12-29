@@ -18,10 +18,11 @@ export type Source = {
   readonly errors: readonly string[]
 }
 
-export function parseSource(code: string): Source {
+/** Parses a module as TypeScript, one whose `file` ends like it with JSX. */
+export function parseSource(code: string, file = 'module.ts'): Source {
   // oxlint-disable-next-line node/no-sync -- parses a string in memory; there is no I/O to block on
-  const { program, comments, errors } = parseSync('module.ts', code, {
-    lang: 'ts',
+  const { program, comments, errors } = parseSync(file, code, {
+    lang: file.endsWith('x') ? 'tsx' : 'ts',
     sourceType: 'module',
   })
   return { code, program, comments, errors: errors.map((error) => error.message) }
@@ -102,6 +103,15 @@ export function below(source: Source, index: number, text: string): Edit {
       !/[[(`/+-]/u.test(code.charAt(next.start)))
   const [before, after] = [at === 0 ? '' : '\n', isTop ? '\n\n' : '']
   return { start: at, end: at, text: `${before}${text}${isApart ? '' : ';'}${after}` }
+}
+
+/** The change that puts `text` where something ends, behind a comment that trails it on its line. */
+export function behind({ code, comments }: Source, end: number, text: string): Edit {
+  const comment = comments.find(({ start }) => start >= end)
+  const isTrailing = comment && /^[^\S\n]*$/u.test(code.slice(end, comment.start))
+  return isTrailing
+    ? { start: comment.end, end: comment.end, text: `\n${text}` }
+    : { start: end, end, text }
 }
 
 /** `code` with the `edits` made, those at one place in the order they are listed in. */
