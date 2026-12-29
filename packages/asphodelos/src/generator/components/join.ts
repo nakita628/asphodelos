@@ -186,7 +186,6 @@ const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown, nest: Nest) => unkno
   ['dependentRequired', (a, b) => bothMaps(a, b, bothLists)],
   ['dependentSchemas', bothMaps],
   ['propertyNames', (a, b, nest) => nest(a, b)],
-  ['not', (a, b) => ({ anyOf: [a, b] })],
   ['items', (a, b, nest) => nest(a, b)],
   ['additionalProperties', (a, b, nest) => a !== false && b !== false && nest(a, b)],
 ] satisfies [string, (a: unknown, b: unknown, nest: Nest) => unknown][])
@@ -328,20 +327,6 @@ export function plain(written: Schema): Schema {
 
 export function isDate(format: unknown) {
   return DATES.has(format)
-}
-
-// The keywords of an object that are checked in a transform, each with a message of its own.
-const WRAPPED = ['propertyNames', 'patternProperties', 'dependentRequired', 'dependentSchemas']
-
-/** Whether TypeBox refuses a part in an intersection, as Elysia reads it through a transform. */
-export function isTransform(part: Schema) {
-  const [type, ...others] = typesOf(part) ?? []
-  // A union of it with `null` or with another type is no transform itself.
-  if (isNullable(part) || others.length > 0 || part.enum) return false
-  if (part['x-transform'] !== undefined || type === 'integer') return true
-  if (type !== 'string') return WRAPPED.some((key) => key in part && `x-${key}-message` in part)
-  const steps = ['x-trim', 'x-toLowerCase', 'x-toUpperCase', 'x-normalize', 'x-lowercase']
-  return isDate(part.format) || [...steps, 'x-uppercase'].some((key) => key in part)
 }
 
 // The checks that a schema is rendered without, for what it is rendered from: a `t.Date`, a

@@ -1405,9 +1405,6 @@ describe('objects in an allOf', () => {
           Puppy: {
             allOf: [to('Dog'), { type: 'object', properties: { mother: to('Dog') } }],
           },
-          Stray: {
-            allOf: [to('Pet'), { not: { required: ['born', 'owner'] } }],
-          },
         },
       },
     }),
@@ -1415,12 +1412,7 @@ describe('objects in an allOf', () => {
 
   const pet = { name: 'Rex', age: 3, born: '2020-01-01', owner: { first: 'A' } }
   const dog = { ...pet, bark: 'woof', owner: { first: 'A', last: 'B' } }
-  const values = {
-    Pet: pet,
-    Dog: dog,
-    Puppy: { ...dog, mother: dog },
-    Stray: { name: 'Rex', age: 3, born: '2020-01-01' },
-  } as const
+  const values = { Pet: pet, Dog: dog, Puppy: { ...dog, mother: dog } } as const
   type Name = keyof typeof values
 
   /** An app with a route per component, which answers with the body it reads. */
@@ -1430,7 +1422,7 @@ describe('objects in an allOf', () => {
       readonly [name in `${Name}Schema`]: TSchema
     }
     const app = new Elysia()
-    for (const name of ['Pet', 'Dog', 'Puppy', 'Stray'] as const) {
+    for (const name of ['Pet', 'Dog', 'Puppy'] as const) {
       const schema = found[`${name}Schema`]
       app.post(`/${name}`, ({ body }) => body as never, { body: schema, response: schema })
     }
@@ -1454,8 +1446,6 @@ describe('objects in an allOf', () => {
     ['Dog', 'born', 'soon'],
     ['Puppy', 'owner', { last: 'B' }],
     ['Puppy', 'mother', pet],
-    ['Stray', 'owner', { first: 'A' }],
-    ['Stray', 'age', 'three'],
   ])('refuses a %s whose %s is %p', async (name, key, wrong) => {
     const app = await echo()
     const { status } = await app.handle(jsonRequest(`/${name}`, { ...values[name], [key]: wrong }))
@@ -1529,6 +1519,67 @@ describe('a union in an allOf', () => {
     ]) {
       expect((await app.handle(jsonRequest('/', hold(wrong)))).status).toBe(422)
     }
+  })
+})
+
+describe('a not', () => {
+  const Pair = {
+    type: 'object',
+    properties: { a: { type: 'string' }, on: { type: 'string', format: 'date' } },
+  } as const
+  const built = generateOnce(
+    applyTogether({
+      openapi: '3.1.0',
+      info: { title: 'nots', version: '1.0.0' },
+      paths: {
+        '/nots': { get: { operationId: 'nots', responses: { '204': { description: 'OK' } } } },
+      },
+      components: {
+        schemas: {
+          Pair,
+          Apart: {
+            allOf: [{ $ref: '#/components/schemas/Pair' }, { not: { required: ['a', 'on'] } }],
+          },
+          Other: { not: { type: 'integer' } },
+        },
+      },
+    }),
+  )
+  const apart = [{ a: 'x' }, { on: '2020-01-01T00:00:00.000Z' }, {}]
+
+  it.each<[string, 'Apart' | 'Other', (not: TSchema) => TSchema, readonly unknown[], unknown]>([
+    ['itself', 'Other', (not) => not, ['x', { a: 1 }], 5],
+    ['in a list', 'Other', (not) => t.Array(not), [[], ['x', true]], ['x', 5]],
+    ['in a union', 'Other', (not) => t.Union([t.Object({ a: t.String() }), not]), ['x'], 5],
+    ['in a property', 'Other', (not) => t.Object({ not }), [{ not: 'x' }], { not: 5 }],
+    ['in an allOf', 'Apart', (not) => not, apart, { a: 'x', on: '2020-01-01T00:00:00.000Z' }],
+  ])('is read and written %s', async (_, name, around, right, wrong) => {
+    const { dir } = await built()
+    const found: { readonly ApartSchema: TSchema; readonly OtherSchema: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = around(found[`${name}Schema`])
+    const app = new Elysia()
+      .post('/', ({ body }) => Response.json(body), { body: schema })
+      .post('/written', () => wrong as never, { response: schema })
+    for (const value of right) {
+      const response = await app.handle(jsonRequest('/', value))
+      expect(await response.json()).toStrictEqual(value)
+    }
+    expect((await app.handle(jsonRequest('/', wrong))).status).toBe(422)
+    expect((await app.handle(jsonRequest('/written', {}))).status).toBe(422)
+  })
+
+  it('is read from a query', async () => {
+    const { dir } = await built()
+    const found: { readonly OtherSchema: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const app = new Elysia().get('/', ({ query }) => Response.json(query), {
+      query: t.Object({ q: found.OtherSchema }),
+    })
+    const response = await app.handle(new Request('http://localhost/?q=x'))
+    expect(await response.json()).toStrictEqual({ q: 'x' })
   })
 })
 

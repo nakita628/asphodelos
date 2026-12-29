@@ -203,25 +203,6 @@ describe('schemaToFaker — composites', () => {
   })
 })
 
-describe('schemaToFaker — not', () => {
-  it.each<[string, Schema['not'], readonly string[]]>([
-    ['the last of the names it requires', { required: ['a', 'b'] }, ['a', 'c']],
-    ['one that the object does not require itself', { required: ['b', 'c'] }, ['a', 'c']],
-    ['one for each', { anyOf: [{ required: ['a'] }, { required: ['b'] }] }, ['c']],
-    ['none where it requires none', { minProperties: 9 }, ['a', 'b', 'c']],
-  ])('goes without %s', (_, not, names) => {
-    const properties = {
-      a: { type: 'string' },
-      b: { type: 'string' },
-      c: { type: 'string' },
-    } as const
-    const code = schemaToFaker({ type: 'object', properties, required: ['c'], not })
-    expect([...code.matchAll(/(\w): faker/gu)].map(([, name]) => name ?? '')).toStrictEqual([
-      ...names,
-    ])
-  })
-})
-
 describe('schemaToFaker — injection hardening', () => {
   it('mockName drops dots and neutralizes non-identifier characters', () => {
     expect(mockName('Foo.Bar')).toBe('mockFooBar')

@@ -126,7 +126,7 @@ export function typebox(schema: Schema, context: TypeboxCtx = {}): string {
       )
       return typebox({ ...schema, not: undefined }, context)
     }
-    return readonly(wrap(notType(schema.not, schema, context), schema, context), enabled)
+    return readonly(wrap(notType(schema.not, schema), schema, context), enabled)
   }
   if (schema.enum) {
     const literal = readLiteralsFromText(_enum(schema), schema.enum, context)

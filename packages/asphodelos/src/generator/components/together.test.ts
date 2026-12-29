@@ -585,10 +585,14 @@ describe('applyTogether', () => {
       },
     ],
     ['an enum and a format', { allOf: [to('Host'), { type: 'string', format: 'ipv4' }] }],
+    ['a not', { allOf: [to('Rate'), { not: { const: 5 } }] }],
+    ['a not of a nullable integer', { allOf: [to('Maybe'), { not: { const: 0 } }] }],
     ['a union and a type', { allOf: [to('Either'), { type: 'string' }] }],
   ])('returns %s as it is', (_, schema) => {
     const { schema: joined, warnings } = apply(schema, {
       Host: { type: 'string', enum: ['127.0.0.1', 'localhost'] },
+      Rate: { type: 'number' },
+      Maybe: { type: ['integer', 'null'] },
       Either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
     })
     expect(joined).toBe(schema)
@@ -694,21 +698,6 @@ describe('applyTogether', () => {
       type: 'object',
       properties: { a: { type: 'string' }, b: { type: 'string' } },
     })
-  })
-
-  it('joins a not like any other keyword', () => {
-    const both: Schema = { required: ['name', 'born'] }
-    const { schema, warnings } = apply({ allOf: [to('Pet'), { not: both }] })
-    expect(schema).toStrictEqual({ ...SCHEMAS.Pet, not: both })
-    expect(apply({ ...to('Name'), not: { const: 'x' } }).schema).toStrictEqual({
-      ...SCHEMAS.Name,
-      not: { const: 'x' },
-    })
-    // Nothing may fit either of them.
-    expect(
-      apply({ allOf: [to('Count'), { not: { const: 5 } }, { not: { minimum: 9 } }] }).schema?.not,
-    ).toStrictEqual({ anyOf: [{ const: 5 }, { minimum: 9 }] })
-    expect(warnings).toStrictEqual([])
   })
 
   it('uses a verbatim transform for the whole schema', () => {
@@ -938,6 +927,7 @@ describe('applyTogether', () => {
       'properties written with Closed',
     ],
     ['no common member', { ...to('Color'), enum: ['black'] }, 'enum written with Color'],
+    ['a not', { ...to('Name'), not: { const: 'x' } }, 'not written with Name'],
     ['a verbatim transform', { ...to('Custom'), maxLength: 3 }, 'maxLength written with Custom'],
     [
       'another type',

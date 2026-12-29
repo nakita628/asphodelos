@@ -8,11 +8,11 @@ import {
   isAccepting,
   isAsserting,
   isAssertion,
+  isDate,
   isNullable,
   isOpen,
   isRefusingNull,
   isSame,
-  isTransform,
   join,
   NULLABLE,
   plain,
@@ -109,7 +109,7 @@ function membersOf(allOf: Schema['allOf']): readonly Schema[] {
 }
 
 function isUnion(schema: Schema) {
-  return schema.oneOf !== undefined || schema.anyOf !== undefined
+  return [schema.oneOf, schema.anyOf, schema.not].some((value) => value !== undefined)
 }
 
 /** Whether the generators read a schema by one keyword, past the others written beside it. */
@@ -172,6 +172,20 @@ function isEvery(member: Member, is: (part: Schema) => boolean) {
 
 function isSome(member: Member, is: (part: Schema) => boolean) {
   return member.parts?.some(({ schema }) => is(schema)) === true
+}
+
+// The keywords of an object that are checked in a transform, each with a message of its own.
+const WRAPPED = ['propertyNames', 'patternProperties', 'dependentRequired', 'dependentSchemas']
+
+/** Whether TypeBox refuses a part in an intersection, as Elysia reads it through a transform. */
+function isTransform(part: Schema) {
+  const [type, ...others] = typesOf(part) ?? []
+  // A union of it with `null` or with another type is no transform itself.
+  if (isNullable(part) || others.length > 0 || part.enum) return false
+  if (part['x-transform'] !== undefined || type === 'integer') return true
+  if (type !== 'string') return WRAPPED.some((key) => key in part && `x-${key}-message` in part)
+  const steps = ['x-trim', 'x-toLowerCase', 'x-toUpperCase', 'x-normalize', 'x-lowercase']
+  return isDate(part.format) || [...steps, 'x-uppercase'].some((key) => key in part)
 }
 
 /**

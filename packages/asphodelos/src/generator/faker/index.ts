@@ -267,13 +267,6 @@ function mockedMembers({ allOf = [], properties }: Schema): readonly Schema[] {
   return allOf.length === 1 && !properties ? allOf : allOf.map(withoutNull)
 }
 
-/** The optional properties that a mock goes without, as a `not` refuses them with what it names. */
-function refusedNames({ not, required = [] }: Schema) {
-  const refused = not?.anyOf ?? filterDefined([not])
-  const names = refused.map((one) => one.required?.findLast((name) => !required.includes(name)))
-  return new Set(filterDefined(names))
-}
-
 /** The type a schema is mocked by: the keywords beside a combination do not type it. */
 function mockedType(schema: Schema) {
   const isCombined = schema.allOf ?? schema.oneOf ?? schema.anyOf
@@ -461,9 +454,7 @@ export function schemaToFaker(
       .join(', ')
   }
   if (type === 'object' && schema.properties) {
-    const refused = refusedNames(schema)
-    const kept = Object.entries(schema.properties).filter(([name]) => !refused.has(name))
-    return `{ ${renderProps(Object.fromEntries(kept), schema.required)} }`
+    return `{ ${renderProps(schema.properties, schema.required)} }`
   }
   const entry = entrySchema(schema)
   if (type === 'object' && entry) {
