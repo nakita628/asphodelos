@@ -1,6 +1,9 @@
 import { describe, expect, it, spyOn } from 'bun:test'
 
-import type { OpenAPI } from '../../openapi/index.js'
+import { Effect } from 'effect'
+
+import { fmt } from '../../format/index.js'
+import type { OpenAPI, Schema } from '../../openapi/index.js'
 import { makeAppType, schemaToTs } from './index.js'
 
 const VALIDATION_ENVELOPE = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
@@ -162,6 +165,30 @@ describe('makeAppType — component aliases', () => {
     }
     const { refAliases } = makeAppType(openAPI)
     expect(refAliases).toStrictEqual(['type User = MySchema', 'type MySchema = string'])
+  })
+
+  it.each([
+    ['a reserved word', 'import'],
+    ['a word that strict mode reserves', 'interface'],
+    ['a type of TypeScript', 'string'],
+    ['an operator on types', 'keyof'],
+    ['the type of the app', 'App'],
+    ['a type the file refers to', 'Record'],
+  ])('sets a component named like %s apart', async (_, name) => {
+    const response = (schema: Schema) => ({
+      '200': { description: 'OK', content: { 'application/json': { schema } } },
+    })
+    const { refAliases, appType } = makeAppType({
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: { '/r': { get: { responses: response({ $ref: `#/components/schemas/${name}` }) } } },
+      components: {
+        schemas: { [name]: { type: 'object', additionalProperties: { type: 'string' } } },
+      },
+    })
+    expect(refAliases).toStrictEqual([`type ${name}$ = Record<string, string>`])
+    expect(appType).toContain(`response: { 200: ${name}$;`)
+    expect(await Effect.runPromise(fmt([...refAliases, appType].join('\n')))).toContain(`${name}$`)
   })
 
   it('drops orphan schemas that no route reaches', () => {

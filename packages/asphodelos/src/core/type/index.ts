@@ -23,7 +23,7 @@ import type {
   Responses,
   Schema,
 } from '../../openapi/index.js'
-import { pascalCase } from '../../utils/index.js'
+import { isReservedWord, pascalCase } from '../../utils/index.js'
 
 function primitiveTypeToTs(type: string) {
   if (type === 'string') return 'string'
@@ -33,9 +33,18 @@ function primitiveTypeToTs(type: string) {
   return 'unknown'
 }
 
+// What a type is not called here besides the reserved words: a type or an operator of TypeScript,
+// or what the file itself is written with.
+const TAKEN = new Set([
+  ...['any', 'bigint', 'boolean', 'never', 'number', 'object', 'string', 'symbol'],
+  ...['undefined', 'unknown', 'infer', 'keyof', 'readonly', 'unique'],
+  ...['App', 'ArrayBuffer', 'Blob', 'Elysia', 'File', 'Record'],
+])
+
+/** The alias a component is declared under. No other alias ends in the `$` a taken name gets. */
 function tsName(name: string) {
-  if (/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) return name
-  return pascalCase(name)
+  const alias = /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) ? name : pascalCase(name)
+  return isReservedWord(alias) || TAKEN.has(alias) ? `${alias}$` : alias
 }
 
 function literalToTs(v: unknown) {
