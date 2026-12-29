@@ -1217,6 +1217,11 @@ describe('header / cookie / query parameter wiring', () => {
               schema: { type: 'string', format: 'uuid' },
             },
             { name: 'tenant', in: 'query', required: true, schema: { type: 'string' } },
+            // OpenAPI says to ignore these three header definitions: the media types and the
+            // security schemes describe them.
+            { name: 'Accept', in: 'header', required: true, schema: { type: 'string' } },
+            { name: 'Content-Type', in: 'header', required: true, schema: { type: 'string' } },
+            { name: 'authorization', in: 'header', required: true, schema: { type: 'string' } },
           ],
           responses: { '200': { description: 'OK' } },
         },
@@ -1254,6 +1259,36 @@ describe('header / cookie / query parameter wiring', () => {
 
   it('accepts the request when all three are present and valid', async () => {
     expect((await check(VALID)).status).not.toBe(422)
+  })
+
+  it('ignores a required Accept, Content-Type or Authorization header definition', async () => {
+    const { dir } = await built()
+    const source = await readFile(path.join(dir, 'src/modules/check/model.ts'), 'utf8')
+    expect(source).not.toMatch(/accept|content-type|authorization/u)
+    expect((await check(VALID)).status).toBe(200)
+  })
+
+  // What the README tells the reader of an ignored header: Elysia keeps only the declared ones in
+  // `headers`, and the request still holds them all.
+  it('leaves an ignored header readable from the request, not from headers', async () => {
+    const { dir } = await built()
+    const { CheckModel } = (await import(path.join(dir, 'src/modules/check/model.ts'))) as {
+      CheckModel: { readonly checkHeaders: TSchema }
+    }
+    const app = new Elysia().get(
+      '/check',
+      ({ headers, request }) => ({
+        declared: Object.keys(headers as object),
+        authorization: request.headers.get('authorization'),
+      }),
+      { headers: CheckModel.checkHeaders },
+    )
+    const headers = { 'x-api-key': 'long-enough-key', authorization: 'Bearer token' }
+    const res = await app.handle(new Request('http://localhost/check', { headers }))
+    expect(await res.json()).toStrictEqual({
+      declared: ['x-api-key'],
+      authorization: 'Bearer token',
+    })
   })
 })
 

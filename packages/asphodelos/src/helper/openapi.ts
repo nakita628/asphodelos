@@ -20,7 +20,7 @@ import {
   normalizePath,
   renameOperationParams,
 } from './path-params.js'
-import { bodyInfo, makeParamsSchema, responseInfo } from './schema.js'
+import { bodyInfo, isIgnoredParameter, makeParamsSchema, responseInfo } from './schema.js'
 
 // The fields of a path item that hold one operation each.
 const OPERATION_FIELDS = [
@@ -217,12 +217,37 @@ function resolveResponse(response: Responses | Reference, components: Components
   return response
 }
 
+/**
+ * Warns about a header definition OpenAPI says to ignore, once per header with the first operation
+ * that declares it: a document tends to declare `Authorization` on every operation. A required one
+ * is no longer checked, and Elysia leaves it out of `headers` beside a declared header, so the
+ * warning says where the handler reads it.
+ */
+function warnIgnoredParameters(
+  method: string,
+  path: string,
+  operation: Operation,
+  components: Components | undefined,
+  warned: Set<string>,
+) {
+  for (const p of operation.parameters ?? []) {
+    const parameter = resolveParameter(p, components)
+    if (!parameter || !isIgnoredParameter(parameter)) continue
+    const name = parameter.name.toLowerCase()
+    if (warned.has(name)) continue
+    warned.add(name)
+    console.warn(
+      `[asphodelos] the '${parameter.name}' header parameter (first on ${method.toUpperCase()} ${path}) is ignored, as OpenAPI specifies: it is neither validated nor typed. Read the header from request.headers`,
+    )
+  }
+}
+
 export function resolveOperation(operation: Operation, components: Components | undefined) {
   return {
     ...operation,
     parameters: (operation.parameters ?? [])
       .map((p) => resolveParameter(p, components))
-      .filter((p): p is Parameter => p !== undefined),
+      .filter((p): p is Parameter => p !== undefined && !isIgnoredParameter(p)),
     requestBody: resolveRequestBody(operation.requestBody, components),
     responses: Object.fromEntries(
       Object.entries(operation.responses ?? {}).map(([status, response]) => [
@@ -473,17 +498,17 @@ function walk(
   pathItem: PathItem,
   api: OpenAPI,
   canonical: ReadonlyMap<string, string>,
+  warned: Set<string>,
 ) {
   const resolved = resolvePathItem(pathItem, api)
   const { path: normalizedPath, renames } = normalizePath(path, canonical)
   return HTTP_METHODS.flatMap((method) => {
     const operation = resolved[method]
     if (!operation) return []
+    const merged = withPathItemParameters(operation, resolved.parameters ?? [], api.components)
+    warnIgnoredParameters(method, path, merged, api.components, warned)
     const resolvedOperation = renameOperationParams(
-      resolveOperation(
-        withPathItemParameters(operation, resolved.parameters ?? [], api.components),
-        api.components,
-      ),
+      resolveOperation(merged, api.components),
       renames,
     )
     return [
@@ -509,10 +534,12 @@ export function operationsByResource(api: OpenAPI) {
     bucket.push(item)
     grouped.set(resource, bucket)
   }
+  const warned = new Set<string>()
   for (const [path, pathItem] of Object.entries(api.paths ?? {})) {
     if (!pathItem || !isElysiaRoutePath(path)) continue
-    for (const [resource, route] of walk(path, resourceName(path), pathItem, api, canonical)) {
-      collect(resource, route)
+    const resource = resourceName(path)
+    for (const [key, route] of walk(path, resource, pathItem, api, canonical, warned)) {
+      collect(key, route)
     }
   }
   for (const [event, pathItem] of Object.entries(api.webhooks ?? {})) {
@@ -523,6 +550,7 @@ export function operationsByResource(api: OpenAPI) {
       pathItem,
       api,
       canonical,
+      warned,
     )) {
       collect(resource, route)
     }

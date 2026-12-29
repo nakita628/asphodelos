@@ -5,6 +5,7 @@ import {
   bodyInfo,
   collectSchemaRefs,
   inlineScalarRefs,
+  isIgnoredParameter,
   jsonMediaType,
   jsonResponseSchema,
   jsonSchema,
@@ -18,6 +19,20 @@ import {
   stringifyRefs,
   topoSortSchemas,
 } from './schema.js'
+
+describe('isIgnoredParameter', () => {
+  it('ignores the Accept, Content-Type and Authorization headers, whatever their case', () => {
+    expect(isIgnoredParameter({ in: 'header', name: 'Accept' })).toBe(true)
+    expect(isIgnoredParameter({ in: 'header', name: 'content-type' })).toBe(true)
+    expect(isIgnoredParameter({ in: 'header', name: 'AUTHORIZATION' })).toBe(true)
+  })
+
+  it('keeps any other header, and the same names outside the headers', () => {
+    expect(isIgnoredParameter({ in: 'header', name: 'X-Region' })).toBe(false)
+    expect(isIgnoredParameter({ in: 'query', name: 'accept' })).toBe(false)
+    expect(isIgnoredParameter({ in: 'cookie', name: 'Authorization' })).toBe(false)
+  })
+})
 
 describe('jsonSchema', () => {
   it('returns the application/json schema from a content map', () => {

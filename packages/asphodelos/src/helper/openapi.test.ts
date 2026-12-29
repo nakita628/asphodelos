@@ -127,6 +127,29 @@ describe('operationsByResource', () => {
     expect(result.get('orders')?.length).toBe(1)
   })
 
+  it('warns about an ignored header definition once, with the first operation that declares it', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const headers = (...names: readonly string[]) =>
+      names.map((name) => ({ name, in: 'header' as const, required: true }))
+    const responses = { '204': { description: 'ok' } }
+    try {
+      operationsByResource({
+        openapi: '3.1.0',
+        info: { title: 'T', version: '0' },
+        paths: {
+          '/a': { get: { parameters: headers('Authorization', 'X-Region'), responses } },
+          '/b': { post: { parameters: headers('authorization', 'Accept'), responses } },
+        },
+      })
+      expect(warn.mock.calls.map(([message]: readonly unknown[]) => message)).toStrictEqual([
+        "[asphodelos] the 'Authorization' header parameter (first on GET /a) is ignored, as OpenAPI specifies: it is neither validated nor typed. Read the header from request.headers",
+        "[asphodelos] the 'Accept' header parameter (first on POST /b) is ignored, as OpenAPI specifies: it is neither validated nor typed. Read the header from request.headers",
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('leaves out a path key with a query string after a path parameter', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {

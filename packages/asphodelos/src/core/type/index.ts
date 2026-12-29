@@ -7,7 +7,12 @@ import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index
 import { HTTP_METHODS } from '../../helper/index.js'
 import { expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
-import { collectSchemaRefs, jsonResponseSchema, parameterSchema } from '../../helper/schema.js'
+import {
+  collectSchemaRefs,
+  isIgnoredParameter,
+  jsonResponseSchema,
+  parameterSchema,
+} from '../../helper/schema.js'
 import type {
   Media,
   OpenAPI,
@@ -199,7 +204,7 @@ function paramsTs(
 ) {
   const resolved = params
     .map((p) => resolveParameter(p, components))
-    .filter((p): p is Parameter => p?.in === where)
+    .filter((p): p is Parameter => p?.in === where && !isIgnoredParameter(p))
   if (resolved.length === 0) return '{}'
   const entries = resolved.map((p) => {
     const opt = p.required ? '' : '?'

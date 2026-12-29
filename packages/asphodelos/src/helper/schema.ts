@@ -23,6 +23,19 @@ function pickVendorExtensions(source: { readonly [k: string]: unknown } | undefi
   return picked
 }
 
+/**
+ * Whether OpenAPI tells consumers to ignore this parameter definition: a header named `Accept`,
+ * `Content-Type` or `Authorization` (case-insensitively), which the media types and the security
+ * schemes describe instead.
+ */
+export function isIgnoredParameter(p: { readonly in?: string; readonly name?: string }) {
+  return (
+    p.in === 'header' &&
+    typeof p.name === 'string' &&
+    ['accept', 'content-type', 'authorization'].includes(p.name.toLowerCase())
+  )
+}
+
 export function jsonSchema(
   content:
     | {

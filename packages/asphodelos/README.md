@@ -744,6 +744,11 @@ Create the app with `new Elysia({ normalize: false })` to have such a key reject
 
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.
+A header parameter named `Accept`, `Content-Type` or `Authorization` is ignored, as OpenAPI
+specifies: the media types and the security schemes describe those headers. It is neither validated
+nor typed, and generation warns about it. Read such a header from the request
+(`request.headers.get('authorization')`): once an operation declares another header, Elysia keeps
+only the declared ones in `headers`.
 
 A response range such as `2XX` with a JSON schema is declared for every status Elysia names in it
 that carries a body (`200`–`208` without `204` and `205` for `2XX`), since Elysia validates a
