@@ -59,9 +59,19 @@ describe('canonicalParamNames', () => {
       ['/x/{user}/{user_name}', '/x/{user}', '/x/{user}/{user_name}/y'],
     ],
     [
+      'a name to a place further in that has text before it, which is never renamed',
+      ['/apps/{id}/v{version}', '/apps/{version}'],
+      ['/apps/{id}/v{version}', '/apps/{id}'],
+    ],
+    [
       'every name it has, for one with a number',
       ['/flags/{env}/{flag}', '/flags/{flag}/targets/{env}'],
       ['/flags/{flag2}/{flag}', '/flags/{flag2}/targets/{env}'],
+    ],
+    [
+      'a name with a number to a place before it that has text before it',
+      ['/v{flag2}/{env}/{flag}', '/v{flag2}/{flag}/targets/{env}'],
+      ['/v{flag2}/{flag3}/{flag}', '/v{flag2}/{flag3}/targets/{env}'],
     ],
   ])('leaves %s', (_, paths, routed) => {
     const canon = canonicalParamNames(paths)
@@ -87,6 +97,14 @@ describe('normalizePath', () => {
     const result = normalizePath('/audiences/{audience_id}/contacts/{email}', canon)
     expect(result.path).toBe('/audiences/{audience_id}/contacts/{email}')
     expect(result.renames.size).toBe(0)
+  })
+
+  it('keeps the mark of an optional parameter, which is no part of its name', () => {
+    expect(canonicalParamNames(['/posts/{id?}', '/posts/{id}/comments']).size).toBe(0)
+    const canon = canonicalParamNames(['/posts/{id?}', '/posts/{post}/comments'])
+    const result = normalizePath('/posts/{id?}', canon)
+    expect(result.path).toBe('/posts/{post?}')
+    expect(Object.fromEntries(result.renames)).toStrictEqual({ id: 'post' })
   })
 
   it('is a no-op when no canonical names apply', () => {

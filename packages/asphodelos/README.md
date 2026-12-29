@@ -799,8 +799,8 @@ undeclared keys that set two objects apart are gone before it runs, and `t.Integ
 of digits that `t.String()` takes too.
 
 Elysia takes one parameter name for a place in the paths. Where the document has several, as in
-`/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use the longest one for
-all of them, `params.userId`, unless a path has it further in as well.
+`/users/{id}` and `/users/{userId}/posts`, the app, its types and the mock use one for all of them:
+the longest identifier, `params.userId`, unless a path has it further in as well.
 
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.

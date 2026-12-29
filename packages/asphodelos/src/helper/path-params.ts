@@ -1,17 +1,30 @@
 import { isReference } from '../guard/index.js'
 import type { Operation } from '../openapi/index.js'
 
-function paramToken(segment: string) {
-  return /^\{(.+)\}$/u.exec(segment)?.[1] ?? null
+/**
+ * The parameter a segment ends with: the text before it, its name, and the `?` that Elysia reads as
+ * optional. A path with text after one is left out beforehand ({@link isElysiaRoutePath}).
+ */
+function paramOf(segment: string) {
+  const [, before = '', name, optional = ''] = /^([^{]*)\{(.+?)(\??)\}$/u.exec(segment) ?? []
+  return name === undefined ? null : { before, name, optional }
 }
 
-/** The places that have a parameter in a path, outermost first: `users/{}`, `users/{}/posts/{}`. */
+/** Whether a segment is a parameter as a whole, and so one place whatever it is named. */
+function isPlace(segment: string) {
+  return paramOf(segment)?.before === ''
+}
+
+/**
+ * The places that have a parameter in a path, outermost first: `users/{}`, `users/{}/posts/{}`. One
+ * with text before it, `v{version}`, is a place of its own for each name.
+ */
 function placesOf(path: string) {
   const segments = path.split('/').filter(Boolean)
-  const spelled = segments.map((segment) => (paramToken(segment) === null ? segment : '{}'))
+  const spelled = segments.map((segment) => (isPlace(segment) ? '{}' : segment))
   return segments.flatMap((segment, index) => {
-    const name = paramToken(segment)
-    return name === null ? [] : [{ place: spelled.slice(0, index + 1).join('/'), name }]
+    const param = paramOf(segment)
+    return param ? [{ place: spelled.slice(0, index + 1).join('/'), name: param.name }] : []
   })
 }
 
@@ -63,12 +76,13 @@ export function canonicalParamNames(paths: readonly string[]): ReadonlyMap<strin
   for (const place of [...spellings.keys()].toSorted((a, b) => depthOf(b) - depthOf(a))) {
     const names = [...(spellings.get(place) ?? [])]
     const taken = new Set([...(later.get(place) ?? [])].map((other) => chosen.get(other) ?? ''))
-    const free = names.filter((name) => !taken.has(name))
+    const free = place.endsWith('{}') ? names.filter((name) => !taken.has(name)) : names
+    const written = placesOf(place).map(({ name }) => name)
     chosen.set(
       place,
       free.length > 0
         ? mostSpecific(free)
-        : setApart(mostSpecific(names), new Set([...taken, ...names])),
+        : setApart(mostSpecific(names), new Set([...taken, ...names, ...written])),
     )
   }
   return new Map(
@@ -87,19 +101,16 @@ export function normalizePath(path: string, canonical: ReadonlyMap<string, strin
   const renames = new Map<string, string>()
   const segments = path.split('/').filter(Boolean)
   const out = segments.map((segment) => {
-    const token = paramToken(segment)
-    if (token === null) {
+    const param = isPlace(segment) ? paramOf(segment) : null
+    if (param === null) {
       norm.push(segment)
       return segment
     }
-    const key = [...norm, '{}'].join('/')
     norm.push('{}')
-    const representative = canonical.get(key)
-    if (representative && representative !== token) {
-      renames.set(token, representative)
-      return `{${representative}}`
-    }
-    return segment
+    const representative = canonical.get(norm.join('/')) ?? param.name
+    if (representative === param.name) return segment
+    renames.set(param.name, representative)
+    return `{${representative}${param.optional}}`
   })
   return { path: `/${out.join('/')}`, renames }
 }
