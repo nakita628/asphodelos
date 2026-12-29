@@ -5,6 +5,7 @@ import { filterDefined } from '../../utils/index.js'
 import {
   ASSERTIONS,
   commonTypes,
+  isAccepting,
   isAsserting,
   isAssertion,
   isDate,
@@ -161,6 +162,8 @@ type Member = {
   readonly either: readonly string[]
   /** The components the parts were reached through. */
   readonly components: ReadonlyMap<string, Component>
+  /** Whether the component it refers to says of itself what is not said here. */
+  readonly isOverstating: boolean
 }
 
 function isEvery(member: Member, is: (part: Schema) => boolean) {
@@ -227,7 +230,7 @@ function isIntersection(members: readonly Member[]) {
 
 /** Whether a part renders none of its keywords: `{ maximum: 5 }`, an object that only requires. */
 function isBare(part: Schema) {
-  const checked = ['properties', 'additionalProperties', 'minProperties', 'maxProperties']
+  const checked = ['enum', 'properties', 'additionalProperties', 'minProperties', 'maxProperties']
   return !isRendered(part) || (part.type === 'object' && !checked.some((key) => key in part))
 }
 
@@ -316,6 +319,18 @@ function schemasIn(value: unknown): readonly object[] {
 // What a reference cannot carry: beside one, the generators do not read it.
 const EFFECTS = ['default', 'x-error-message', 'x-readonly'] as const
 
+function hasEffect(schema: Schema) {
+  return EFFECTS.some((key) => key in schema)
+}
+
+/** `schema` without what it says of itself. */
+function withoutNotes(schema: Schema): Schema {
+  const said = new Set<string>([...EFFECTS, 'title', 'description', 'example', 'examples'])
+  const entries = Object.entries(schema)
+  const left = entries.filter(([key]) => !said.has(key))
+  return left.length === entries.length ? schema : Object.fromEntries(left)
+}
+
 /**
  * One schema for `members`, with the components they name copied in, and for the keywords and the
  * description written beside them; `undefined` when there is none. `conflicts` collects what had
@@ -340,17 +355,17 @@ function copy(
     for (const component of copied) context.beneath.add(component)
     return undefined
   }
-  const nest: Nest = (a, b) => {
+  const nest: Nest = (a, b, unnamed) => {
     // Nothing generated refuses every value, as `false` does.
     if (a !== b && (a === false || b === false)) return undefined
-    if (isOpen(b)) return a
-    if (isOpen(a)) return b
+    if (isOpen(b) && a !== unnamed) return a
+    if (isOpen(a) && b !== unnamed) return b
     if (isSame(a, b)) return a
     if (!isRecord(a) || !isRecord(b)) return undefined
     // Each step goes further into what is written in place, or counts as another copy.
     const isDeeper = [a, b].every((side) => side.$ref !== undefined || foreign.has(side))
     const inner = { ...context, warnings: conflicts, depth: isDeeper ? depth + 1 : depth }
-    const joined = together({ allOf: [a, b] }, inner, true)
+    const joined = together({ allOf: [a, b] }, inner, { unnamed })
     if (isDeeper) foreign.add(joined)
     return joined
   }
@@ -395,9 +410,14 @@ function isContrary(members: readonly Member[], context: Context) {
   return conflicts.size > 0
 }
 
+function isWithoutNull(part: Schema) {
+  return isRefusingNull(part) && !isNullable(part)
+}
+
 /** Whether an object says nothing of the value but what the component `reference` names says too. */
 function isImplied(member: Member, reference: Member) {
   const said = (reference.parts ?? []).map(({ schema }) => schema)
+  const isNullLeft = said.some(isNullable) && !said.some(isWithoutNull)
   const isSaid = ([name, property]: readonly [string, unknown]) =>
     said.some(({ properties }) => isSame(properties?.[name], property))
   const required = new Set(said.flatMap(requiredOf))
@@ -405,6 +425,7 @@ function isImplied(member: Member, reference: Member) {
     const { properties, required: _required, ...others } = part
     return (
       isObject(part) &&
+      !(isNullLeft && isWithoutNull(part)) &&
       !isAsserting(others) &&
       Object.entries(properties ?? {}).every(isSaid) &&
       requiredOf(part).every((name) => required.has(name))
@@ -412,15 +433,27 @@ function isImplied(member: Member, reference: Member) {
   })
 }
 
+/** The last default that `members` give and all of them accept. */
+function fallbackOf(members: readonly Member[]) {
+  const parts = members.flatMap((member) => member.parts ?? []).map(({ schema }) => schema)
+  return parts
+    .map((part) => part.default)
+    .findLast((value) => value !== undefined && parts.every((part) => isAccepting(part, value)))
+}
+
 /** What `notes` say of a schema as a whole, the last one where two of them say it. */
 function noted(notes: readonly Member[]): Schema {
   const {
+    $ref: _ref,
     type: _type,
     nullable: _nullable,
     ...said
   }: Schema = Object.fromEntries(notes.flatMap(({ schema }) => Object.entries(split(schema)[1])))
   return said
 }
+
+/** Two declarations of a property, of which `unnamed` is what one object says of any other. */
+type Nested = { readonly unnamed: unknown }
 
 /** What is written together in a schema. */
 type Group = {
@@ -437,7 +470,7 @@ type Group = {
 }
 
 /** What is written together in `schema`, `undefined` where it is written alone. */
-function gather(schema: Schema, schemas: Context['schemas']): Group | undefined {
+function gather(schema: Schema, schemas: Context['schemas'], unnamed: unknown): Group | undefined {
   const { $ref, allOf, ...own } = schema
   const name = refSchemaName(schema)
   // Nor does anything go with a reference to anything but a component, which no generator reads.
@@ -457,7 +490,19 @@ function gather(schema: Schema, schemas: Context['schemas']): Group | undefined 
     const either = (found?.parts ?? [])
       .flatMap(({ schema: part }) => [part.oneOf ?? [], part.anyOf ?? []].flat())
       .flatMap((branch) => read(branch)?.names ?? [])
-    return { schema: member, parts: found?.parts, names: found?.names ?? [], either, components }
+    const parts = found?.parts
+    // What is said of any other property holds for this one, but does not describe it.
+    const isUnnamed = member === unnamed
+    return {
+      schema: isUnnamed ? withoutNotes(member) : member,
+      parts: isUnnamed
+        ? parts?.map((part) => ({ schema: withoutNotes(part.schema), from: part.from }))
+        : parts,
+      names: found?.names ?? [],
+      either,
+      components,
+      isOverstating: isUnnamed && parts?.some((part) => hasEffect(part.schema)) === true,
+    }
   })
   if (written.length < 2) return undefined
   const asserting = written.filter(
@@ -488,12 +533,13 @@ function gather(schema: Schema, schemas: Context['schemas']): Group | undefined 
  * components joined with the keywords. Objects would not do as an intersection. At the top of a
  * body or a response Elysia closes each `t.Object` in it, so that one refuses the properties of the
  * others, and it converts no property that two of them declare. Two declarations of one property
- * (`isNested`) are joined too, all the way down. A union stays in an intersection with the rest.
+ * (`nested`) are joined too, all the way down. A union stays in an intersection with the rest.
  * What cannot be joined is left as it was generated before, and the keywords that nothing checks
  * then are reported.
  */
-function together(schema: Schema, context: Context, isNested = false): Schema {
-  const group = gather(schema, context.schemas)
+function together(schema: Schema, context: Context, nested?: Nested): Schema {
+  const isNested = nested !== undefined
+  const group = gather(schema, context.schemas, nested?.unnamed)
   if (!group) return schema
   const { members, notes, listed, keywords, beside } = group
   const [first] = members
@@ -508,7 +554,7 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
   }
   const alone = (member: Schema) => together({ ...member, ...described }, context)
   const isReference = first.schema.$ref !== undefined
-  const isCarried = !isReference || !EFFECTS.some((key) => key in described)
+  const isCarried = !isReference || !(first.isOverstating || hasEffect(described))
   // Beside a reference the notes are read where they are; anything else is joined with them.
   const isNoted = notes.length > 0 && !isReference
   if (members.length === 1 && isCarried && !isNoted) return alone(first.schema)
@@ -516,10 +562,18 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
   const reference = isNested ? others.find(({ schema: { $ref } }) => $ref !== undefined) : undefined
   if (reference) {
     // Of two declarations of a property, one may only repeat what the component of the other says.
-    const added = others.filter((member) => member !== reference && !isImplied(member, reference))
+    const more = others.filter((member) => member !== reference)
+    const repeated = more.filter((member) => isImplied(member, reference))
+    const added = more.filter((member) => !repeated.includes(member))
     const isWithin = context.within.has(refSchemaName(reference.schema) ?? '')
     if (isWithin) leaveOut(others, added.flatMap(saidBy), context.warnings)
-    if (isCarried && (isWithin || added.length === 0)) return alone(reference.schema)
+    const isSaid =
+      !reference.isOverstating &&
+      !hasEffect(described) &&
+      !repeated.some((member) => isSome(member, hasEffect))
+    if (isSaid && (isWithin || added.length === 0)) {
+      return together({ ...reference.schema, ...noted(repeated), ...described }, context)
+    }
   }
   const listing = (kept: readonly Schema[]) =>
     kept.length === schema.allOf?.length && !keywords ? schema : { ...described, allOf: kept }
@@ -580,7 +634,10 @@ function together(schema: Schema, context: Context, isNested = false): Schema {
   if (joined && kept.length === 0) return alone(joined)
   const [only, ...more] = kept
   if (joined || !only || more.length > 0) {
-    return listing([...(joined ? [joined] : []), ...kept.map((member) => member.schema)])
+    const both = listing([...(joined ? [joined] : []), ...kept.map((member) => member.schema)])
+    // Elysia fills in no default from inside an intersection.
+    const fallback = isNested ? fallbackOf(members) : undefined
+    return fallback === undefined ? both : { default: fallback, ...both }
   }
   // An intersection carries what a reference cannot.
   return isCarried || isRefused(others) ? alone(only.schema) : schema

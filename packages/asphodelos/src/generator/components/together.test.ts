@@ -434,6 +434,55 @@ describe('applyTogether', () => {
     expect(reply({ allOf: [to('Comment'), at] })?.properties?.id).toHaveProperty('minimum', 1)
   })
 
+  it('copies a component to keep what another declaration of the property adds to it', () => {
+    const { Pet } = SCHEMAS
+    const at = (pet: Schema): Schema => ({ type: 'object', properties: { pet } })
+    const pet = (component: Schema, declared: Schema) =>
+      apply({ allOf: [at(to('Pet')), at(declared)] }, { Pet: component }).schema?.properties?.pet
+    expect(pet({ ...Pet }, { ...Pet, description: 'mine' })).toStrictEqual({
+      ...to('Pet'),
+      description: 'mine',
+    })
+    expect(pet({ ...Pet }, { ...Pet, default: { name: 'Rex' } })).toStrictEqual({
+      ...Pet,
+      default: { name: 'Rex' },
+    })
+    // The component also takes `null`, which the other declaration refuses.
+    expect(pet({ ...Pet, nullable: true }, { ...Pet })).toStrictEqual({ ...Pet })
+  })
+
+  it('gives a property the default of a declaration that is a union', () => {
+    const at = (note: Schema): Schema => ({ type: 'object', properties: { note } })
+    const Note: Schema = { anyOf: [{ type: 'string' }, { type: 'null' }], default: null }
+    const note = (...declared: readonly Schema[]) =>
+      apply({ allOf: declared.map(at) }, { Note }).schema?.properties?.note
+    expect(note(Note, { ...Note, description: 'mine' })).toHaveProperty('default', null)
+    expect(note(to('Note'), { nullable: true, type: 'string' })).toHaveProperty('default', null)
+    // Filled in, it would only be refused.
+    expect(note(Note, { type: 'string' })).not.toHaveProperty('default')
+  })
+
+  it.each<[string, Schema]>([
+    ['in place', { type: 'string', default: '', description: 'any label' }],
+    ['by a component', to('Label')],
+  ])('does not say of a property what a map says of any other %s', (_, additionalProperties) => {
+    const Label: Schema = { type: 'string', default: '', description: 'any label' }
+    const own: Schema = { type: 'object', properties: { size: {}, name: { maxLength: 9 } } }
+    const allOf = [{ type: 'object', additionalProperties } as const, own]
+    expect(apply({ allOf }, { Label }).schema).toStrictEqual({
+      type: 'object',
+      additionalProperties,
+      properties: { size: { type: 'string' }, name: { type: 'string', maxLength: 9 } },
+    })
+  })
+
+  it('stays an intersection where a literal would have to be held to its properties', () => {
+    const literal: Schema = { type: 'object', const: { size: 1 } }
+    const small: Schema = { type: 'object', properties: { size: { type: 'number', maximum: 0 } } }
+    const allOf = [literal, small]
+    expect(apply({ allOf })).toStrictEqual({ schema: { allOf }, warnings: [] })
+  })
+
   it('stays an intersection where a property would be a copy of the object it is in', () => {
     const boss = (own: Schema): Schema => ({ type: 'object', properties: { boss: own } })
     const phone: Schema = { type: 'object', properties: { phone: { type: 'string' } } }

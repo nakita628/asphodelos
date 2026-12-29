@@ -8,6 +8,8 @@ import { makeAppType, schemaToTs } from './index.js'
 
 const VALIDATION_ENVELOPE = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
 
+const to = (name: string) => ({ $ref: `#/components/schemas/${name}` as const })
+
 describe('schemaToTs', () => {
   it('emits string for type: string', () => {
     expect(schemaToTs({ type: 'string' })).toBe('string')
@@ -112,6 +114,21 @@ describe('schemaToTs', () => {
         ],
       }),
     ).toBe('{ "a": string } & { "b": number }')
+  })
+
+  // `&` binds tighter than `|`, so without parentheses an A would do without the C.
+  it.each<[string, Schema, string]>([
+    ['a oneOf', { oneOf: [to('A'), to('B')] }, '(A | B) & C'],
+    ['an enum', { enum: ['a', 'b'] }, '("a" | "b") & C'],
+    ['several types', { type: ['string', 'integer'] }, '(string | number) & C'],
+    [
+      'a oneOf that may be null',
+      { nullable: true, oneOf: [to('A'), to('B')] },
+      '(A | B | null) & C',
+    ],
+    ['a oneOf with one member', { oneOf: [to('A')] }, 'A & C'],
+  ])('puts %s in parentheses beside another member of an allOf', (_, member, expected) => {
+    expect(schemaToTs({ allOf: [member, to('C')] })).toBe(expected)
   })
 
   it('emits a primitive union for type: ["string", "number"]', () => {
