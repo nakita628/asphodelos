@@ -12,6 +12,7 @@ import {
   isIgnoredParameter,
   jsonResponseSchema,
   parameterSchema,
+  refSchemaName,
 } from '../../helper/schema.js'
 import type {
   Media,
@@ -47,6 +48,7 @@ const TAKEN = new Set([
   'undefined',
   'unknown',
   'infer',
+  'intrinsic',
   'keyof',
   'readonly',
   'unique',
@@ -91,9 +93,10 @@ function primaryType(s: Schema) {
 export function schemaToTs(schema: Schema | undefined): string {
   if (!schema) return 'unknown'
   if (schema.$ref) {
-    const raw = schema.$ref.split('/').pop()
-    const name = raw ? tsName(decodeURIComponent(raw)) : 'unknown'
-    return isNullable(schema) && name !== 'unknown' ? `(${name} | null)` : name
+    // Only a component has an alias; a pointer into one is unknown to the model as well.
+    const name = refSchemaName(schema)
+    if (name === null) return 'unknown'
+    return isNullable(schema) ? `(${tsName(name)} | null)` : tsName(name)
   }
   const wrap = (inner: string) => (isNullable(schema) ? `(${inner} | null)` : inner)
   if ('const' in schema && schema.const !== undefined) return wrap(literalToTs(schema.const))
@@ -338,10 +341,10 @@ function collectRefs(openAPI: OpenAPI) {
     if (isStringRef(p) && p.$ref) {
       const name = p.$ref.split('/').pop()
       const resolved = name ? components?.parameters?.[decodeURIComponent(name)] : undefined
-      if (resolved) enqueue(resolved.schema)
+      if (resolved) enqueue(parameterSchema(resolved))
       return
     }
-    if ('schema' in p) enqueue(parameterSchema(p))
+    if ('in' in p) enqueue(parameterSchema(p))
   }
   for (const [pathStr, pathItem] of Object.entries(openAPI.paths ?? {})) {
     if (!pathItem || !isElysiaRoutePath(pathStr)) continue
