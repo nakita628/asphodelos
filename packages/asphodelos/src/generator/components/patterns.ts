@@ -22,10 +22,11 @@ const KEYWORDS = new Set([
   'multipleOf',
 ])
 
-/** Whether a schema says nothing but of a text, a number or a boolean. */
+/** Whether a schema says nothing but of a text, a number or a boolean. A file is none of them. */
 function isScalar(schema: Schema) {
   return (
     schema['x-transform'] === undefined &&
+    schema.format !== 'binary' &&
     Object.entries(schema).every((entry) => !isAssertion(entry) || KEYWORDS.has(entry[0])) &&
     (typesOf(schema) ?? []).every((type) => TYPES.has(type))
   )
@@ -55,10 +56,10 @@ function isSilent(schema: Schema) {
  */
 function heldTo(property: Schema, said: Schema, schemas: Schemas): Schema | undefined {
   if (isSilent(said) || isSame(property, said)) return property
-  if (isSilent(property)) return { ...withoutNotes(said), ...property }
   const own = scalarsIn(property, schemas)
   const more = scalarsIn(said, schemas)?.map(withoutNotes)
-  const joined = own && more && asOne([...own, ...more])
+  // Of two that say the same the last one counts, with its message.
+  const joined = own && more && asOne([...more, ...own])
   return own && isDeepStrictEqual(joined, asOne(own)) ? property : joined
 }
 
@@ -71,47 +72,44 @@ function patternsFor(name: string, { patternProperties = {} }: Schema): readonly
   )
 }
 
-/** Holds properties to patterns, and says which it could not. */
-function holding(schemas: Schemas) {
-  const left = new Map<string, readonly string[]>()
-  return {
-    hold: (name: string, property: Schema, patterns: readonly Pattern[]) =>
-      patterns.reduce((own, [pattern, said]) => {
-        const held = heldTo(own, said, schemas)
-        if (!held) left.set(pattern, [left.get(pattern) ?? [], `'${name}'`].flat())
-        return held ?? own
-      }, property),
-    warn: () => {
-      for (const [pattern, names] of left) {
-        console.warn(
-          `[asphodelos] '${pattern}' of a patternProperties is left out for ${names.join(', ')}: they cannot be generated as one schema`,
-        )
-      }
-    },
-  }
+type Context = {
+  readonly schemas: Schemas
+  /** The names that a pattern is left out for, by the pattern. */
+  readonly left: Map<string, Set<string>>
+}
+
+/** `property` held to `patterns`, but for those that are no one schema with it. */
+function heldToAll(
+  name: string,
+  property: Schema,
+  patterns: readonly Pattern[],
+  { schemas, left }: Context,
+) {
+  return patterns.reduce((own, [pattern, said]) => {
+    const held = heldTo(own, said, schemas)
+    if (held) return held
+    left.set(pattern, (left.get(pattern) ?? new Set()).add(name))
+    return own
+  }, property)
 }
 
 /** An object whose patterns hold for the properties that it declares, too. */
-export function withPatterns(object: Schema, schemas: Schemas): Schema {
+export function withPatterns(object: Schema, context: Context): Schema {
   const { properties, patternProperties } = object
   if (!properties || !patternProperties) return object
-  const { hold, warn } = holding(schemas)
-  const entries = Object.entries(properties).map(
-    ([name, property]) => [name, hold(name, property, patternsFor(name, object))] as const,
-  )
-  warn()
+  const entries = Object.entries(properties).map(([name, property]) => {
+    const patterns = patternsFor(name, object)
+    return [name, heldToAll(name, property, patterns, context)] as const
+  })
   const isAsWritten = entries.every(([name, property]) => property === properties[name])
   return isAsWritten ? object : { ...object, properties: Object.fromEntries(entries) }
 }
 
 /** What the patterns of an object say of a name that it does not declare. */
-export function saidByPatterns(name: string, object: Schema, schemas: Schemas) {
+export function saidByPatterns(name: string, object: Schema, context: Context) {
   const patterns = patternsFor(name, object)
   const first = patterns.find(([, said]) => !isSilent(said)) ?? patterns[0]
   if (!first) return undefined
-  const { hold, warn } = holding(schemas)
   const others = patterns.filter((one) => one !== first)
-  const said = hold(name, first[1], others)
-  warn()
-  return said
+  return heldToAll(name, first[1], others, context)
 }

@@ -69,23 +69,25 @@ function withoutAny(schema: Schema, schemas: Schemas): Schema {
   return !isPlain(schema) && isAny(schema, schemas) ? others : schema
 }
 
-/** What an object says of a name that it does not declare: the patterns, or any other property. */
-function saidOf(name: string, schema: Schema, schemas: Schemas): Schema | false {
-  const said = saidByPatterns(name, schema, schemas)
-  if (said) return withoutAny(said, schemas)
-  // One that JavaScript cannot read may match.
-  const patterns = Object.keys(schema.patternProperties ?? {})
-  if (patterns.some((pattern) => flagsOf(pattern) === undefined)) return {}
-  const other = schema.additionalProperties ?? schema.unevaluatedProperties ?? true
-  return other === true ? {} : other
-}
-
 type Context = {
   readonly schemas: Schemas
   /** The names that are declared beside a schema. */
   readonly beside: ReadonlyMap<unknown, ReadonlySet<string>>
   /** The names that an object requires and refuses. */
   readonly refused: Set<string>
+  /** The names that a pattern is left out for, by the pattern. */
+  readonly left: Map<string, Set<string>>
+}
+
+/** What an object says of a name that it does not declare: the patterns, or any other property. */
+function saidOf(name: string, schema: Schema, context: Context): Schema | false {
+  const said = saidByPatterns(name, schema, context)
+  if (said) return withoutAny(said, context.schemas)
+  // One that JavaScript cannot read may match.
+  const patterns = Object.keys(schema.patternProperties ?? {})
+  if (patterns.some((pattern) => flagsOf(pattern) === undefined)) return {}
+  const other = schema.additionalProperties ?? schema.unevaluatedProperties ?? true
+  return other === true ? {} : other
 }
 
 /**
@@ -94,9 +96,10 @@ type Context = {
  * other still, which it says as it declares some now. What its patterns say of a property is part of
  * the declaration too, as they read no `patternProperties`.
  */
-function declared(schema: Schema, written: unknown, { schemas, beside, refused }: Context) {
+function declared(schema: Schema, written: unknown, context: Context) {
+  const { schemas, beside, refused } = context
   if (schemaType(schema) !== 'object' || !isPlain(schema)) return schema
-  const object = withPatterns(schema, schemas)
+  const object = withPatterns(schema, context)
   const properties = object.properties ?? {}
   const entries = requiredOf(object).flatMap((name): readonly (readonly [string, Schema])[] => {
     const own = Object.hasOwn(properties, name) ? properties[name] : undefined
@@ -105,7 +108,7 @@ function declared(schema: Schema, written: unknown, { schemas, beside, refused }
       return read === own ? [] : [[name, read]]
     }
     if (beside.get(written)?.has(name)) return []
-    const said = saidOf(name, object, schemas)
+    const said = saidOf(name, object, context)
     if (said === false) refused.add(name)
     return [[name, said === false ? { enum: [] } : said]]
   })
@@ -127,13 +130,20 @@ function declared(schema: Schema, written: unknown, { schemas, beside, refused }
 export function withRequiredNames(openAPI: OpenAPI): OpenAPI {
   const schemas = openAPI.components?.schemas ?? {}
   const refused = new Set<string>()
-  const context = { schemas, beside: namesBeside(openAPI, schemas), refused }
+  const left = new Map<string, Set<string>>()
+  const context = { schemas, beside: namesBeside(openAPI, schemas), refused, left }
   const document = eachSchema(openAPI, (schema, written) =>
     isRecord(schema) ? declared(schema, written, context) : schema,
   )
   for (const name of refused) {
     console.warn(
       `[asphodelos] no value fits an object that requires '${name}', as it neither declares it nor allows another property`,
+    )
+  }
+  for (const [pattern, names] of left) {
+    const list = [...names].map((name) => `'${name}'`).join(', ')
+    console.warn(
+      `[asphodelos] '${pattern}' of a patternProperties is left out for ${list}: they cannot be generated as one schema`,
     )
   }
   return document

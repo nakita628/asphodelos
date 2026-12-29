@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 
 import type { Schema } from '../../openapi/index.js'
 import { withPatterns } from './patterns.js'
@@ -13,19 +13,15 @@ const SCHEMAS: { readonly [name: string]: Schema } = {
   Tree: { type: 'object', properties: { child: refTo('Tree') } },
 }
 
-/** What becomes of the properties `ab` and `c` beside patterns, and what is reported. */
+/** What becomes of properties beside patterns, and the names that these are left out for. */
 function apply(properties: Schema['properties'], patternProperties: Schema['patternProperties']) {
-  const warn = spyOn(console, 'warn').mockImplementation(() => {})
-  try {
-    const object: Schema = { type: 'object', properties, patternProperties }
-    const held = withPatterns(object, SCHEMAS)
-    return {
-      isSame: held === object,
-      properties: held.properties,
-      warnings: warn.mock.calls.flat(),
-    }
-  } finally {
-    warn.mockRestore()
+  const left = new Map<string, Set<string>>()
+  const object: Schema = { type: 'object', properties, patternProperties }
+  const held = withPatterns(object, { schemas: SCHEMAS, left })
+  return {
+    isSame: held === object,
+    properties: held.properties,
+    left: Object.fromEntries([...left].map(([pattern, names]) => [pattern, [...names]])),
   }
 }
 
@@ -42,20 +38,20 @@ describe('withPatterns', () => {
     expect(apply({ ab: property, c }, patterns)).toStrictEqual({
       isSame: false,
       properties: { ab, c },
-      warnings: [],
+      left: {},
     })
   })
 
   // It says that of the properties which nobody declares.
-  it('takes no default and no description from a pattern', () => {
-    const own: Schema = { type: 'integer', description: 'own', default: 6, readOnly: true }
+  it('takes no default, no description and no message from a pattern', () => {
+    const own: Schema = { type: 'integer', maximum: 9, 'x-maximum-message': 'own', readOnly: true }
     const { properties } = apply(
       { ab: own, c: { description: 'own' } },
-      { b$: refTo('Count'), c: { type: 'object', default: {}, description: 'any' } },
+      { b$: { ...SCHEMAS.Count, 'x-maximum-message': 'any', minimum: 5 }, c: refTo('Count') },
     )
     expect(properties).toStrictEqual({
-      ab: { ...own, maximum: 9 },
-      c: { type: 'object', description: 'own' },
+      ab: { ...own, minimum: 5 },
+      c: { type: 'integer', maximum: 9, description: 'own' },
     })
   })
 
@@ -70,7 +66,7 @@ describe('withPatterns', () => {
     expect(apply({ ab }, { [pattern]: said })).toStrictEqual({
       isSame: true,
       properties: { ab },
-      warnings: [],
+      left: {},
     })
   })
 
@@ -80,31 +76,29 @@ describe('withPatterns', () => {
       type: { type: 'boolean' },
       union: { type: 'number' },
       date: { type: 'string', format: 'date' },
+      file: { type: 'string', format: 'binary' },
       list: { type: 'array', items: { type: 'integer' } },
       tree: refTo('Tree'),
+      any: { description: 'anything' },
       lost: { type: 'string' },
     }
-    const text = { type: 'string', maxLength: 9 } as const
-    const isLeft = (pattern: string, names: string) =>
-      `[asphodelos] '${pattern}' of a patternProperties is left out for ${names}: they cannot be generated as one schema`
-    expect(
-      apply(properties, {
-        '^(?:type|date)$': text,
-        '^union$': refTo('Value'),
-        '^list$': { type: 'array', maxItems: 2 },
-        '^tree$': { minProperties: 1 },
-        '^lost$': refTo('Lost'),
-      }),
-    ).toStrictEqual({
+    const patterns: Schema['patternProperties'] = {
+      '^(?:type|date|file)$': { type: 'string', maxLength: 9 },
+      '^union$': refTo('Value'),
+      '^list$': { type: 'array', maxItems: 2 },
+      '^(?:tree|any)$': { type: 'object', properties: { id: {} } },
+      '^lost$': refTo('Lost'),
+    }
+    expect(apply(properties, patterns)).toStrictEqual({
       isSame: true,
       properties,
-      warnings: [
-        isLeft('^(?:type|date)$', "'type', 'date'"),
-        isLeft('^union$', "'union'"),
-        isLeft('^list$', "'list'"),
-        isLeft('^tree$', "'tree'"),
-        isLeft('^lost$', "'lost'"),
-      ],
+      left: {
+        '^(?:type|date|file)$': ['type', 'date', 'file'],
+        '^union$': ['union'],
+        '^list$': ['list'],
+        '^(?:tree|any)$': ['tree', 'any'],
+        '^lost$': ['lost'],
+      },
     })
   })
 

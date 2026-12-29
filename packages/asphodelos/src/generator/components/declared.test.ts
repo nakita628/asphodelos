@@ -98,6 +98,26 @@ describe('withRequiredNames', () => {
     expect(apply(document)).toBe(document)
   })
 
+  it('names a pattern that is left out once, with all the names', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const patternProperties = { '^x': { type: 'array' }, '-id$': { type: 'string' } } as const
+      const One: Schema = { properties: { 'x-a': { type: 'string' } }, patternProperties }
+      const Two: Schema = { type: 'object', required: ['x-id'], patternProperties }
+      withRequiredNames({ components: { schemas: { One, Two, Three: One } } })
+      expect(warn.mock.calls).toStrictEqual([
+        [
+          "[asphodelos] '^x' of a patternProperties is left out for 'x-a': they cannot be generated as one schema",
+        ],
+        [
+          "[asphodelos] '-id$' of a patternProperties is left out for 'x-id': they cannot be generated as one schema",
+        ],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   // An object without a property keeps any key, one with a property only those that it declares.
   it('declares the names of an allOf once it is one object', () => {
     const Base: Schema = { type: 'object', required: ['id'] }
