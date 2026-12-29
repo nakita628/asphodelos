@@ -150,4 +150,58 @@ describe('withPlainSchemas', () => {
     const document = { schema }
     expect(apply(document)).toBe(document)
   })
+
+  // Without its step a number takes any, and what counts or refuses it would refuse more.
+  it.each<[string, Schema, Schema, string]>([
+    [
+      'a not',
+      { type: 'number', not: { type: 'number', multipleOf: 0.1 } },
+      { type: 'number' },
+      "a multipleOf in 'not' is one that TypeBox cannot check; the 'not' is left out",
+    ],
+    [
+      'a not in a not',
+      { type: 'number', not: { not: { type: 'number', multipleOf: 0.1 } } },
+      { type: 'number' },
+      "a multipleOf in 'not' is one that TypeBox cannot check; the 'not' is left out",
+    ],
+    [
+      'a not of a component',
+      { type: 'object', not: { $ref: `${SCHEMAS}Price` } },
+      { type: 'object' },
+      "a multipleOf in 'not' is one that TypeBox cannot check; the 'not' is left out",
+    ],
+    [
+      'a maxContains',
+      { type: 'array', contains: { type: 'number', multipleOf: 0.1 }, maxContains: 1 },
+      { type: 'array', contains: { type: 'number', multipleOf: 0.1 } },
+      "a multipleOf in 'contains' is one that TypeBox cannot check; the 'maxContains' is left out",
+    ],
+  ])('leaves out %s for a step that is not checked', (_, schema, left, warning) => {
+    const schemas = {
+      Price: { type: 'object', properties: { amount: { $ref: `${SCHEMAS}Cents` } } },
+      Cents: { anyOf: [{ $ref: `${SCHEMAS}Price` }, { type: 'number', multipleOf: 0.01 }] },
+    }
+    expect(heard({ schema, components: { schemas } })).toStrictEqual({
+      document: { schema: left, components: { schemas } },
+      warnings: [`[asphodelos] ${warning}`],
+    })
+  })
+
+  it.each<Schema>([
+    { not: { type: 'number', multipleOf: 0.5 } },
+    { type: 'object', not: { const: { multipleOf: 0.1 } } },
+    { not: { type: 'number', minimum: 5, example: { multipleOf: 0.1 } } },
+    { not: { properties: { multipleOf: { type: 'integer' } } } },
+    { type: 'array', contains: { type: 'number', multipleOf: 2 }, maxContains: 1 },
+  ])('keeps what is checked: %j', (schema) => {
+    expect(heard({ schema })).toStrictEqual({ document: { schema }, warnings: [] })
+  })
+
+  it('keeps a not of literals beside a step', () => {
+    const schema: Schema = { type: 'number', not: { enum: [0.1, 0.25], multipleOf: 0.1 } }
+    expect(apply({ schema })).toStrictEqual({
+      schema: { type: 'number', not: { enum: [0.1], multipleOf: 0.1 } },
+    })
+  })
 })

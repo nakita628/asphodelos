@@ -1063,6 +1063,29 @@ describe('nullable $ref', () => {
   })
 })
 
+// TypeBox compares the remainder of binary numbers, and neither `0.3 % 0.1` nor `1 % 0.1` is zero.
+describe('a multipleOf that is a decimal fraction', () => {
+  const built = generateOnce(
+    checkDocument([
+      { key: 'Tenth', schema: { type: 'number', multipleOf: 0.1, maximum: 9 } },
+      { key: 'Cents', schema: { type: 'integer', multipleOf: 0.01 } },
+      { key: 'Quarter', schema: { type: 'number', multipleOf: 0.25 } },
+    ]),
+  )
+
+  it.each<[string, readonly number[], readonly number[]]>([
+    ['Tenth', [0, 0.1, 0.3, 1, 0.7], [10]],
+    ['Cents', [0, 1, 7], [0.5]],
+    ['Quarter', [0, 0.25, 1, 1.75], [0.3]],
+  ])('as in %s takes %j, not %j', async (key, taken, refused) => {
+    const app = await (await built()).mount('check')
+    const statusOf = async (value: number) =>
+      (await app.handle(jsonRequest(`/check/${key}`, value))).status
+    expect(await Promise.all(taken.map(statusOf))).not.toContain(422)
+    expect(new Set(await Promise.all(refused.map(statusOf)))).toStrictEqual(new Set([422]))
+  })
+})
+
 // A response declared only as a `+json` subtype is JSON all the same: it is validated by its
 // schema, not as void. A response with no content stays void.
 const VENDOR_JSON_DOCUMENT = {
