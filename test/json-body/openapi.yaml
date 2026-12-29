@@ -61,7 +61,7 @@ paths:
                 clock: { type: string, format: time }
                 bytes: { type: string, format: byte }
                 # `\p{L}`, a letter of any script, needs the `u` flag of a regular expression.
-                word: { type: string, pattern: '^[\p{L} ]+$', maxLength: 5 }
+                word: { type: [string, 'null'], pattern: '^[\p{L} ]+$', maxLength: 5 }
                 # Declared properties beside `additionalProperties`: `name` is a string, and every
                 # other key an integer.
                 labelled:

@@ -1,4 +1,4 @@
-import { isCompiling, isUnicodePattern, regExpCode } from '../../../helper/pattern.js'
+import { flagsOf, patternsOf, regExpCode } from '../../../helper/pattern.js'
 import {
   commonOpts,
   errorCallback,
@@ -107,31 +107,43 @@ function validatedFormat(format: string | undefined) {
   return undefined
 }
 
-function patternOf(schema: Schema) {
-  const pattern = stringPatternFrom(schema)
+/**
+ * The patterns a string is held to: the format's and the document's as one, or each by itself where
+ * one regular expression cannot stand for them, as they need other flags or one is not JavaScript.
+ */
+function checkedPatterns(schema: Schema): readonly string[] {
+  const own = stringPatternFrom(schema)
   const formatPattern = schema.format === undefined ? undefined : FORMAT_PATTERNS[schema.format]
-  const both =
-    formatPattern === undefined || pattern === undefined
-      ? (pattern ?? formatPattern)
-      : bothPatterns(formatPattern, pattern)
-  if (both === undefined || isCompiling(both)) return both
-  console.warn(
-    `[asphodelos] pattern '${both}' is no regular expression of JavaScript; the string is emitted without it`,
-  )
-  return undefined
+  const patterns = filterDefined([formatPattern, own])
+  const [first, second] = patterns
+  const both = first && second ? bothPatterns(first, second) : first
+  if (both === undefined) return []
+  if (flagsOf(both) !== undefined) return [both]
+  return patterns.flatMap(patternsOf).filter((pattern) => {
+    if (flagsOf(pattern) !== undefined) return true
+    console.warn(
+      `[asphodelos] pattern '${pattern}' is no regular expression of JavaScript; the string is emitted without it`,
+    )
+    return false
+  })
 }
 
+type Options = Parameters<typeof options>[0]
+
 /**
- * A string with a pattern that needs the `u` flag. TypeBox compiles the `pattern` of a `t.String`
- * without it, where a `t.RegExp` keeps the flags it is given. By its `type`, Elysia still documents
- * and sanitizes it as a string.
+ * A string with patterns that TypeBox does not compile as the `pattern` of a `t.String`, which it
+ * reads without the `u` flag. A `t.RegExp` keeps the flags it is given, but would match the text of
+ * a value that is no string, so a `t.String` comes first. By its `type`, Elysia still documents and
+ * sanitizes the other as a string.
  */
-function unicodeString(pattern: string, format: string | undefined, opts: string) {
-  const args = [regExpCode(pattern), ...(opts ? [opts] : [])].join(',')
-  const checked = `t.Unsafe<string>({...t.RegExp(${args}),type:"string",pattern:${JSON.stringify(pattern)}})`
-  return format === undefined
-    ? checked
-    : `t.Intersect([t.String({format:${JSON.stringify(format)}}),${checked}])`
+function patternedString(patterns: readonly string[], checks: Options, others: Options) {
+  const error = checks.filter(([key]) => key === 'error')
+  const matched = patterns.map((pattern) => {
+    const args = filterDefined([regExpCode(pattern), options(error) || undefined]).join(',')
+    return `t.Unsafe<string>({...t.RegExp(${args}),type:"string",pattern:${JSON.stringify(pattern)}})`
+  })
+  const members = [`t.String(${options(checks)})`, ...matched].join(',')
+  return `t.Intersect(${filterDefined([`[${members}]`, options(others) || undefined]).join(',')})`
 }
 
 export function string(schema: Schema, context: TypeboxCtx = {}) {
@@ -153,17 +165,19 @@ export function string(schema: Schema, context: TypeboxCtx = {}) {
       ...commonOpts(schema),
     ])})`
   }
-  const format = validatedFormat(schema.format)
-  const pattern = patternOf(schema)
-  const others = [
+  const patterns = checkedPatterns(schema)
+  const [pattern] = patterns
+  const checks = [
+    ['format', validatedFormat(schema.format)],
     ['minLength', schema.minLength],
     ['maxLength', schema.maxLength],
     ...filterDefined([errorCallback(schema, 'string')]),
-    ...commonOpts(schema),
   ] as const
-  if (pattern !== undefined && isUnicodePattern(pattern)) {
-    return stringTransformWrap(unicodeString(pattern, format, options(others)), schema)
+  const others = commonOpts(schema)
+  if (patterns.length > 1 || (pattern !== undefined && flagsOf(pattern) === 'u')) {
+    return stringTransformWrap(patternedString(patterns, checks, others), schema)
   }
-  const opts = options([['format', format], ['pattern', pattern], ...others])
+  const [format, ...lengths] = checks
+  const opts = options([format, ['pattern', pattern], ...lengths, ...others])
   return stringTransformWrap(`t.String(${opts})`, schema)
 }

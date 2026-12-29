@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import { isUnicodePattern, joinPatterns, patternsOf, regExpCode } from './pattern.js'
+import { flagsOf, isMatching, joinPatterns, patternsOf, regExpCode } from './pattern.js'
 
 describe('joinPatterns', () => {
   it.each([
@@ -32,21 +32,39 @@ describe('joinPatterns', () => {
   })
 })
 
-describe('isUnicodePattern', () => {
+describe('flagsOf', () => {
   it.each([
-    [String.raw`\p{L}`, true],
-    [String.raw`[^\P{L}]`, true],
-    [String.raw`\\\u{1F600}`, true],
-    [String.raw`\\p{L}`, false],
-    [String.raw`\u0041{2}`, false],
-    ['p{2}', false],
-  ])('%s: %p', (pattern, isUnicode) => {
-    expect(isUnicodePattern(pattern)).toBe(isUnicode)
-    expect(regExpCode(pattern).endsWith(',"u")')).toBe(isUnicode)
+    [String.raw`\p{L}`, 'u'],
+    [String.raw`[^\P{L}]`, 'u'],
+    [String.raw`\\\u{1F600}`, 'u'],
+    // Two code units each, so without the flag the range is out of order.
+    ['^[😀-🙏]+$', 'u'],
+    [String.raw`\\p{L}`, ''],
+    [String.raw`\u0041{2}`, ''],
+    // An escape that only reads without the flag.
+    [String.raw`\_`, ''],
+    ['p{2}', ''],
+  ])('%s is compiled with %p', (pattern, flags) => {
+    expect(flagsOf(pattern)).toBe(flags)
+    expect(regExpCode(pattern)).toBe(
+      `new RegExp(${JSON.stringify(pattern)}${flags === 'u' ? ',"u"' : ''})`,
+    )
   })
 
-  it('is joined only with a pattern that compiles with the u flag', () => {
-    expect(joinPatterns(String.raw`\p{L}`, '^a')).toBeDefined()
-    expect(joinPatterns(String.raw`\p{L}`, String.raw`\_`)).toBeUndefined()
+  it.each([['(?i)abc'], [String.raw`\p{Print}`], [String.raw`\p{L}\_`]])(
+    '%s is not read by JavaScript',
+    (pattern) => {
+      expect(flagsOf(pattern)).toBeUndefined()
+      expect(isMatching('anything', pattern)).toBe(true)
+    },
+  )
+
+  it('is found for each part of a pattern whose parts need other flags', () => {
+    const joined = joinPatterns(String.raw`\p{L}`, String.raw`^\_`) ?? ''
+    expect(flagsOf(joined)).toBeUndefined()
+    expect(patternsOf(joined).map(flagsOf)).toStrictEqual(['u', ''])
+    expect(isMatching('_é', joined)).toBe(true)
+    expect(isMatching('é_', joined)).toBe(false)
+    expect(isMatching('_1', joined)).toBe(false)
   })
 })

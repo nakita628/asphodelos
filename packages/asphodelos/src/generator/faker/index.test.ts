@@ -72,13 +72,31 @@ describe('schemaToFaker — pattern / enum / const', () => {
     )
   })
 
-  it('a Unicode property → characters that have it, as faker knows none', () => {
-    const sample = (pattern: string) => schemaToFaker({ type: 'string', pattern })
-    expect(sample(String.raw`^[\p{L}\p{M}\p{N}_-]+$`)).toBe(
-      'faker.helpers.fromRegExp("[A-Za-z0-9_-]+")',
+  it.each([
+    ['a class', String.raw`^[\p{L}\p{M}\p{N}_-]+$`, '[A-Za-z0-9]+'],
+    ['a property by itself', String.raw`^\p{Lu}\p{Ll}*$`, '[A-Z][a-z]*'],
+    ['what a class excludes', String.raw`^[^\p{L}]{3,}$`, '[0-9]{3}'],
+    ['the complement of a property', String.raw`\P{N}?`, '[A-Za-z]?'],
+    // faker repeats no such character, and cannot list it in a class.
+    ['a space', String.raw`^\p{L}+\p{Zs}+\p{L}+$`, '[A-Za-z]+ [A-Za-z]+'],
+    ['a mark', String.raw`^\p{L}[\p{M}]?$`, '[A-Za-z]\u0300'],
+    ['a script', String.raw`^\p{Script=Katakana}{2,4}$`, 'ァァ'],
+    ['an escape', String.raw`^\u{1F600}$`, '😀'],
+    ['a range of emoji', '^[😀-🙏]$', '😀'],
+    [
+      'the classes beside it as they are',
+      String.raw`^\p{Nd}[a-f\-]+\/$`,
+      String.raw`[0-9][a-f\-]+/`,
+    ],
+  ])('a pattern that needs the u flag → characters that %s matches', (_, pattern, sampled) => {
+    expect(schemaToFaker({ type: 'string', pattern })).toBe(
+      `faker.helpers.fromRegExp(${JSON.stringify(sampled)})`,
     )
-    expect(sample(String.raw`\p{Lu}[\]\p{Ll}]{2}\p{Katakana}`)).toBe(
-      String.raw`faker.helpers.fromRegExp("[A-Z][\\]a-z]{2}\\p{Katakana}")`,
+  })
+
+  it('a pattern JavaScript cannot read → any string, as the model takes', () => {
+    expect(schemaToFaker({ type: 'string', pattern: '(?i)abc', maxLength: 9 })).toBe(
+      'faker.string.alpha({ length: { min: 5, max: 9 } })',
     )
   })
 

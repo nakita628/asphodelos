@@ -2,6 +2,8 @@
 // cspell:ignore NDEKTSV RRFFQ ujsszw VWDT VWDTS xxat zmbrgj zzff
 import { describe, expect, it, spyOn } from 'bun:test'
 
+import { joinPatterns } from '../../../helper/pattern.js'
+import type { Schema } from '../../../openapi/index.js'
 import { string } from './string.js'
 
 describe('string', () => {
@@ -189,27 +191,51 @@ describe('string formats checked by pattern', () => {
 })
 
 describe('a pattern that needs the u flag', () => {
-  const regExp = String.raw`t.RegExp(new RegExp("^\\p{L}+$","u")`
-  const rest = String.raw`type:"string",pattern:"^\\p{L}+$"})`
+  const pattern = String.raw`^\p{L}+$`
+  const regExp = (args = '') =>
+    String.raw`t.Unsafe<string>({...t.RegExp(new RegExp("^\\p{L}+$","u")${args}),type:"string",pattern:"^\\p{L}+$"})`
 
-  it('is written as a regular expression with it, which Elysia still reads as a string', () => {
-    const pattern = String.raw`^\p{L}+$`
-    expect(string({ type: 'string', pattern })).toBe(`t.Unsafe<string>({...${regExp}),${rest}`)
-    expect(string({ type: 'string', pattern, maxLength: 3 })).toBe(
-      `t.Unsafe<string>({...${regExp},{maxLength:3}),${rest}`,
-    )
-    expect(string({ type: 'string', pattern, format: 'uri' })).toBe(
-      `t.Intersect([t.String({format:"uri"}),t.Unsafe<string>({...${regExp}),${rest}])`,
+  it('is a regular expression with it beside the string, which TypeBox checks first', () => {
+    expect(string({ type: 'string', pattern })).toBe(`t.Intersect([t.String(),${regExp()}])`)
+    expect(string({ type: 'string', pattern, format: 'uri', maxLength: 9 })).toBe(
+      `t.Intersect([t.String({format:"uri",maxLength:9}),${regExp()}])`,
     )
   })
 
-  it.each([
-    ['that names no property JavaScript knows', String.raw`^\p{Print}+$`],
-    ['that is none in JavaScript', '(?i)abc'],
-  ])('is left off with a warning when it is one %s', (_, pattern) => {
+  it('has its message on both and its default on the intersection, where Elysia looks for them', () => {
+    expect(string({ type: 'string', pattern, default: 'é', 'x-error-message': 'no' })).toBe(
+      `t.Intersect([t.String({error:"no"}),${regExp(',{error:"no"}')}],{default:"é","x-error-message":"no"})`,
+    )
+  })
+
+  it('is checked by itself where another pattern compiles only without it', () => {
+    const joined = joinPatterns(pattern, String.raw`\_`) ?? ''
+    expect(string({ type: 'string', pattern: joined })).toBe(
+      String.raw`t.Intersect([t.String(),${regExp()},t.Unsafe<string>({...t.RegExp(new RegExp("\\_")),type:"string",pattern:"\\_"})])`,
+    )
+  })
+
+  it.each<[string, Schema, string]>([
+    [
+      'that names no property JavaScript knows',
+      { pattern: String.raw`^\p{Print}+$`, minLength: 1 },
+      't.String({minLength:1})',
+    ],
+    ['that is none in JavaScript', { pattern: '(?i)abc' }, 't.String()'],
+    [
+      'beside one it was joined with',
+      { pattern: joinPatterns('(?i)abc', '^a') ?? '' },
+      't.String({pattern:"^a"})',
+    ],
+    [
+      'beside a format that a pattern decides',
+      { pattern: '(?i)abc', format: 'e164' },
+      String.raw`t.String({pattern:"^\\+[0-9]{6,14}[0-9]$"})`,
+    ],
+  ])('is left off with a warning when it is one %s', (_, schema, expected) => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      expect(string({ type: 'string', pattern, minLength: 1 })).toBe('t.String({minLength:1})')
+      expect(string({ type: 'string', ...schema })).toBe(expected)
       expect(warn).toHaveBeenCalledTimes(1)
     } finally {
       warn.mockRestore()

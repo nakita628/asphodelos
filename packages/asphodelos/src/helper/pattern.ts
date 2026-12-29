@@ -1,21 +1,36 @@
 /** Whether only the `u` flag gives a pattern its meaning: without it, `\p{L}` is the text `p{L}`. */
-export function isUnicodePattern(pattern: string) {
+function isUnicodePattern(pattern: string) {
   return /(?<!\\)(?:\\\\)*\\(?:[pP]|u)\{/u.test(pattern)
 }
 
-/** Whether a pattern compiles with the flags it is generated with. */
-export function isCompiling(pattern: string) {
+function isCompiling(pattern: string, flags: string) {
   try {
-    return new RegExp(pattern, isUnicodePattern(pattern) ? 'u' : '') instanceof RegExp
+    return new RegExp(pattern, flags) instanceof RegExp
   } catch {
     return false
   }
 }
 
+/**
+ * The flags a pattern is compiled with, `undefined` where JavaScript cannot read it. `u` is there
+ * only for the patterns that need it: a Unicode property, a range of characters above U+FFFF.
+ */
+export function flagsOf(pattern: string) {
+  const candidates = isUnicodePattern(pattern) ? ['u'] : ['', 'u']
+  return candidates.find((flags) => isCompiling(pattern, flags))
+}
+
 /** The code of the regular expression a pattern stands for. */
 export function regExpCode(pattern: string) {
-  const flags = isUnicodePattern(pattern) && isCompiling(pattern) ? ',"u"' : ''
-  return `new RegExp(${JSON.stringify(pattern)}${flags})`
+  return `new RegExp(${JSON.stringify(pattern)}${flagsOf(pattern) === 'u' ? ',"u"' : ''})`
+}
+
+/** Whether a value matches a pattern; one that JavaScript cannot read says nothing. */
+export function isMatching(value: string, pattern: string): boolean {
+  const flags = flagsOf(pattern)
+  if (flags !== undefined) return new RegExp(pattern, flags).test(value)
+  const patterns = patternsOf(pattern)
+  return patterns.length < 2 || patterns.every((part) => isMatching(value, part))
 }
 
 // Where each pattern of a joined one opens: a lookahead of its own, for a match anywhere.
@@ -32,12 +47,11 @@ export function patternsOf(pattern: string): readonly string[] {
 
 /**
  * One pattern a value matches when it matches both, `undefined` when there is none: a back
- * reference or a named group is counted within its own pattern.
+ * reference or a named group is counted within its own pattern. Where they need other flags, it
+ * does not compile, and is read by its {@link patternsOf}.
  */
 export function joinPatterns(a: string, b: string) {
   const patterns = [...new Set([...patternsOf(a), ...patternsOf(b)])]
   if (patterns.some((pattern) => /\\[1-9k]|\(\?<[^=!]/u.test(pattern))) return undefined
-  const joined = `^${patterns.map((pattern) => `${OPEN}${pattern}))`).join('')}`
-  // One of them may need the `u` flag, and the other not compile with it.
-  return isCompiling(joined) ? joined : undefined
+  return `^${patterns.map((pattern) => `${OPEN}${pattern}))`).join('')}`
 }

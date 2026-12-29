@@ -1,5 +1,5 @@
 import { isRecord, isTypeArray } from '../../guard/index.js'
-import { joinPatterns } from '../../helper/pattern.js'
+import { isMatching, joinPatterns } from '../../helper/pattern.js'
 import { normalizeBounds, stringPatternFrom } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
 
@@ -231,15 +231,6 @@ function jsonType(value: unknown): Type {
   if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number'
   if (typeof value === 'string') return 'string'
   return typeof value === 'boolean' ? 'boolean' : 'object'
-}
-
-function isMatching(value: string, pattern: string) {
-  try {
-    return new RegExp(pattern, 'u').test(value)
-  } catch {
-    // A pattern written for another dialect says nothing here.
-    return true
-  }
 }
 
 /** Whether a number is whole, but for what a division of fractions leaves (`0.3 / 0.1`). */
