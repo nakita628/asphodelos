@@ -3,7 +3,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 import { Effect } from 'effect'
 
 import { fmt } from '../../format/index.js'
-import type { OpenAPI, Schema } from '../../openapi/index.js'
+import type { OpenAPI, RequestBody, Schema } from '../../openapi/index.js'
 import { makeAppType, schemaToTs } from './index.js'
 
 const VALIDATION_ENVELOPE = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
@@ -895,6 +895,30 @@ describe('makeAppType (full Elysia<...> shape)', () => {
       },
     })
     expect(appType).toContain('{ "notes": { post: { body: number; ')
+  })
+
+  it('types a body that may be left out as one that can be undefined', () => {
+    const post = (requestBody: RequestBody) => ({
+      post: { requestBody, responses: { '200': { description: 'OK' } } },
+    })
+    const title = { type: 'string' } as const
+    const item = { type: 'object', required: ['title'], properties: { title } } as const
+    const page = { type: 'object', properties: { size: { type: 'integer', default: 10 } } } as const
+    const { appType } = makeAppType({
+      openapi: '3.1.0',
+      info: { title: 'T', version: '0' },
+      paths: {
+        '/a': post({ required: false, content: { 'application/json': { schema: item } } }),
+        '/b': post({ content: { 'application/json': { schema: item } } }),
+        '/c': post({ required: false, content: { 'application/json': { schema: page } } }),
+        '/d': post({ required: false, content: { 'text/plain': { schema: title } } }),
+      },
+    })
+    expect(appType).toContain('"a": { post: { body: { "title": string } | undefined; ')
+    expect(appType).toContain('"b": { post: { body: { "title": string }; ')
+    // Elysia makes this one of its defaults where nothing is sent.
+    expect(appType).toContain('"c": { post: { body: { "size"?: number }; ')
+    expect(appType).toContain('"d": { post: { body: string | undefined; ')
   })
 
   it('drops the OpenAPI default response bucket', () => {
