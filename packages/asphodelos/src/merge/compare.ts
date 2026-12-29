@@ -69,7 +69,7 @@ export function compare(existing: Source, generated: Source, file: string, proje
 export type Both = NonNullable<ReturnType<typeof compare>>
 
 /** The routes that both files have on the app itself, as the document has them. */
-export function refreshedIn(both: Both, surroundings: Roots) {
+function refreshedIn(both: Both, surroundings: Roots) {
   const files = { ...both, places: both.app?.places ?? [] }
   return refresh(files, checksOf({ ...both, surroundings }), both.taken)
 }

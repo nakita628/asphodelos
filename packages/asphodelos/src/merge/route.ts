@@ -92,7 +92,7 @@ export function hasSpread({ properties }: ObjectExpression) {
 }
 
 /** Changes of a file, with the names that their text reads and the components that it names. */
-export type Change = {
+type Change = {
   readonly edits: readonly Edit[]
   readonly names: readonly string[]
   readonly texts: readonly string[]
