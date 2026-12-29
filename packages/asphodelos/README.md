@@ -179,7 +179,7 @@ asphodelos again leaves them as you wrote them, comments and order included, and
 
 - a stub for each route that is new in the document, in front of the route that follows it there, so
   that a guard or a hook which you wrote in between holds for it too. In a `.guard()` or a `.group()`
-  it goes where its neighbours are
+  it goes where its neighbors are
 - `.use()` of a new module in the app entry, and the components that a new route names
 - the imports and the declarations of the generated file
 
