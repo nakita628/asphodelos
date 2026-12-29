@@ -1,5 +1,5 @@
 import { isRecord, isTypeArray } from '../../guard/index.js'
-import { flagsOf, isMatching, joinPatterns } from '../../helper/pattern.js'
+import { isMatching, joinPatterns } from '../../helper/pattern.js'
 import { normalizeBounds, stringPatternFrom } from '../../helper/typebox.js'
 import type { Schema, Type } from '../../openapi/index.js'
 
@@ -126,11 +126,6 @@ function bothSteps(a: number, b: number) {
  */
 export type Nest = (a: unknown, b: unknown, unnamed?: unknown) => unknown
 
-/** Holds a property to the patterns of an object that match its name. */
-type Hold = (name: string, property: unknown, object: Schema) => unknown
-
-export type Nesting = { readonly nest: Nest; readonly hold: Hold }
-
 /** Whether a nested schema allows any value. */
 export function isOpen(schema: unknown) {
   return schema === true || (isRecord(schema) && Object.keys(schema).length === 0)
@@ -148,13 +143,6 @@ function bothMaps(a: unknown, b: unknown, pick: Nest) {
   return entries.some(([, value]) => value === undefined) ? undefined : Object.fromEntries(entries)
 }
 
-/** The patterns of an object that match a name, those that can be read, with what they say of it. */
-export function patternsFor(name: string, schema: Schema) {
-  return Object.entries(schema.patternProperties ?? {}).filter(
-    ([pattern]) => flagsOf(pattern) !== undefined && isMatching(name, pattern),
-  )
-}
-
 /** What an object says of a property: its declaration, or else what any other property may be. */
 function saidOf(schema: Schema, name: string): unknown {
   if (Object.hasOwn(schema.properties ?? {}, name)) return schema.properties?.[name]
@@ -163,15 +151,11 @@ function saidOf(schema: Schema, name: string): unknown {
 }
 
 /** The properties of either object, each held to what both say of it: a closed one allows no more. */
-function bothProperties(a: Schema, b: Schema, { nest, hold }: Nesting) {
+function bothProperties(a: Schema, b: Schema, nest: Nest) {
   const names = new Set([...Object.keys(a.properties ?? {}), ...Object.keys(b.properties ?? {})])
   const entries = [...names].map((key) => {
     const said = [saidOf(a, key), saidOf(b, key)] as const
     const undeclared = [a, b].findIndex(({ properties }) => !Object.hasOwn(properties ?? {}, key))
-    const other = [a, b][undeclared]
-    if (other && patternsFor(key, other).length > 0) {
-      return [key, hold(key, said[1 - undeclared], other)] as const
-    }
     return [key, nest(...said, said[undeclared])] as const
   })
   return entries.some(([, value]) => value === undefined) ? undefined : Object.fromEntries(entries)
@@ -207,7 +191,7 @@ const COMBINE: ReadonlyMap<string, (a: unknown, b: unknown, nest: Nest) => unkno
 ] satisfies [string, (a: unknown, b: unknown, nest: Nest) => unknown][])
 
 /** One schema that holds a value to both, `undefined` when it cannot be written. */
-function both(a: Schema, b: Schema, nesting: Nesting): Schema | undefined {
+function both(a: Schema, b: Schema, nest: Nest): Schema | undefined {
   const left: { readonly [keyword: string]: unknown } = a
   const right: { readonly [keyword: string]: unknown } = b
   const shared = Object.keys(a).filter((key) => ASSERTIONS.has(key) && right[key] !== undefined)
@@ -216,10 +200,10 @@ function both(a: Schema, b: Schema, nesting: Nesting): Schema | undefined {
   const combined = [...keywords].map((key) => {
     const value =
       key === 'properties'
-        ? bothProperties(a, b, nesting)
+        ? bothProperties(a, b, nest)
         : isSame(left[key], right[key])
           ? right[key]
-          : COMBINE.get(key)?.(left[key], right[key], nesting.nest)
+          : COMBINE.get(key)?.(left[key], right[key], nest)
     return { key, value, message: `x-${key}-message` }
   })
   if (combined.some(({ value }) => value === undefined)) return undefined
@@ -393,17 +377,13 @@ function isDeepLiteral(parts: readonly Schema[], joined: Schema) {
 }
 
 /** One schema for `parts`, which all hold for a value, `undefined` when it cannot be written. */
-export function join(
-  parts: readonly Schema[],
-  isNull: boolean,
-  nesting: Nesting,
-): Schema | undefined {
+export function join(parts: readonly Schema[], isNull: boolean, nest: Nest): Schema | undefined {
   // What no value fits stays that, whatever else holds.
   if (parts.some((part) => part.enum?.length === 0 && !isNullable(part))) return { enum: [] }
   const types = parts.map(typesOf).reduce(commonTypes)
   const joined = parts
     .map(({ type: _type, nullable: _nullable, ...part }): Schema => part)
-    .reduce<Schema | undefined>((acc, part) => acc && both(acc, part, nesting), {})
+    .reduce<Schema | undefined>((acc, part) => acc && both(acc, part, nest), {})
   if (!joined || types?.length === 0 || isDeepLiteral(parts, joined)) return undefined
   if (joined.enum === undefined && isHidden(parts, joined)) return undefined
   // A literal is checked without the format beside it, so the format of another part would be lost.

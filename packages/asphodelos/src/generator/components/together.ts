@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from 'node:util'
-
 import { isRecord, isSchemaArray } from '../../guard/index.js'
 import { refSchemaName } from '../../helper/schema.js'
 import type { OpenAPI, Schema, Type } from '../../openapi/index.js'
@@ -17,12 +15,11 @@ import {
   isSame,
   join,
   NULLABLE,
-  patternsFor,
   plain,
   requiredOf,
   typesOf,
 } from './join.js'
-import type { Nest, Nesting } from './join.js'
+import type { Nest } from './join.js'
 import { DATA_KEYS, DATA_MAPS, NAMED_KEYS } from './schemas.js'
 
 type Context = {
@@ -37,8 +34,6 @@ type Context = {
   readonly beneath: Set<string>
   /** The schemas that are not written in place, but in the components copied there. */
   readonly foreign: WeakSet<object>
-  /** Whether a property is held to a pattern, by {@link heldTo}. */
-  readonly isHeld: boolean
 }
 
 // A copy inside a copy is written out along every way that leads to it, so components that all
@@ -56,13 +51,11 @@ type Component = { readonly isNull: boolean; readonly names: readonly string[] }
 
 /**
  * `own`, written beside what declares `names`. What it says of any other property, its
- * `additionalProperties`, starts past those: read apart, it would refuse the component's own. A name
- * that one of its patterns matches is none of the others.
+ * `additionalProperties`, starts past those: read apart, it would refuse the component's own.
  */
 function beyond(own: Schema, names: readonly string[]): Schema {
   if (own.additionalProperties === undefined || names.length === 0) return own
-  const others = names.filter((name) => patternsFor(name, own).length === 0)
-  const declared = Object.fromEntries(others.map((name): [string, Schema] => [name, {}]))
+  const declared = Object.fromEntries(names.map((name): [string, Schema] => [name, {}]))
   return { ...own, properties: { ...declared, ...own.properties } }
 }
 
@@ -72,7 +65,7 @@ function beyond(own: Schema, names: readonly string[]): Schema {
  * when a `$ref` names no component, or one on the way to it. A component `seen` before says nothing
  * new, unless only now it refuses `null`.
  */
-function flatten(
+export function flatten(
   schema: Schema,
   schemas: Context['schemas'],
   { from, isNull }: { readonly from: readonly string[]; readonly isNull: boolean },
@@ -340,7 +333,7 @@ function hasEffect(schema: Schema) {
 }
 
 /** `schema` without what it says of itself. */
-function withoutNotes(schema: Schema): Schema {
+export function withoutNotes(schema: Schema): Schema {
   const said = new Set<string>([...EFFECTS, 'title', 'description', 'example', 'examples'])
   const entries = Object.entries(schema)
   const left = entries.filter(([key]) => !said.has(key))
@@ -381,17 +374,10 @@ function copy(
     // Each step goes further into what is written in place, or counts as another copy.
     const isDeeper = [a, b].every((side) => side.$ref !== undefined || foreign.has(side))
     const inner = { ...context, warnings: conflicts, depth: isDeeper ? depth + 1 : depth }
-    const [property, said] = a === unnamed ? [b, a] : [a, b]
-    const joined = context.isHeld
-      ? heldTo(property, said, inner)
-      : together({ allOf: [a, b] }, inner, { unnamed })
-    if (isDeeper && joined) foreign.add(joined)
+    const joined = together({ allOf: [a, b] }, inner, { unnamed })
+    if (isDeeper) foreign.add(joined)
     return joined
   }
-  const hold: Nesting['hold'] = (name, property, object) =>
-    isRecord(property)
-      ? patterned(name, property, object, { ...context, depth: depth + 1 })
-      : property
   const all = new Set([...names, ...Object.keys(own.keywords.properties ?? {})])
   const written = parts.filter(({ from }) => from.length === 0).map(({ schema }) => schema)
   const said = new Set([...written, own.beside].flatMap(Object.keys))
@@ -407,7 +393,7 @@ function copy(
     const part = { ...keywords, ...Object.fromEntries(described) }
     const typed = { ...(type === undefined ? {} : { type }), ...(nullable ? NULLABLE : {}) }
     const inner = { ...context, within: new Set([...within, ...from]), depth: depth + 1 }
-    const found = withPatterns(visitNested({ ...typed, ...part }, inner), inner)
+    const found = visitNested({ ...typed, ...part }, inner)
     for (const nested of Object.values(found).flatMap(schemasIn)) foreign.add(nested)
     return found
   }
@@ -417,7 +403,7 @@ function copy(
   return join(
     [...copies, beyond(plain(own.keywords), names), plain(own.beside)],
     isNullable(own.beside),
-    { nest, hold },
+    nest,
   )
 }
 
@@ -723,57 +709,6 @@ function together(schema: Schema, context: Context, nested?: Nested): Schema {
   return isCarried || isRefused(others) ? alone(only.schema) : schema
 }
 
-/**
- * `property` held to what a pattern of its object says of it, `undefined` where the two are no one
- * schema. An intersection would take more from the property than it adds: a date is no `Date` in one
- * and a list no list, and Elysia fills in no default. What the pattern says of itself, a `default` or
- * a description, is not said of the property.
- */
-function heldTo(
-  property: Schema,
-  said: Schema,
-  context: Context,
-  // The unions that lead here, as one may name itself.
-  unions: readonly string[] = [],
-): Schema | undefined {
-  if (isOpen(said) || isSame(property, said)) return property
-  const own = { ...context, warnings: new Set<string>(), beneath: new Set<string>(), isHeld: true }
-  const joined = together({ allOf: [property, said] }, own, { unnamed: said })
-  if (own.warnings.size === 0 && joined.allOf === undefined) {
-    return isDeepStrictEqual(joined, property) ? property : joined
-  }
-  // A union says no more of a property that one of its branches takes as it is.
-  const name = refSchemaName(said) ?? ''
-  const { oneOf, anyOf, ...others } = context.schemas[name] ?? said
-  const branches = name !== '' && unions.includes(name) ? undefined : (oneOf ?? anyOf)
-  const isTaken = (one: Schema) => heldTo(property, one, context, [...unions, name]) === property
-  return branches?.some(isTaken) && isTaken(others) ? property : undefined
-}
-
-/** A property held to the patterns of `object` that match its name. */
-function patterned(name: string, property: Schema, object: Schema, context: Context) {
-  return patternsFor(name, object).reduce((own, [pattern, said]) => {
-    const held = heldTo(own, said, context)
-    if (held) return held
-    context.warnings.add(
-      `[asphodelos] '${pattern}' of a patternProperties is left out for '${name}': they cannot be generated as one schema`,
-    )
-    return own
-  }, property)
-}
-
-/** An object whose patterns hold for the properties that it declares, too. */
-function withPatterns<T extends object>(node: T, context: Context): T
-function withPatterns(node: Schema, context: Context): Schema {
-  const { properties, patternProperties } = node
-  if (!isRecord(properties) || !isRecord(patternProperties)) return node
-  const entries = Object.entries(properties).map(
-    ([name, property]) => [name, patterned(name, property, node, context)] as const,
-  )
-  const isAsWritten = entries.every(([name, property]) => property === properties[name])
-  return isAsWritten ? node : { ...node, properties: Object.fromEntries(entries) }
-}
-
 function visit<T>(value: T, context: Context, named?: boolean): T
 function visit(value: unknown, context: Context, named = false): unknown {
   if (Array.isArray(value)) {
@@ -784,9 +719,7 @@ function visit(value: unknown, context: Context, named = false): unknown {
   if (!isRecord(value)) return value
   const node = visitNested(value, context, named)
   // The keys of a map of names (`properties`, `responses`) are no keywords.
-  return named
-    ? node
-    : together(withPatterns(node, context), { ...context, foreign: new WeakSet() })
+  return named ? node : together(node, { ...context, foreign: new WeakSet() })
 }
 
 /** `node` with everything nested in it visited; `node` itself when nothing changes. */
@@ -814,18 +747,6 @@ function visitNested(
   return isAsWritten ? node : Object.fromEntries(entries)
 }
 
-function contextFor(schemas: Context['schemas']): Context {
-  return {
-    schemas,
-    within: new Set(),
-    depth: 0,
-    warnings: new Set(),
-    beneath: new Set(),
-    foreign: new WeakSet(),
-    isHeld: false,
-  }
-}
-
 /**
  * `openAPI` with the keywords written with a reference applied together with it, as JSON Schema
  * 2019-09 and OpenAPI 3.1 read them, in every document: `{ $ref: Count, maximum: 5 }`,
@@ -836,7 +757,14 @@ function contextFor(schemas: Context['schemas']): Context {
 export function applyTogether(openAPI: OpenAPI): OpenAPI {
   const { components } = openAPI
   const schemas = components?.schemas
-  const context = contextFor(schemas ?? {})
+  const context = {
+    schemas: schemas ?? {},
+    within: new Set<string>(),
+    depth: 0,
+    warnings: new Set<string>(),
+    beneath: new Set<string>(),
+    foreign: new WeakSet<object>(),
+  }
   // A component holds itself, so keywords beside a reference to it from inside are not joined.
   const joined = Object.entries(schemas ?? {}).map(
     ([name, schema]) => [name, visit(schema, { ...context, within: new Set([name]) })] as const,
@@ -849,12 +777,4 @@ export function applyTogether(openAPI: OpenAPI): OpenAPI {
     ...visited,
     components: { ...visited.components, schemas: Object.fromEntries(joined) },
   }
-}
-
-/** What the patterns of an object say together of a name that it does not declare. */
-export function saidByPatterns(name: string, object: Schema, schemas: Context['schemas']) {
-  const context = contextFor(schemas)
-  const said = patterned(name, {}, object, context)
-  for (const warning of context.warnings) console.warn(warning)
-  return said
 }

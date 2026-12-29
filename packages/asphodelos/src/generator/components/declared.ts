@@ -2,8 +2,8 @@ import { isRecord, isSchemaArray } from '../../guard/index.js'
 import { flagsOf } from '../../helper/pattern.js'
 import { refSchemaName, schemaType } from '../../helper/schema.js'
 import type { OpenAPI, Schema } from '../../openapi/index.js'
-import { patternsFor, requiredOf } from './join.js'
-import { saidByPatterns } from './together.js'
+import { requiredOf } from './join.js'
+import { saidByPatterns, withPatterns } from './patterns.js'
 import { eachSchema } from './walk.js'
 
 type Schemas = { readonly [name: string]: Schema }
@@ -69,27 +69,10 @@ function withoutAny(schema: Schema, schemas: Schemas): Schema {
   return !isPlain(schema) && isAny(schema, schemas) ? others : schema
 }
 
-type Context = {
-  readonly schemas: Schemas
-  /** The names that are declared beside a schema. */
-  readonly beside: ReadonlyMap<unknown, ReadonlySet<string>>
-  /** The names that an object requires and refuses. */
-  readonly refused: Set<string>
-  /** Whether this is a copy of a component, which is not copied into any further. */
-  readonly isCopy: boolean
-}
-
 /** What an object says of a name that it does not declare: the patterns, or any other property. */
-function saidOf(name: string, schema: Schema, context: Context): Schema | false {
-  const { schemas, isCopy } = context
-  const [matching] = patternsFor(name, schema)
-  if (matching) {
-    const said = isCopy
-      ? matching[1]
-      : withNames({ schema: saidByPatterns(name, schema, schemas) }, { ...context, isCopy: true })
-          .schema
-    return isAny(said, schemas) ? {} : said
-  }
+function saidOf(name: string, schema: Schema, schemas: Schemas): Schema | false {
+  const said = saidByPatterns(name, schema, schemas)
+  if (said) return withoutAny(said, schemas)
   // One that JavaScript cannot read may match.
   const patterns = Object.keys(schema.patternProperties ?? {})
   if (patterns.some((pattern) => flagsOf(pattern) === undefined)) return {}
@@ -97,14 +80,23 @@ function saidOf(name: string, schema: Schema, context: Context): Schema | false 
   return other === true ? {} : other
 }
 
+type Context = {
+  readonly schemas: Schemas
+  /** The names that are declared beside a schema. */
+  readonly beside: ReadonlyMap<unknown, ReadonlySet<string>>
+  /** The names that an object requires and refuses. */
+  readonly refused: Set<string>
+}
+
 /**
  * An object with a declaration of every name it requires, but for those that are declared beside it,
  * as the generators read a `required` with the property it names. One that declared none allows any
- * other still, which it says as it declares some now.
+ * other still, which it says as it declares some now. What its patterns say of a property is part of
+ * the declaration too, as they read no `patternProperties`.
  */
-function declared(object: Schema, written: unknown, context: Context) {
-  const { schemas, beside, refused } = context
-  if (schemaType(object) !== 'object' || !isPlain(object)) return object
+function declared(schema: Schema, written: unknown, { schemas, beside, refused }: Context) {
+  if (schemaType(schema) !== 'object' || !isPlain(schema)) return schema
+  const object = withPatterns(schema, schemas)
   const properties = object.properties ?? {}
   const entries = requiredOf(object).flatMap((name): readonly (readonly [string, Schema])[] => {
     const own = Object.hasOwn(properties, name) ? properties[name] : undefined
@@ -113,7 +105,7 @@ function declared(object: Schema, written: unknown, context: Context) {
       return read === own ? [] : [[name, read]]
     }
     if (beside.get(written)?.has(name)) return []
-    const said = saidOf(name, object, context)
+    const said = saidOf(name, object, schemas)
     if (said === false) refused.add(name)
     return [[name, said === false ? { enum: [] } : said]]
   })
@@ -127,21 +119,18 @@ function declared(object: Schema, written: unknown, context: Context) {
   }
 }
 
-function withNames<T>(document: T, context: Context): T {
-  return eachSchema(document, (schema, written) =>
-    isRecord(schema) ? declared(schema, written, context) : schema,
-  )
-}
-
 /**
- * `openAPI` with every name declared that an object requires. It comes last: an `allOf` that is one
- * object by then is read as such, with the names that all of its members declare.
+ * `openAPI` with every name declared that an object requires, and each held to the patterns that match
+ * it. It comes last: an `allOf` that is one object by then is read as such, with the names and the
+ * patterns of all its members.
  */
 export function withRequiredNames(openAPI: OpenAPI): OpenAPI {
   const schemas = openAPI.components?.schemas ?? {}
   const refused = new Set<string>()
-  const beside = namesBeside(openAPI, schemas)
-  const document = withNames(openAPI, { schemas, beside, refused, isCopy: false })
+  const context = { schemas, beside: namesBeside(openAPI, schemas), refused }
+  const document = eachSchema(openAPI, (schema, written) =>
+    isRecord(schema) ? declared(schema, written, context) : schema,
+  )
   for (const name of refused) {
     console.warn(
       `[asphodelos] no value fits an object that requires '${name}', as it neither declares it nor allows another property`,

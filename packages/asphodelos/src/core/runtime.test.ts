@@ -1307,7 +1307,7 @@ describe('a pattern that matches a declared property', () => {
     { key: 'plain', schema: issue },
     { key: 'text', schema: { ...issue, ...text } },
   ]
-  const built = generateOnce(applyTogether(withPlainSchemas(checkDocument(cases))))
+  const built = generateOnce(withRequiredNames(checkDocument(cases)))
 
   it.each<[unknown, number]>([
     [{ ab: 4 }, 422],

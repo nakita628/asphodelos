@@ -127,44 +127,6 @@ describe('withRequiredNames', () => {
     expect(joined({ ...refTo('Item'), required })).toStrictEqual(schema)
   })
 
-  it('declares the names of a component that is copied for one', () => {
-    const Base: Schema = { type: 'object', required: ['x'] }
-    const other: Schema = { type: 'object', properties: { y: { type: 'string' } } }
-    const patternProperties = { '^i': refTo('Base'), d$: other }
-    const It: Schema = { type: 'object', required: ['id'], patternProperties }
-    const id: Schema = {
-      type: 'object',
-      required: ['x'],
-      properties: { y: { type: 'string' }, x: {} },
-    }
-    expect(apply({ components: { schemas: { Base, It } } })).toStrictEqual({
-      components: {
-        schemas: {
-          Base: { ...Base, properties: { x: {} }, additionalProperties: true },
-          It: { ...It, properties: { id }, additionalProperties: true },
-        },
-      },
-    })
-    // One that requires such a name of itself is copied once.
-    const Self: Schema = {
-      type: 'object',
-      required: ['id'],
-      patternProperties: { '^i': refTo('Self'), d$: { minProperties: 1 } },
-    }
-    const copy = { ...Self, minProperties: 1, additionalProperties: true }
-    expect(apply({ components: { schemas: { Self } } })).toStrictEqual({
-      components: {
-        schemas: {
-          Self: {
-            ...Self,
-            properties: { id: { ...copy, properties: { id: refTo('Self') } } },
-            additionalProperties: true,
-          },
-        },
-      },
-    })
-  })
-
   // Elysia makes no date of a property that two members of an intersection declare.
   it('leaves the names that another part of an allOf declares', () => {
     const at: Schema = { type: 'string', format: 'date-time' }
