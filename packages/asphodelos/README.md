@@ -766,10 +766,11 @@ takes the keys of the map, but its static type names only the declared propertie
 object with `additionalProperties` does.
 
 A `oneOf` or an `anyOf` among the members stays in an intersection with the rest,
-`t.Intersect([BaseSchema, t.Union([OpenedSchema, ClosedSchema])], { elysiaMeta: 'Intersect' })`. The
-meta type keeps Elysia from closing each object in it at the top of a body or a response, where one
-would refuse the properties of another. Such a value keeps the keys that no member declares, which
-Elysia removes from an object, and a date that only some of the branches declare stays a string.
+`t.Intersect([BaseSchema, t.Union([OpenedSchema, ClosedSchema])], { elysiaMeta: 'Intersect' })`.
+Where the objects in it declare different properties, the meta type keeps Elysia from closing each
+of them at the top of a body or a response, as one would refuse the properties of another. Such a
+value keeps the keys that no member declares, which Elysia removes from an object, and a date that
+only some of the branches declare stays a string.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords

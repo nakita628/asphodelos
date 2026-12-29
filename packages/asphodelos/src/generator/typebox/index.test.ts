@@ -63,7 +63,7 @@ describe('typebox', () => {
       typebox({
         allOf: [{ $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/B' }],
       }),
-    ).toBe('t.Intersect([ASchema,BSchema],{elysiaMeta:"Intersect"})')
+    ).toBe('t.Intersect([ASchema,BSchema])')
   })
 
   it('dispatches oneOf and anyOf to t.Union', () => {
@@ -1998,7 +1998,7 @@ describe('typebox: x-allOf-message', () => {
           'x-allOf-message': 'must satisfy all schemas',
         }),
       ).toBe(
-        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{elysiaMeta:"Intersect",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "must satisfy all schemas";return undefined},"x-allOf-message":"must satisfy all schemas"})`,
+        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "must satisfy all schemas";return undefined},"x-allOf-message":"must satisfy all schemas"})`,
       )
     })
 
@@ -2036,7 +2036,7 @@ describe('typebox: x-allOf-message', () => {
           'x-allOf-message': 'すべてのスキーマを満たしてください',
         }),
       ).toBe(
-        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{elysiaMeta:"Intersect",error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "すべてのスキーマを満たしてください";return undefined},"x-allOf-message":"すべてのスキーマを満たしてください"})`,
+        `t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.String()})],{error:(error)=>{const type=error?.errors?.[0]?.type;if(type===29)return "すべてのスキーマを満たしてください";return undefined},"x-allOf-message":"すべてのスキーマを満たしてください"})`,
       )
     })
 
@@ -2808,9 +2808,7 @@ describe('typebox: complex combinations', () => {
           { type: 'object', required: ['b'], properties: { b: { type: 'number' } } },
         ],
       }),
-    ).toBe(
-      't.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.Number()})],{elysiaMeta:"Intersect"})',
-    )
+    ).toBe('t.Intersect([t.Object({"a":t.String()}),t.Object({"b":t.Number()})])')
   })
 
   it('round-trip: oneOf with type:null emits t.Union with t.Null at the tail', () => {
