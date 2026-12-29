@@ -36,7 +36,9 @@ export default defineConfig({
 ```
 
 `input` takes a `.yaml` / `.yml` / `.json` OpenAPI document, a `.tsp` TypeSpec entry, or an
-`http(s)` URL that serves an OpenAPI document.
+`http(s)` URL that serves an OpenAPI document. A TypeSpec program has one `@service`, as each is a
+document of its own. One with more stops the run, and so does an operation that the OpenAPI emitter
+refuses.
 
 ```bash
 bunx asphodelos
