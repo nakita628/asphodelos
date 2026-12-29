@@ -749,6 +749,11 @@ specifies: the media types and the security schemes describe those headers, so t
 validated and the generated types leave them out. Generation warns about each one; a required
 `Authorization` header has to be enforced by the app, through its security scheme.
 
+A response range such as `2XX` with a JSON schema is declared for every status Elysia names in it
+that carries a body (`200`–`208` without `204` and `205` for `2XX`), since Elysia validates a
+response by its exact status. A status the operation declares itself keeps its own schema, and
+`422` stays Elysia's validation error.
+
 ### Unsupported Extensions
 
 `x-refine`, `x-superRefine`, `x-prefault` (use `default`), `x-decode` / `x-encode` (use

@@ -1125,6 +1125,76 @@ describe('vendor +json response', () => {
   })
 })
 
+// A `2XX` range is validated for every status in it, and a status the operation declares itself
+// keeps its own schema.
+const STATUS_RANGE_DOCUMENT = {
+  openapi: '3.1.0',
+  info: { title: 'status range', version: '1.0.0' },
+  paths: {
+    '/items': {
+      post: {
+        operationId: 'createItem',
+        responses: {
+          '201': {
+            description: 'Created',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['id'],
+                  properties: { id: { type: 'integer' } },
+                },
+              },
+            },
+          },
+          '2XX': {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['name'],
+                  properties: { name: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies OpenAPI
+
+describe('response status range', () => {
+  const built = generateOnce(STATUS_RANGE_DOCUMENT)
+
+  async function respond(status: number, value: unknown) {
+    const { dir } = await built()
+    const mod = (await import(path.join(dir, 'src/modules/items/index.ts'))) as {
+      items: { routes: readonly { hooks: { response: never } }[] }
+    }
+    const response = mod.items.routes[0]?.hooks.response
+    const app = new Elysia().post(
+      '/items',
+      ((context: { status: (code: number, body: unknown) => unknown }) =>
+        context.status(status, value)) as never,
+      { response: response as never },
+    )
+    return app.handle(new Request('http://localhost/items', { method: 'POST' }))
+  }
+
+  it('validates a status in the range against the range schema', async () => {
+    expect((await respond(202, { name: 'Rex' })).status).toBe(202)
+    expect((await respond(202, { name: 7 })).status).toBe(422)
+    expect((await respond(200, {})).status).toBe(422)
+  })
+
+  it('validates an explicitly declared status against its own schema', async () => {
+    expect((await respond(201, { id: 1 })).status).toBe(201)
+    expect((await respond(201, { name: 'Rex' })).status).toBe(422)
+  })
+})
+
 describe('header / cookie / query parameter wiring', () => {
   const built = generateOnce({
     openapi: '3.1.0',

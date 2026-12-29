@@ -5,6 +5,7 @@ import { Effect } from 'effect'
 import { emit } from '../../emit/index.js'
 import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
+import { expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
 import {
   collectSchemaRefs,
@@ -125,14 +126,21 @@ function pathToKeys(pathStr: string) {
     .filter((s) => s.length > 0)
 }
 
-function responseContentTs(resp: Responses, components: OpenAPI['components']) {
+/** The schema of a response's JSON content, through a `$ref` to a component response. */
+function responseJsonSchema(
+  resp: Responses,
+  components: OpenAPI['components'],
+): Schema | undefined {
   if (isStringRef(resp) && resp.$ref) {
     const name = resp.$ref.split('/').pop()
     const resolved = name ? components?.responses?.[decodeURIComponent(name)] : undefined
-    if (!resolved) return 'unknown'
-    return responseContentTs(resolved, components)
+    return resolved ? responseJsonSchema(resolved, components) : undefined
   }
-  const schema = jsonResponseSchema(resp.content)
+  return jsonResponseSchema(resp.content)
+}
+
+function responseContentTs(resp: Responses, components: OpenAPI['components']) {
+  const schema = responseJsonSchema(resp, components)
   if (!schema) return 'unknown'
   return schemaToTs(schema)
 }
@@ -210,14 +218,19 @@ function paramsTs(
 const VALIDATION_ERROR_TS = `{ type: "validation"; on: string; summary?: string; message?: string; found?: unknown; property?: string; expected?: string }`
 
 function makeResponseTs(operation: Operation, components: OpenAPI['components']) {
-  const declared = Object.entries(operation.responses ?? {}).filter(
-    ([status]) => status !== 'default',
-  )
-  const entries = declared.map(([status, resp]) => {
+  // A `2XX` range is one entry per status in it, as the generated route declares it; a range
+  // with no JSON schema, which the route does not validate, has no status to type.
+  const declared = expandStatusRanges(
+    Object.entries(operation.responses ?? {})
+      .filter(([status]) => status !== 'default')
+      .map(([status, resp]) => ({ status, resp })),
+    ({ resp }) => responseJsonSchema(resp, components) !== undefined,
+  ).filter(({ status }) => !/^[1-5]XX$/iu.test(status))
+  const entries = declared.map(({ status, resp }) => {
     const ts = responseContentTs(resp, components)
     return `${status}: ${ts}`
   })
-  if (!declared.some(([status]) => status === '422')) {
+  if (!declared.some(({ status }) => status === '422')) {
     entries.push(`422: ${VALIDATION_ERROR_TS}`)
   }
   return `{ ${entries.join('; ')} }`
