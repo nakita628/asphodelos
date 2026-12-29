@@ -7,6 +7,7 @@ import {
   inlineScalarRefs,
   isBodiless,
   isIgnoredParameter,
+  isOptionalBody,
   jsonMediaType,
   jsonSchema,
   makeParamsSchema,
@@ -256,6 +257,22 @@ describe('bodyInfo', () => {
         } satisfies RequestBody),
       ),
     ).toStrictEqual({ inline: { type: 'object', properties: { id: { type: 'integer' } } } })
+  })
+
+  it('returns { inline } for a $ref that may be left out, but not for one made of its defaults', () => {
+    const body = (name: string) =>
+      op({
+        required: false,
+        content: { 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } },
+      } satisfies RequestBody)
+    const schemas = {
+      Pet: { type: 'object', properties: { id: { type: 'integer' } } },
+      Page: { type: 'object', properties: { size: { type: 'integer', default: 10 } } },
+    } as const
+    expect(bodyInfo(body('Pet'), { schemas })).toStrictEqual({
+      inline: { $ref: '#/components/schemas/Pet' },
+    })
+    expect(bodyInfo(body('Page'), { schemas })).toStrictEqual({ ref: 'Page' })
   })
 
   it('returns {} when the body has no application/json content', () => {
@@ -902,6 +919,18 @@ describe('placesOf', () => {
       { rest: undefined, least: 0, most: 1 },
     ],
     [
+      { prefixItems: first, minItems: 1, unevaluatedItems: false },
+      { rest: undefined, least: 1, most: 2 },
+    ],
+    [
+      { items: first, minItems: 1, additionalItems: false } as Schema,
+      { rest: undefined, least: 1, most: 2 },
+    ],
+    [
+      { prefixItems: first, minItems: 1, unevaluatedItems: one },
+      { rest: one, least: 1, most: undefined },
+    ],
+    [
       { prefixItems: first, minItems: 2, maxItems: 5 },
       { rest: {}, least: 2, most: 5 },
     ],
@@ -917,6 +946,70 @@ describe('placesOf', () => {
     expect(placesOf({ type: 'array' })).toBeUndefined()
     expect(placesOf({ type: 'array', items: one })).toBeUndefined()
     expect(placesOf({ type: 'array', prefixItems: [], items: one })).toBeUndefined()
+  })
+})
+
+describe('isOptionalBody', () => {
+  const sent = (schema: Schema, required?: boolean, mediaType = 'application/json') => ({
+    ...(required === undefined ? {} : { required }),
+    content: { [mediaType]: { schema } },
+  })
+  const title = { type: 'string' } as const
+  const size = { type: 'integer', default: 10 } as const
+  const item: Schema = { type: 'object', required: ['title'], properties: { title } }
+
+  it('is for a body whose flag is false, not for one without the flag', () => {
+    expect(isOptionalBody(undefined)).toBe(false)
+    expect(isOptionalBody({ $ref: '#/components/requestBodies/Create' })).toBe(false)
+    expect(isOptionalBody(sent(item, true))).toBe(false)
+    expect(isOptionalBody(sent(item))).toBe(false)
+    expect(isOptionalBody(sent(item, false))).toBe(true)
+    expect(isOptionalBody(sent(title, false, 'text/plain'))).toBe(true)
+  })
+
+  it('is not for an object that Elysia makes of its defaults', () => {
+    const schemas: { readonly [name: string]: Schema } = {
+      Page: { type: 'object', required: ['size'], properties: { size, title } },
+      Size: size,
+      Title: title,
+    }
+    const of = (schema: Schema, mediaType?: string) =>
+      isOptionalBody(sent(schema, false, mediaType), { schemas })
+    const page = (property: Schema): Schema => ({ type: 'object', properties: { size: property } })
+    const Size: Schema = { $ref: '#/components/schemas/Size' }
+    expect(of({ $ref: '#/components/schemas/Page' })).toBe(false)
+    const none: Schema = { type: 'string', nullable: true, default: null }
+    const either: Schema = { anyOf: [title, { type: 'null' }], default: null }
+    for (const property of [
+      size,
+      Size,
+      { allOf: [Size] },
+      { anyOf: [title, Size] },
+      none,
+      either,
+    ]) {
+      expect(of(page(property))).toBe(false)
+    }
+    expect(of({ allOf: [{ $ref: '#/components/schemas/Page' }], description: 'x' })).toBe(false)
+    // Elysia refuses a body with a default that does not fit.
+    const latest: Schema = { type: 'string', enum: ['true', 'false'], default: true }
+    const Sizes: Schema = { $ref: '#/components/schemas/Title', default: 1 }
+    for (const property of [
+      latest,
+      Sizes,
+      { type: 'boolean', default: 'true' },
+      { ...title, default: null },
+    ]) {
+      expect(of({ type: 'object', properties: { size, property: property as Schema } })).toBe(true)
+    }
+    expect(of(page(title))).toBe(true)
+    expect(of({ ...page(size), required: ['size', 'title'] })).toBe(true)
+    // Elysia fills in none where it has a choice.
+    expect(of({ ...page(size), nullable: true })).toBe(true)
+    expect(of({ $ref: '#/components/schemas/Page', nullable: true })).toBe(true)
+    expect(of({ ...page(size), type: ['object', 'array'] })).toBe(true)
+    expect(of({ anyOf: [page(size), title] })).toBe(true)
+    expect(of(page(size), 'multipart/form-data')).toBe(true)
   })
 })
 

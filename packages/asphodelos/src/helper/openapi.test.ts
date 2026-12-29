@@ -427,6 +427,23 @@ describe('makeRoute', () => {
     }
   })
 
+  // The app looks a model up by its name, among the components first.
+  it('names no inline schema as a component', () => {
+    const operation: Operation = {
+      operationId: 'create',
+      requestBody: {
+        required: false,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/createBody' } } },
+      },
+      responses: {},
+    }
+    const { route, inlineSchemas } = makeRoute('post', '/things', operation, {
+      schemas: { createBody: { type: 'object', properties: {} } },
+    })
+    expect(route.bodyRef).toBe('createBodyModel')
+    expect(inlineSchemas.map(({ name }) => name)).toStrictEqual(['createBodyModel'])
+  })
+
   it('synthesizes inline schema names as <operationId><Kind>', () => {
     const operation: Operation = {
       operationId: 'getThing',

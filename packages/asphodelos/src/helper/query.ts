@@ -14,6 +14,7 @@ import {
   treatyReachable,
 } from './openapi.js'
 import { isTreatyPath } from './path-params.js'
+import { isOptionalBody } from './schema.js'
 
 /**
  * The trailing argument a library's hooks take after their options: a `QueryClient` (an accessor
@@ -138,7 +139,9 @@ function edenTarget(
   method: string,
   operation: Operation,
   client: string,
+  components: OpenAPI['components'],
 ): Target {
+  const { requestBody } = operation
   const { callExpr, methodHostTypeExpr, paramArgs } = edenChain(fullPath, client, method)
   const argsType = `Parameters<${methodHostTypeExpr}>`
   // Eden treaty types every method except get/head as `(body, options)`: the first argument is the
@@ -171,8 +174,8 @@ function edenTarget(
     errorT: `Exclude<${response}['error'], null>`,
     ...(withBody ? { bodyType: `${argsType}[0]` } : {}),
     // Eden types the body of a method without a schema as an optional `unknown`, so the variables
-    // leave it optional too and a DELETE is triggered with `{}`.
-    bodyRequired: operation.requestBody !== undefined,
+    // leave it optional too and a DELETE is triggered with `{}`. So is one that may be left out.
+    bodyRequired: requestBody !== undefined && !isOptionalBody(requestBody, components),
     queryBody: (exprs, options, signal) =>
       `const{data,error}=await ${call(exprs)}(${signal ? `{...${options},fetch:{...${options}${access}fetch,signal}}` : options});if(error)throw error;return data`,
     mutationBody: (exprs, body, options) =>
@@ -643,8 +646,9 @@ function operationCode(
   operation: Operation,
   client: string,
   suffix: string,
+  components: OpenAPI['components'],
 ) {
-  const target = edenTarget(fullPath, method, operation, client)
+  const target = edenTarget(fullPath, method, operation, client, components)
   const prefix = resourcePrefix(fullPath)
   const isQuery = method === 'get' || method === 'head'
   const paginated = isQuery && operation['x-pagination'] === true
@@ -834,6 +838,7 @@ export function makeQueryHooks(
                   operation,
                   client,
                   suffix,
+                  openAPI.components,
                 ),
             ]
           })

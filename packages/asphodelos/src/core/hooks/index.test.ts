@@ -7,7 +7,7 @@ import { Effect } from 'effect'
 
 import { fileSystemLayer } from '../../fsp/index.js'
 import { makeQueryHooks } from '../../helper/query.js'
-import type { OpenAPI } from '../../openapi/index.js'
+import type { OpenAPI, Reference, RequestBody } from '../../openapi/index.js'
 import { HOOK_CONFIGS } from './index.js'
 
 describe('swr generator', () => {
@@ -477,6 +477,35 @@ export function useImmutableGetItemsId<
 }
 `
     expect(code).toBe(expected)
+  })
+
+  it('makes the body of the variables optional where the operation may be sent without one', async () => {
+    const content = { 'application/json': { schema: { type: 'string' } } } as const
+    const bodyOf = async (requestBody?: RequestBody | Reference) => {
+      const code = await generateAndRead({
+        openapi: '3.1.0',
+        info: { title: 'T', version: '0' },
+        paths: {
+          '/items': {
+            post: {
+              ...(requestBody ? { requestBody } : {}),
+              responses: { '201': { description: 'ok' } },
+            },
+          },
+        },
+        components: { requestBodies: { Item: { required: false, content } } },
+      })
+      return /body\??: Parameters/u.exec(code)?.[0]
+    }
+    expect(await bodyOf()).toBe('body?: Parameters')
+    expect(await bodyOf({ content })).toBe('body: Parameters')
+    expect(await bodyOf({ content, required: true })).toBe('body: Parameters')
+    expect(await bodyOf({ content, required: false })).toBe('body?: Parameters')
+    expect(await bodyOf({ $ref: '#/components/requestBodies/Item' })).toBe('body?: Parameters')
+    // Elysia makes this one of its defaults, so Eden may ask for it.
+    const properties = { size: { type: 'integer', default: 10 } } as const
+    const page = { 'application/json': { schema: { type: 'object', properties } } } as const
+    expect(await bodyOf({ content: page, required: false })).toBe('body: Parameters')
   })
 
   it('POST (body method): emits useSWRMutation with `{ body, options? }` variables and a swrKey override', async () => {

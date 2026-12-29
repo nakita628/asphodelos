@@ -27,6 +27,7 @@ import {
   bodyInfo,
   isBodiless,
   isIgnoredParameter,
+  isOptionalBody,
   makeParamsSchema,
   responseInfo,
 } from './schema.js'
@@ -372,7 +373,11 @@ export function makeRoute(
   const headers = makeParamsSchema(operation.parameters ?? [], 'header', components)
   const cookie = makeParamsSchema(operation.parameters ?? [], 'cookie', components)
   const body = bodyInfo(operation, components)
-  const synth = (kind: string) => `${toSafeIdentifier(operationId)}${kind}`
+  // The app looks a model up by its name, where a component may have the same.
+  const synth = (kind: string) => {
+    const name = `${toSafeIdentifier(operationId)}${kind}`
+    return Object.hasOwn(components?.schemas ?? {}, name) ? `${name}Model` : name
+  }
 
   const responsesAndInline = Object.entries(operation.responses ?? {}).map(([status, response]) => {
     const info = responseInfo(response, { components, isBodiless: isBodiless(method, status) })
@@ -387,14 +392,28 @@ export function makeRoute(
     return { entry: { status, schema: { kind: 'void' as const } } }
   })
 
-  const inlineSchemas: { name: string; schema: Schema; context?: TypeboxCtx }[] = [
+  const inlineSchemas: {
+    name: string
+    schema: Schema
+    context?: TypeboxCtx
+    isOptional?: boolean
+  }[] = [
     ...(params ? [{ name: synth('Params'), schema: params.schema, context: params.context }] : []),
     ...(query ? [{ name: synth('Query'), schema: query.schema, context: query.context }] : []),
     ...(headers
       ? [{ name: synth('Headers'), schema: headers.schema, context: headers.context }]
       : []),
     ...(cookie ? [{ name: synth('Cookie'), schema: cookie.schema, context: cookie.context }] : []),
-    ...(body.inline ? [{ name: synth('Body'), schema: body.inline, context: body.context }] : []),
+    ...(body.inline
+      ? [
+          {
+            name: synth('Body'),
+            schema: body.inline,
+            context: body.context,
+            isOptional: isOptionalBody(operation.requestBody, components),
+          },
+        ]
+      : []),
     ...responsesAndInline.flatMap((item) => ('inline' in item && item.inline ? [item.inline] : [])),
   ]
 

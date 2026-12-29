@@ -774,6 +774,13 @@ one repeated; `integer` fields are read from text by `t.Integer()` as they are. 
 references a component schema takes a copy of that schema, read from text the same way; the
 component itself stays typed for the JSON bodies that share it.
 
+A body declared with `required: false` may be left out, and the handler then gets `undefined`. One that
+is sent is checked as the schema says: `{}` is refused where a property is required. Elysia reads no
+body with a media type that it does not know, so one of those counts as left out. A JSON object that has
+defaults and requires nothing else is made of them, so its handler gets `{ size: 10 }` instead, and that
+of a multipart form without a file may get `{}`. A body without the flag has to be sent, although
+OpenAPI takes it as optional too.
+
 The media type of a request body is compared without its parameters and its case: one declared as
 `application/json; charset=utf-8` is read as `application/json`. One declared only in versions,
 `application/json;version=1` and `application/json;version=2`, can be either. A client has to send
@@ -902,9 +909,15 @@ A list with `prefixItems` is a `t.Tuple` where it has just one element for each 
 other elements, as the tools that mean a tuple often leave that out. Elysia cuts a longer list to that
 length, as it removes the keys that an object does not declare. Any other list, such as one that goes
 on with its `items`, is read in a `t.Transform` that checks each element by its place. Its static type
-is a list of all that the elements can be: `(number | string | boolean)[]`. Of two such lists in one
-union the first that allows the length decides. In a parameter or a form field, and in a `not`, a list
-with `prefixItems` is always a tuple.
+is a list of all that the elements can be: `(number | string | boolean)[]`. An undeclared key of an
+element is removed there whatever `normalize` is, and an answer has to be plain data.
+
+Elysia looks for a transform in the properties of an object, in the items of a list and in a union, and
+chooses the branch of a union without it. So such a list stays a tuple, and a warning says so, in a
+parameter or a form, in a map or another tuple, in a union with another list or object, in an `allOf`
+that is an intersection, in a `not`, a `contains` or a dependent schema, and in a cycle of components
+without a center. It does too where an element is a union of objects or has an `x-transform`. A
+component that is in one of those places is a tuple everywhere.
 
 A property that an object requires has to be there, also one that it does not declare, which takes
 the schema of its `additionalProperties` or of a `patternProperties` that matches it. Where nothing

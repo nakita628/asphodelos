@@ -127,4 +127,26 @@ describe('modelFile', () => {
       `import {Value} from '@sinclair/typebox/value'`,
     )
   })
+
+  it('wraps a body that may be left out', () => {
+    const schema: Schema = { type: 'object', properties: { title: { type: 'string' } } }
+    const item: Schema = { $ref: '#/components/schemas/Item' }
+    const code = modelFile(
+      'items',
+      [
+        { name: 'createBody', schema, isOptional: true },
+        { name: 'updateBody', schema: item, isOptional: true },
+        { name: 'replaceBody', schema: item },
+      ],
+      new Set(['Item']),
+    )
+    expect(code).toStartWith(
+      `import {t,ValidationError,type TSchema as Body,type UnwrapSchema} from 'elysia'\nimport {TransformKind} from '@sinclair/typebox'\nimport {Value} from '@sinclair/typebox/value'\nimport {ItemSchema} from '../../components'\n`,
+    )
+    expect(code).toContain('const optional=<T extends Body>(body:T)=>{')
+    expect(code).toContain(
+      `createBody:optional(t.Object({"title":t.Optional(t.String())})),updateBody:optional(ItemSchema),replaceBody:ItemSchema}`,
+    )
+    expect(modelFile('items', [{ name: 'createBody', schema }])).not.toContain('optional')
+  })
 })
