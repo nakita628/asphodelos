@@ -770,7 +770,9 @@ A `oneOf` or an `anyOf` among the members stays in an intersection with the rest
 Where the objects in it declare different properties, the meta type keeps Elysia from closing each
 of them at the top of a body or a response, as one would refuse the properties of another. Such a
 value keeps the keys that no member declares, which Elysia removes from an object, and a date that
-only some of the branches declare stays a string.
+only some of the branches declare stays a string. With `normalize: 'typebox'`, and in a response
+with `aot: false`, TypeBox cleans the value instead, and keeps of the union only what the first
+branch to accept the value declares.
 
 A `type` alone beside a `$ref` only repeats the component's and is not read. An
 `additionalProperties` there is said of the properties that neither the component nor the keywords
