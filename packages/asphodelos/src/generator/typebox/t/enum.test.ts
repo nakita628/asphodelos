@@ -38,7 +38,7 @@ describe('_enum', () => {
   })
 
   it('emits t.Never for empty enum', () => {
-    expect(_enum({ enum: [] })).toBe('t.Never()')
+    expect(_enum({ enum: [] })).toBe('t.Never({someOf:[],elysiaMeta:"Never"})')
   })
 
   it('emits plain string error when only x-error-message is set on enum (UnionEnum form)', () => {

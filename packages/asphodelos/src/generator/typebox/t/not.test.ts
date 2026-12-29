@@ -51,7 +51,7 @@ describe('notType', () => {
     [
       'nothing where it allows no other',
       { type: 'object', required: ['a'], additionalProperties: false },
-      't.Object({"a":t.Never()},{additionalProperties:false})',
+      't.Object({"a":t.Never({someOf:[],elysiaMeta:"Never"})},{additionalProperties:false})',
     ],
     [
       'each branch of a union for itself',
