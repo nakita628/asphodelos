@@ -3,7 +3,13 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import { emit } from '../../emit/index.js'
-import { isMediaWithSchema, isSchemaArray, isStringRef } from '../../guard/index.js'
+import {
+  isMediaWithSchema,
+  isRecord,
+  isSchemaArray,
+  isStringRef,
+  isTypeArray,
+} from '../../guard/index.js'
 import { HTTP_METHODS } from '../../helper/index.js'
 import { expandStatusRanges } from '../../helper/openapi.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
@@ -80,14 +86,36 @@ function isNullable(s: Schema) {
   return false
 }
 
+/** What the type of a schema is put together with, where nothing holds it together. */
+function operatorOf(schema: Schema) {
+  if (schema.$ref !== undefined || isNullable(schema)) return undefined
+  const choices = [schema.enum, schema.oneOf, schema.anyOf]
+  if (choices.some((list) => list !== undefined) || isTypeArray(schema.type)) return '|'
+  const members = [schema.allOf, schema.additionalProperties]
+  return members.some((member) => member !== undefined) ? '&' : undefined
+}
+
+/** The type of a member of an intersection, which binds tighter than a union. */
+function memberToTs(schema: Schema) {
+  const type = schemaToTs(schema)
+  return operatorOf(schema) === '|' && type.includes(' | ') ? `(${type})` : type
+}
+
+/** The type of a list, which binds tighter than a union and an intersection. */
+function listToTs(items: Schema | undefined) {
+  const type = schemaToTs(items)
+  const isLoose = isRecord(items) && operatorOf(items) !== undefined && / [|&] /u.test(type)
+  return isLoose ? `(${type})[]` : `${type}[]`
+}
+
 /**
  * Exported for its unit tests; nothing outside this module imports it.
  *
  * @internal
  */
 export function schemaToTs(schema: Schema | undefined): string {
-  // The schema `true` allows any value.
-  if (typeof schema !== 'object') return 'unknown'
+  // The schema `true` allows any value, as does one left empty in YAML.
+  if (!isRecord(schema)) return 'unknown'
   if (schema.$ref) {
     // Only a component has an alias; a pointer into one is unknown to the model as well.
     const name = refSchemaName(schema)
@@ -101,7 +129,7 @@ export function schemaToTs(schema: Schema | undefined): string {
   }
   if (schema.oneOf) return wrap(schema.oneOf.map(schemaToTs).join(' | ') || 'unknown')
   if (schema.anyOf) return wrap(schema.anyOf.map(schemaToTs).join(' | ') || 'unknown')
-  if (schema.allOf) return wrap(schema.allOf.map(schemaToTs).join(' & ') || 'unknown')
+  if (schema.allOf) return wrap(schema.allOf.map(memberToTs).join(' & ') || 'unknown')
   if (Array.isArray(schema.type)) {
     const nonNull = schema.type.filter((type) => type !== 'null')
     const isObj = schema.properties !== undefined || schema.additionalProperties !== undefined
@@ -116,7 +144,7 @@ export function schemaToTs(schema: Schema | undefined): string {
     // A tuple is a `prefixItems` or, before JSON Schema 2020-12, a list of `items`.
     const places = prefixItems ?? (isSchemaArray(items) ? items : undefined)
     if (places) return wrap(`[${places.map(schemaToTs).join(', ')}]`)
-    return wrap(`${schemaToTs(isSchemaArray(items) ? undefined : items)}[]`)
+    return wrap(listToTs(isSchemaArray(items) ? undefined : items))
   }
   if (primary === 'object' || schema.properties || schema.additionalProperties !== undefined) {
     const props = schema.properties ?? {}

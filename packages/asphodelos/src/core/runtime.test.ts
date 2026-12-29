@@ -1356,6 +1356,103 @@ describe('keywords written with a reference', () => {
   })
 })
 
+// The objects of an `allOf`. At the top of a body or a response, Elysia closes each `t.Object`
+// inside an intersection, and a component that is a body or a response itself for as long as the
+// app runs. An intersection also converts no property that two of its members declare.
+describe('objects in an allOf', () => {
+  const to = (name: string) => ({ $ref: `#/components/schemas/${name}` as const })
+  const Owner = (name: string): Schema => ({
+    type: 'object',
+    required: [name],
+    properties: { [name]: { type: 'string' } },
+  })
+  const built = generateOnce(
+    applyTogether({
+      openapi: '3.1.0',
+      info: { title: 'objects', version: '1.0.0' },
+      paths: {
+        '/pets': {
+          get: { operationId: 'pets', responses: { '204': { description: 'OK' } } },
+        },
+      },
+      components: {
+        schemas: {
+          Pet: {
+            type: 'object',
+            required: ['name', 'age'],
+            properties: {
+              name: { type: 'string' },
+              age: { type: 'integer' },
+              born: { type: 'string', format: 'date' },
+              owner: Owner('first'),
+            },
+          },
+          Dog: {
+            allOf: [
+              to('Pet'),
+              {
+                type: 'object',
+                required: ['bark'],
+                properties: {
+                  bark: { type: 'string' },
+                  age: { type: 'integer', minimum: 1 },
+                  born: { type: 'string', format: 'date' },
+                  owner: Owner('last'),
+                },
+              },
+            ],
+          },
+          Puppy: {
+            allOf: [to('Dog'), { type: 'object', properties: { mother: to('Dog') } }],
+          },
+        },
+      },
+    }),
+  )
+
+  const pet = { name: 'Rex', age: 3, born: '2020-01-01', owner: { first: 'A' } }
+  const dog = { ...pet, bark: 'woof', owner: { first: 'A', last: 'B' } }
+  const values = { Pet: pet, Dog: dog, Puppy: { ...dog, mother: dog } } as const
+  type Name = keyof typeof values
+
+  /** An app with a route per component, which answers with the body it reads. */
+  async function echo() {
+    const { dir } = await built()
+    const found = (await import(path.join(dir, 'src/components/schemas.ts'))) as {
+      readonly [name in `${Name}Schema`]: TSchema
+    }
+    const app = new Elysia()
+    for (const name of ['Pet', 'Dog', 'Puppy'] as const) {
+      const schema = found[`${name}Schema`]
+      app.post(`/${name}`, ({ body }) => body as never, { body: schema, response: schema })
+    }
+    return app
+  }
+
+  it('reads and writes a component after the ones it extends', async () => {
+    const app = await echo()
+    for (const [name, value] of Object.entries(values)) {
+      const response = await app.handle(jsonRequest(`/${name}`, { ...value, extra: 1 }))
+      const read = JSON.stringify(value).replaceAll('2020-01-01', '2020-01-01T00:00:00.000Z')
+      expect(await response.text()).toBe(JSON.stringify(JSON.parse(read)))
+      expect(response.status).toBe(200)
+    }
+  })
+
+  it.each<[Name, string, unknown]>([
+    ['Dog', 'name', undefined],
+    ['Dog', 'bark', undefined],
+    ['Dog', 'age', 0],
+    ['Dog', 'born', 'soon'],
+    ['Puppy', 'owner', { last: 'B' }],
+    ['Puppy', 'mother', pet],
+  ])('refuses a %s whose %s is %p', async (name, key, wrong) => {
+    const app = await echo()
+    const { status } = await app.handle(jsonRequest(`/${name}`, { ...values[name], [key]: wrong }))
+    expect(status).toBe(422)
+  })
+})
+
 describe('header / cookie / query parameter wiring', () => {
   const built = generateOnce({
     openapi: '3.1.0',

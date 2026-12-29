@@ -4,7 +4,7 @@ import { HTTP_METHODS, resolveOperation } from '../../helper/index.js'
 import { elysiaPath, isElysiaRoutePath } from '../../helper/path-params.js'
 import { jsonMediaType } from '../../helper/schema.js'
 import type { Components, OpenAPI, Operation, Responses, Schema } from '../../openapi/index.js'
-import { collectSchemaRefs, makeMockFunctions, schemaToFaker } from '../faker/index.js'
+import { collectSchemaRefs, heightsOf, makeMockFunctions, schemaToFaker } from '../faker/index.js'
 import type { FakerOptions } from '../faker/index.js'
 
 export type MockOptions = {
@@ -387,12 +387,13 @@ export function makeMock(spec: OpenAPI, options: MockOptions = {}) {
     arrayMax,
     seed,
   } = options
+  const components = spec.components
   const fakerOptions: FakerOptions = {
     ...(arrayMin !== undefined ? { arrayMin } : {}),
     ...(arrayMax !== undefined ? { arrayMax } : {}),
     ...(useExamples === 'all' ? { useExamples: true } : {}),
+    heights: heightsOf(components?.schemas ?? {}),
   }
-  const components = spec.components
   const routes = Object.entries(spec.paths ?? {}).flatMap(([path, pathItem]) => {
     if (!pathItem || !isElysiaRoutePath(path)) return [] as const
     return HTTP_METHODS.flatMap((method) => {

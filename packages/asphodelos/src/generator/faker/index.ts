@@ -162,17 +162,19 @@ export type FakerOptions = {
   readonly useExamples?: boolean
   /**
    * The components that lead back to the one being mocked. Their factories take the `depth` they
-   * are called at, and past it an array or a map stays empty and an optional value is left out.
+   * are called at, and past it the mock is the shortest there is.
    */
   readonly cycle?: ReadonlySet<string>
   /** Whether the depth has been checked around what is mocked. */
   readonly isDeeper?: boolean
+  /** How many factories the shortest mock of each component calls, one inside another. */
+  readonly heights?: ReadonlyMap<string, number>
 }
 
-// How many calls of a cycle a mock follows, and how many it makes where every step of the cycle is
-// required, so that no value could end it.
+// How many calls of a cycle a mock follows before it takes the shortest way to its end, and how
+// many it makes where every way leads back, so that no value could end it.
 const DEEPER = 'depth < 2'
-const TOO_DEEP = 'depth > 5'
+const TOO_DEEP = 'depth > 1'
 
 // Reads a schema's own example: `example` (OpenAPI 3.0), else the first entry of JSON Schema's
 // `examples` array (OpenAPI 3.1).
@@ -217,12 +219,58 @@ function tuplePlaces(schema: Schema): readonly Schema[] | undefined {
 }
 
 /**
- * The schema of the entries a map is mocked with. `additionalProperties: true` says nothing about
- * the values, and `propertyNames` / `patternProperties` constrain keys a random key would violate.
+ * The schema of the entries a map is mocked with. Of a map of anything only as many are made as it
+ * needs, and `propertyNames` / `patternProperties` constrain keys a random key would violate.
  */
-function entrySchema(schema: Schema) {
+function entrySchema(schema: Schema): Schema | undefined {
+  const { additionalProperties: entry = true, minProperties = 0 } = schema
   if (schema.properties ?? schema.propertyNames ?? schema.patternProperties) return undefined
-  return typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined
+  if (typeof entry === 'object') return entry
+  return entry && minProperties > 0 ? {} : undefined
+}
+
+function unionOf(schema: Schema) {
+  return [schema.oneOf, schema.anyOf].find((members) => members && members.length > 0)
+}
+
+/** Whether a schema is one of literals, or a choice of those. */
+function isListed(schema: Schema): boolean {
+  return unionOf(schema)?.every(isListed) ?? ('const' in schema || schema.enum !== undefined)
+}
+
+/** Whether a schema says it is no object: a scalar, a list, or a choice of those. */
+function isPlain(schema: Schema): boolean {
+  const types = isTypeArray(schema.type) ? schema.type : filterDefined([schema.type])
+  return (
+    unionOf(schema)?.every(isPlain) ??
+    (isListed(schema) || (types.length > 0 && !types.includes('object')))
+  )
+}
+
+/** A schema without `null`, which cannot be spread into an object. */
+function withoutNull({ nullable: _nullable, ...schema }: Schema): Schema {
+  if (!isTypeArray(schema.type)) return schema
+  const [type = 'null', ...others] = schema.type.filter((kind) => kind !== 'null')
+  return { ...schema, type: [type, ...others] }
+}
+
+/**
+ * The members of an `allOf` that are mocked. Only objects are mocked together: of anything else one
+ * member is, the narrowest there is.
+ */
+function mockedMembers({ allOf = [], properties }: Schema): readonly Schema[] {
+  const plain = allOf.filter(isPlain)
+  const narrowest =
+    plain.find(isListed) ?? plain.find((member) => unionOf(member) === undefined) ?? plain[0]
+  if (narrowest) return [narrowest]
+  // A single member is the usual way to describe a reference, to a scalar as much as to an object.
+  return allOf.length === 1 && !properties ? allOf : allOf.map(withoutNull)
+}
+
+/** The type a schema is mocked by: the keywords beside a combination do not type it. */
+function mockedType(schema: Schema) {
+  const isCombined = schema.allOf ?? schema.oneOf ?? schema.anyOf
+  return isCombined && !isTypeArray(schema.type) ? schema.type : schemaType(schema)
 }
 
 /** Whether mocking a schema calls a factory that leads back here. */
@@ -230,41 +278,111 @@ function isRecursive(schema: Schema, { cycle }: FakerOptions) {
   return cycle !== undefined && shallowRefs(schema).some((name) => cycle.has(name))
 }
 
+/**
+ * How many factories the shortest mock of a schema calls, one inside another: `Infinity` where every
+ * mock leads back to itself. What may be left out, empty or `null` calls none. It reads a schema in
+ * the order `schemaToFaker` does.
+ */
+function heightOf(schema: Schema, heights: ReadonlyMap<string, number>): number {
+  const isLiteral = schema.const !== undefined || (schema.enum && schema.enum.length > 0)
+  if (isLiteral || schema.nullable || isNullType(schema.type)) return 0
+  if (schema.$ref) return 1 + (heights.get(refSchemaName(schema) ?? '') ?? 0)
+  const highest = (parts: readonly Schema[]) =>
+    Math.max(0, ...parts.map((part) => heightOf(part, heights)))
+  const { properties = {}, items, minItems = 0, minProperties = 0 } = schema
+  const required = filterDefined((schema.required ?? []).map((name) => properties[name]))
+  const type = mockedType(schema)
+  if (type === 'array') {
+    const element = isSchemaArray(items) || minItems === 0 ? undefined : items
+    return highest(tuplePlaces(schema) ?? filterDefined([element]))
+  }
+  if (type === 'object') {
+    const entry = minProperties === 0 ? undefined : entrySchema(schema)
+    return highest([...required, ...filterDefined([entry])])
+  }
+  if (schema.allOf) return highest([...required, ...mockedMembers(schema)])
+  const union = unionOf(schema)
+  return union ? Math.min(...union.map((member) => heightOf(member, heights))) : 0
+}
+
+/** The height of every component, found from those that call none up. */
+export function heightsOf(
+  schemas: { readonly [k: string]: Schema },
+  heights: ReadonlyMap<string, number> = new Map(
+    Object.keys(schemas).map((name) => [name, Infinity]),
+  ),
+): ReadonlyMap<string, number> {
+  const next = new Map(
+    Object.entries(schemas).map(([name, schema]) => [name, heightOf(schema, heights)]),
+  )
+  const isSettled = [...next].every(([name, height]) => height === heights.get(name))
+  return isSettled ? heights : heightsOf(schemas, next)
+}
+
+/** Whether every mock of a schema leads back to itself. */
+function isEndless(schema: Schema, { heights }: FakerOptions) {
+  return heights !== undefined && heightOf(schema, heights) === Infinity
+}
+
 type Render = (schema: Schema, options: FakerOptions) => string
 
-/** `count` values of `schema`: how many a list or a map is filled with, and what with. */
-function fill(schema: Schema, count: string, options: FakerOptions, render: Render) {
-  if (!isRecursive(schema, options)) return [count, render(schema, options)] as const
-  const length = options.isDeeper ? count : `${DEEPER} ? ${count} : 0`
-  return [length, render(schema, { ...options, isDeeper: true })] as const
+/** A rendered value that has to be there: where anything will do, `null` does. */
+function present(value: string) {
+  return value === 'undefined' ? 'null' : value
+}
+
+/** `count` values of `schema`, at least `least`: how many a list or a map holds, and what. */
+function fill(
+  schema: Schema,
+  { count, least }: { readonly count: string; readonly least: number },
+  options: FakerOptions,
+  render: Render,
+) {
+  if (isEndless(schema, options)) return undefined
+  if (!isRecursive(schema, options) || options.isDeeper) {
+    return { length: count, value: present(render(schema, options)) }
+  }
+  const inner = least > 0 ? options : { ...options, isDeeper: true }
+  return { length: `${DEEPER} ? ${count} : ${least}`, value: present(render(schema, inner)) }
 }
 
 /** The mock of a value that can be `absent`. */
 function maybe(schema: Schema, absent: string, options: FakerOptions, render: Render) {
-  if (!isRecursive(schema, options)) {
-    return `faker.helpers.arrayElement([${render(schema, options)}, ${absent}])`
+  const { nullable: _nullable, ...own } = schema
+  if (isEndless(own, options)) return absent
+  if (!isRecursive(own, options)) {
+    return `faker.helpers.arrayElement([${render(own, options)}, ${absent}])`
   }
-  const value = `faker.helpers.maybe(() => (${render(schema, { ...options, isDeeper: true })}))`
+  const value = `faker.helpers.maybe(() => (${render(own, { ...options, isDeeper: true })}))`
   const deeper = options.isDeeper ? value : `(${DEEPER} ? ${value} : undefined)`
   return absent === 'undefined' ? deeper : `${deeper} ?? ${absent}`
 }
 
-/** The mock of one of several schemas; past the depth, of one that ends. */
+/** The mock of one of several schemas; past the depth, of one that ends first. */
 function choose(schemas: readonly Schema[], options: FakerOptions, render: Render) {
-  const recursive = schemas.filter((schema) => isRecursive(schema, options))
+  const ending = schemas.filter((schema) => !isEndless(schema, options))
+  const members = ending.length === 0 ? schemas : ending
+  const recursive = members.filter((schema) => isRecursive(schema, options))
   if (recursive.length === 0) {
-    const variants = schemas.map((schema) => render(schema, options)).join(', ')
+    const variants = members.map((schema) => present(render(schema, options))).join(', ')
     return `faker.helpers.arrayElement([${variants}])`
   }
   // Only the chosen one is made, as each may be a tree of its own.
   const lazy = (from: readonly Schema[], isDeeper = options.isDeeper) =>
-    from.map((schema) => `() => (${render(schema, { ...options, isDeeper })})`).join(', ')
-  const ending = schemas.filter((schema) => !recursive.includes(schema))
+    from.map((schema) => `() => (${present(render(schema, { ...options, isDeeper }))})`).join(', ')
+  const heights = members.map((schema) => heightOf(schema, options.heights ?? new Map()))
+  const first = members.filter((schema, index) =>
+    recursive.length < members.length
+      ? !recursive.includes(schema)
+      : heights[index] === Math.min(...heights),
+  )
+  const others = members.filter((schema) => !first.includes(schema))
   const variants =
-    options.isDeeper || ending.length === 0
-      ? lazy(schemas)
-      : `${lazy(ending)}, ...(${DEEPER} ? [${lazy(recursive, true)}] : [])`
-  return `faker.helpers.arrayElement<() => unknown>([${variants}])()`
+    options.isDeeper || others.length === 0
+      ? lazy(members)
+      : `${lazy(first)}, ...(${DEEPER} ? [${lazy(others, true)}] : [])`
+  // `any`, as it may be spread into an object.
+  return `faker.helpers.arrayElement<() => any>([${variants}])()`
 }
 
 export function schemaToFaker(
@@ -283,6 +401,10 @@ export function schemaToFaker(
     const values = schema.enum.map((v) => JSON.stringify(v)).join(', ')
     return `faker.helpers.arrayElement([${values}] as const)`
   }
+  // A reference that leads back here may end in `null`.
+  if (schema.nullable && isRecursive(schema, options)) {
+    return maybe(schema, 'null', options, (own, inner) => schemaToFaker(own, propertyName, inner))
+  }
   if (schema.$ref) {
     const refName = refSchemaName(schema)
     // The model knows nothing of a pointer into a component either.
@@ -300,17 +422,15 @@ export function schemaToFaker(
       : render(typed, options)
   }
   const unnamed: Render = (member, inner) => schemaToFaker(member, undefined, inner)
-  // The keywords beside a combination do not type it, for the model either.
-  const isCombined = schema.allOf ?? schema.oneOf ?? schema.anyOf
-  const type = isCombined ? schema.type : schemaType(schema)
+  const type = mockedType(schema)
   const places = tuplePlaces(schema)
   if (type === 'array' && places) {
-    return `[${places.map((place) => unnamed(place, options)).join(', ')}]`
+    return `[${places.map((place) => present(unnamed(place, options))).join(', ')}]`
   }
   if (type === 'array' && schema.items && !isSchemaArray(schema.items)) {
     const count = arrayLengthExpr(schema, options)
-    const [length, item] = fill(schema.items, count, options, unnamed)
-    return `Array.from({ length: ${length} }, () => (${item}))`
+    const filled = fill(schema.items, { count, least: schema.minItems ?? 0 }, options, unnamed)
+    return filled ? `Array.from({ length: ${filled.length} }, () => (${filled.value}))` : '[]'
   }
   const renderProps = (
     properties: { readonly [k: string]: Schema },
@@ -329,9 +449,7 @@ export function schemaToFaker(
         if (v.nullable) {
           return `${key}: ${maybe(v, 'null', options, render)}`
         }
-        const value = render(v, options)
-        // An unknown value may be anything, but a required one has to be there.
-        return `${key}: ${value === 'undefined' ? 'null' : value}`
+        return `${key}: ${present(render(v, options))}`
       })
       .join(', ')
   }
@@ -344,29 +462,25 @@ export function schemaToFaker(
     const max = schema.maxProperties ?? Math.max(schema.minProperties ?? 1, 3)
     const min = schema.minProperties ?? Math.min(1, max)
     const count = `faker.number.int({ min: ${min}, max: ${max} })`
-    const [length, value] = fill(entry, count, options, unnamed)
-    return `Object.fromEntries(Array.from({ length: ${length} }, () => [faker.string.alpha(8), ${value}] satisfies [string, unknown]))`
+    const filled = fill(entry, { count, least: schema.minProperties ?? 0 }, options, unnamed)
+    if (!filled) return '{}'
+    return `Object.fromEntries(Array.from({ length: ${filled.length} }, () => [faker.string.alpha(8), ${filled.value}] satisfies [string, unknown]))`
   }
-  // A single member is the usual way to describe a reference, to a scalar as much as to an object.
-  if (schema.allOf?.[0] && schema.allOf.length === 1 && !schema.properties) {
-    return schemaToFaker(schema.allOf[0], propertyName, options)
+  const members = mockedMembers(schema)
+  const [only] = members
+  if (only && members.length === 1 && (isPlain(only) || !schema.properties)) {
+    return schemaToFaker(only, propertyName, options)
   }
-  if (schema.allOf && schema.allOf.length > 0) {
-    const merged = schema.allOf
-      .map((s) => schemaToFaker(s, propertyName, options))
-      .map((m) => `...${m}`)
+  if (only) {
+    const merged = members
+      .map((member) => `...${schemaToFaker(member, propertyName, options)}`)
       .join(', ')
     if (schema.properties) {
       return `{ ${merged}, ${renderProps(schema.properties, schema.required)} }`
     }
     return `{ ${merged} }`
   }
-  const union =
-    schema.oneOf && schema.oneOf.length > 0
-      ? schema.oneOf
-      : schema.anyOf && schema.anyOf.length > 0
-        ? schema.anyOf
-        : undefined
+  const union = unionOf(schema)
   if (union) {
     return choose(union, options, (member, inner) => schemaToFaker(member, propertyName, inner))
   }
@@ -406,7 +520,7 @@ function mockedParts(schema: Schema): readonly Schema[] {
     ...Object.values(schema.properties ?? {}),
     ...(tuplePlaces(schema) ?? filterDefined([items])),
     ...filterDefined([entrySchema(schema)]),
-    ...(schema.allOf ?? []),
+    ...mockedMembers(schema),
     ...(schema.oneOf ?? []),
     ...(schema.anyOf ?? []),
   ]
@@ -485,16 +599,20 @@ export function makeMockFunctions(
 ) {
   if (!spec.components?.schemas || usedSchemaNames.size === 0) return ''
   const schemas = spec.components.schemas
+  const heights = options.heights ?? heightsOf(schemas)
   return topologicalOrder(usedSchemaNames, schemas)
     .map((name) => {
       const schema = schemas[name]
       if (!schema) return `function ${mockName(name)}() {\n  return undefined\n}`
       const cycle = new Set(shallowRefs(schema).filter((dep) => reachesSelf(dep, name, schemas)))
-      if (cycle.size === 0) {
-        return `function ${mockName(name)}() {\n  return ${schemaToFaker(schema, undefined, options)}\n}`
-      }
-      const value = schemaToFaker(schema, undefined, { ...options, cycle })
-      return `function ${mockName(name)}(depth = 0): any {\n  if (${TOO_DEEP}) return undefined\n  return ${value}\n}`
+      const isCyclic = cycle.size > 0
+      const inner = { ...options, heights, ...(isCyclic ? { cycle } : {}) }
+      const value = present(schemaToFaker(schema, undefined, inner))
+      if (!isCyclic) return `function ${mockName(name)}() {\n  return ${value}\n}`
+      const end = heights.get(name) === Infinity ? `  if (${TOO_DEEP}) return undefined\n` : ''
+      // A parameter that is not read has to say so where unused ones are errors.
+      const depth = /\bdepth\b/u.test(`${end}${value}`) ? 'depth' : '_depth'
+      return `function ${mockName(name)}(${depth} = 0): any {\n${end}  return ${value}\n}`
     })
     .join('\n\n')
 }

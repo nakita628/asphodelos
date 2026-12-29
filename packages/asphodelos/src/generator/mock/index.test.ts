@@ -308,7 +308,6 @@ if (import.meta.main) {
 import { faker } from '@faker-js/faker'
 
 function mockNode(depth = 0): any {
-  if (depth > 5) return undefined
   return { id: faker.number.int({ min: 1, max: 99999 }), children: (depth < 2 ? faker.helpers.maybe(() => (Array.from({ length: faker.number.int({ min: 1, max: 5 }) }, () => (mockNode(depth + 1))))) : undefined) }
 }
 
