@@ -175,9 +175,22 @@ bun run src/index.ts
 ## Regeneration
 
 The app entry and the `index.ts` and `service.ts` of each module are yours once they exist. Running
-asphodelos again leaves them as you wrote them, comments and order included, and adds the imports and
-the declarations that they lack. `model.ts` and the outputs of the other options are written again on
-every run.
+asphodelos again leaves them as you wrote them, comments and order included, and adds what they lack:
+
+- a stub for each route that is new in the document, in front of the route that follows it there, so
+  that a guard or a hook which you wrote in between holds for it too. In a `.guard()` or a `.group()`
+  it goes where its neighbours are
+- `.use()` of a new module in the app entry, and the components that a new route names
+- the imports and the declarations of the generated file
+
+A route is known by its method and path. One that you take out of a module comes back as a stub while
+the document has it, also when you move it to a file of your own: Elysia answers with the last
+registration of a route, so keep the handler in the module and call your code from there. Where a
+module has no route left, or writes a path as anything but a text, no route is added, with a warning.
+The validators of a route that is there stay as they are, and so does a route that the document no
+longer has: change or remove them by hand.
+
+`model.ts` and the outputs of the other options are written again on every run.
 
 ## Vite Plugin
 

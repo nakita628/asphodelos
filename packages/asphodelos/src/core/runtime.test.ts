@@ -36,9 +36,8 @@ afterAll(() => {
   for (const dir of workdirs) rmSync(dir, { recursive: true, force: true })
 })
 
-/** Generates the app, its resource modules and `components/schemas.ts` into a fresh directory. */
-async function generate(api: OpenAPI) {
-  const dir = mkdtempSync(path.join(PKG_ROOT, 'tmp-runtime-'))
+/** Generates the app, its resource modules and `components/schemas.ts`, into a fresh directory. */
+async function generate(api: OpenAPI, dir = mkdtempSync(path.join(PKG_ROOT, 'tmp-runtime-'))) {
   workdirs.push(dir)
   const componentsOutput = path.join(dir, 'src/components/schemas.ts')
   const components = { schemas: { output: componentsOutput, split: false } }
@@ -1732,6 +1731,68 @@ describe('a path parameter that the document does not declare', () => {
       }
     },
   )
+})
+
+describe('a document that has more than the app was generated from', () => {
+  const item: Schema = {
+    type: 'object',
+    required: ['title'],
+    properties: { title: { type: 'string' } },
+  }
+  const content = { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } } as const
+  const responses = { '204': { description: 'OK' } }
+  const id = { name: 'id', in: 'path', required: true, schema: { type: 'integer' } } as const
+  const documentOf = (paths: OpenAPI['paths']): OpenAPI => ({
+    openapi: '3.1.0',
+    info: { title: 'items', version: '1.0.0' },
+    paths,
+    components: { schemas: { Item: item } },
+  })
+  const read = { get: { operationId: 'readItem', parameters: [id], responses } }
+  const before = documentOf({ '/items/{id}': read })
+  const after = documentOf({
+    '/items': {
+      post: { operationId: 'addItem', requestBody: { required: true, content }, responses },
+    },
+    '/items/{id}': {
+      ...read,
+      delete: { operationId: 'dropItem', parameters: [id], responses },
+    },
+    '/other': { get: { operationId: 'getOther', responses } },
+  })
+
+  async function answers(dir: string) {
+    const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
+    const requests: readonly (readonly [string, string, unknown?])[] = [
+      ['GET', '/items/1'],
+      ['GET', '/items/x'],
+      ['POST', '/items', { title: 'x' }],
+      ['POST', '/items', {}],
+      ['DELETE', '/items/1'],
+      ['DELETE', '/items/x'],
+      ['GET', '/other'],
+    ]
+    const statuses = requests.map(async ([method, url, body]) => {
+      const init = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }
+      const headers = { 'content-type': 'application/json' }
+      const request = new Request(`http://localhost${url}`, { ...init, headers })
+      return (await app.handle(request)).status
+    })
+    return Promise.all(statuses)
+  }
+
+  it('is answered by the app after the next run as by a new one', async () => {
+    const { dir } = await generate(before)
+    await generate(after, dir)
+    const fresh = await generate(after)
+    expect(await answers(dir)).toStrictEqual([200, 422, 200, 422, 200, 422, 200])
+    expect(await answers(fresh.dir)).toStrictEqual(await answers(dir))
+    const chainOf = async (at: string, file: string) =>
+      (await readFile(path.join(at, file), 'utf8')).split('export const').slice(1)
+    for (const file of ['src/index.ts', 'src/modules/items/index.ts']) {
+      expect(await chainOf(dir, file)).toStrictEqual(await chainOf(fresh.dir, file))
+    }
+  })
 })
 
 describe('header / cookie / query parameter wiring', () => {

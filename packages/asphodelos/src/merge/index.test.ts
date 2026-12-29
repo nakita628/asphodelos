@@ -75,7 +75,7 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components/schemas"\nconst z = 2\n`,
       ),
     ).toBe(
-      `import {helper} from '../components'\nimport { Pet } from "../components/schemas"\nconst z = 1\n`,
+      `import {helper} from "../components"\nimport { Pet } from "../components/schemas"\nconst z = 1\n`,
     )
   })
 
@@ -86,7 +86,7 @@ describe('mergeSource — imports', () => {
         `import { Pet } from "../components"\nconst z = 2\n`,
       ),
     ).toBe(
-      `import type {Owner} from '../types'\nimport { Pet } from "../components"\nconst z = 1\n`,
+      `import type {Owner} from "../types"\nimport { Pet } from "../components"\nconst z = 1\n`,
     )
   })
 })

@@ -23,7 +23,8 @@ import type { OpenAPI } from '../../openapi/index.js'
 function merged(code: string, output: string) {
   return Effect.gen(function* () {
     const existing = yield* readFile(output)
-    return existing === null ? code : mergeSource(existing, code)
+    if (existing === null) return code
+    return mergeSource(existing, code, path.relative(process.cwd(), output))
   })
 }
 
