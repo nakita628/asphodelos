@@ -16,15 +16,37 @@ import {
   moduleInlineSchemas,
   operationsByResource,
 } from '../../helper/index.js'
-import { mergeSource } from '../../merge/index.js'
+import { importedFiles, mergeSource } from '../../merge/index.js'
 import type { OpenAPI } from '../../openapi/index.js'
 
+/**
+ * The files that a file of the user imports, but for the generated ones: they may have a route or
+ * mount a module too. `@/` stands for the directory of the app entry.
+ */
+function neighborsOf(existing: string, code: string, output: string, baseDir: string) {
+  const generated = new Set(importedFiles(code))
+  const files = importedFiles(existing).filter((from) => !generated.has(from))
+  const reads = files.flatMap((from) => {
+    const directory = from.startsWith('.') ? path.dirname(output) : baseDir
+    const module = from.replace(/^[@~#]\//u, './').replace(/\.[cm]?[jt]s$/u, '')
+    const target = path.resolve(directory, module)
+    return [`${target}.ts`, path.join(target, 'index.ts')].map((file) =>
+      readFile(file).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.map((text) => (text === null ? [] : [{ from, code: text }])),
+      ),
+    )
+  })
+  return Effect.all(reads, { concurrency: 'unbounded' }).pipe(Effect.map((found) => found.flat()))
+}
+
 /** Keeps whatever the user already wrote in `output` when regenerating over it. */
-function merged(code: string, output: string) {
+function merged(code: string, output: string, baseDir: string) {
   return Effect.gen(function* () {
     const existing = yield* readFile(output)
     if (existing === null) return code
-    return mergeSource(existing, code, path.relative(process.cwd(), output))
+    const neighbors = yield* neighborsOf(existing, code, output, baseDir)
+    return mergeSource(existing, code, path.relative(process.cwd(), output), neighbors)
   })
 }
 
@@ -110,10 +132,11 @@ export function elysia(
         const controllerPath = path.join(dir, 'index.ts')
         const [serviceCode, controllerCode] = yield* Effect.all(
           [
-            merged(serviceFile(resource), servicePath),
+            merged(serviceFile(resource), servicePath, baseDir),
             merged(
               controllerFile(resource, routes, refs, componentNames, schemasImportFromModule),
               controllerPath,
+              baseDir,
             ),
           ],
           { concurrency: 'unbounded' },
@@ -140,6 +163,7 @@ export function elysia(
         port: options.port,
       }),
       appAbs,
+      baseDir,
     )
     const moduleWrites = yield* Effect.all(resources.map(writeResource), {
       concurrency: 'unbounded',

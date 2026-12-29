@@ -233,9 +233,9 @@ export const items = new Elysia().get('/items', () => {})
       "import { Elysia } from 'elysia'\nimport { b } from './b';\n\n[1].map(String)\nexport const app = new Elysia()\n",
     ],
     [
-      'instead of one that binds its name',
+      'nowhere where the user has its name for something else',
       "import { Elysia } from 'elysia'\nimport { a as b } from './a'\nexport const app = new Elysia()\n",
-      "import { Elysia } from 'elysia'\n\nimport { b } from './b'\nexport const app = new Elysia()\n",
+      "import { Elysia } from 'elysia'\nimport { a as b } from './a'\nexport const app = new Elysia()\n",
     ],
     [
       'below a hashbang',

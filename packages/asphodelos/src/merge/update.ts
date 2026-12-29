@@ -1,76 +1,103 @@
+import type { ObjectExpression } from 'oxc-parser'
+
+import { answersOf } from './answer.js'
+import type { Neighbor } from './answer.js'
+import { appOf, callsOf } from './app.js'
+import type { App, Calls } from './app.js'
 import {
   callsIn,
-  chainOf,
-  endOfChain,
+  declaredIn,
   expressionsOf,
   importsOf,
-  placesOf,
-  prefixOf,
+  moduleOf,
   routeOf,
-  startsIn,
+  segmentsOf,
 } from './chain.js'
-import type { Calls, Chain, Link } from './chain.js'
-import { namesIn, propertiesOf, stringOf } from './node.js'
+import type { Link } from './chain.js'
+import { namesIn, propertiesOf, stringOf, textsIn } from './node.js'
 import { textOf } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
-
-/** A call of the generated file as it is written below `prefix`, `undefined` where it cannot be. */
-function writtenBelow(prefix: string, { code }: Source, { args, start, end }: Link) {
-  const [first] = args
-  const path = stringOf(first)
-  if (prefix === '' || path === undefined || !first) return code.slice(start, end)
-  const rest = path.slice(prefix.length)
-  if (!path.startsWith(prefix) || !(rest === '' || rest.startsWith('/'))) return undefined
-  return `${code.slice(start, first.start)}${JSON.stringify(rest || '/')}${code.slice(first.end, end)}`
-}
-
-/** The object of a `.model({…})`, which registers components by their names. */
-function modelsOf({ name, args }: Link) {
-  const [models] = args
-  return name === 'model' && models?.type === 'ObjectExpression' ? models : undefined
-}
-
-/** The components that only the generated file registers, put into the chain of the existing one. */
-function placeModels(existing: Source, generated: Source, chain: Chain): readonly Addition[] {
-  const registeredIn = (source: Source) =>
-    placesOf(source).flatMap(({ link }) => propertiesOf(modelsOf(link)))
-  const known = new Set(registeredIn(existing).map(({ name }) => name))
-  const missing = registeredIn(generated).filter(({ name }) => !known.has(name))
-  if (missing.length === 0) return []
-  const text = missing.map(({ property }) => textOf(generated.code, property)).join(',')
-  const names = missing.flatMap(({ property }) => namesIn(property.value))
-  const own = chain.links.map(modelsOf).find((models) => models !== undefined)
-  const before = own?.properties.at(-1)
-  if (before) return [{ at: before.end, text: `,${text}`, names }]
-  if (own) return [{ at: own.start + 1, text, names }]
-  return [{ at: chain.root.end, text: `.model({${text}})`, names }]
-}
 
 /** Text to put into the existing file, and the names it reads. */
 type Addition = { readonly at: number; readonly text: string; readonly names: readonly string[] }
 
-/** Where a call can go, and what is in front of its path there. */
-type Spot = { readonly at: number; readonly prefix: string }
+/** The objects of the `.model({…})` of a file, which register components by their names. */
+function modelsIn(source: Source): readonly ObjectExpression[] {
+  return callsIn(source.program.body).flatMap(({ link: { name, args } }) => {
+    const [models] = args
+    return name === 'model' && models?.type === 'ObjectExpression' ? [models] : []
+  })
+}
+
+/** The components that calls name and the existing file does not register, for its `.model({…})`. */
+function placeModels(
+  [existing, generated]: readonly [Source, Source],
+  app: App,
+  links: readonly Link[],
+): readonly Addition[] {
+  const texts = new Set(links.flatMap(({ args }) => textsIn(args)))
+  const own = modelsIn(existing)
+  const known = new Set(own.flatMap(propertiesOf).map(({ name }) => name))
+  const missing = modelsIn(generated)
+    .flatMap(propertiesOf)
+    .filter(({ name }) => texts.has(name) && !known.has(name))
+  if (missing.length === 0) return []
+  const text = missing.map(({ property }) => textOf(generated.code, property)).join(',')
+  const names = missing.flatMap(({ property }) => namesIn(property.value))
+  // In front of what the user registers by a spread or further on, as the last one of a name counts.
+  const [models] = own
+  if (!models) return [{ at: app.root.end, text: `.model({${text}})`, names }]
+  const { properties, start } = models
+  const last = properties.at(-1)
+  if (!last) return [{ at: start + 1, text, names }]
+  const isSpread = properties.some(({ type }) => type === 'SpreadElement')
+  return isSpread
+    ? [{ at: start + 1, text: `${text},`, names }]
+    : [{ at: last.end, text: `,${text}`, names }]
+}
+
+/**
+ * A call of the generated file as it is written below `prefix`, `undefined` where it cannot be. Of two
+ * methods at `/items` and `/items/` Elysia answers one, so a path has the `end` that the others have.
+ */
+function writtenBelow(
+  { prefix, end: slash }: { readonly prefix: string; readonly end: string },
+  { code }: Source,
+  { args: [first], start, end }: Link,
+) {
+  const outer = segmentsOf(prefix) ?? []
+  const path = segmentsOf(stringOf(first))
+  if (!first || !path || `${prefix}${slash}` === '') return code.slice(start, end)
+  if (outer.some((segment, index) => segment !== path[index])) return undefined
+  const rest = path.slice(outer.length).map((segment) => `/${segment}`)
+  return `${code.slice(start, first.start)}${JSON.stringify(`${rest.join('')}${slash}`)}${code.slice(first.end, end)}`
+}
 
 /**
  * A call that only the generated file has, put in front of the one that follows it there, so that a
  * guard which the user wrote in between holds for it too. Where none follows, it goes to the end of
- * the chain with the one before it, which can be the chain in a `.guard(…)`, or to `last`.
+ * the chain with the one before it, which can be the chain in a `.guard(…)`, or to that of the app.
  */
-function placeCall(source: Source, calls: Calls, key: string, found: Calls, last: Spot) {
+function placeCall(
+  generated: Source,
+  calls: Calls,
+  { key, end }: { readonly key: string; readonly end: string },
+  { found, app }: { readonly found: Calls; readonly app: App },
+) {
   const keys = [...calls.keys()]
   const index = keys.indexOf(key)
   const next = found.get(keys.slice(index + 1).find((one) => found.has(one)) ?? '')
   const previous = found.get(keys.slice(0, index).findLast((one) => found.has(one)) ?? '')
-  const spots: readonly Spot[] = [
+  const spots = [
     ...(next ? [{ at: next.link.start, prefix: next.prefix }] : []),
-    ...(previous ? [{ at: previous.chainEnd, prefix: previous.prefix }] : []),
-    last,
+    ...[previous, app.end].flatMap((one) =>
+      one ? [{ at: one.chainEnd, prefix: one.prefix }] : [],
+    ),
   ]
   const link = calls.get(key)?.link
   return spots
     .map(({ at, prefix }): Addition | undefined => {
-      const text = link && writtenBelow(prefix, source, link)
+      const text = link && writtenBelow({ prefix, end }, generated, link)
       return text === undefined ? undefined : { at, text, names: namesIn(link?.args) }
     })
     .find((addition) => addition !== undefined)
@@ -78,78 +105,121 @@ function placeCall(source: Source, calls: Calls, key: string, found: Calls, last
 
 /**
  * The names that `generated` imports and the existing file has for something else: one that it
- * declares itself, or that a module to mount shares with another import, `status` of `elysia`.
+ * declares itself, or that it imports from another module, but for a component that it registers, as
+ * the output of the components may have moved.
  */
-function takenNames(existing: Source, generated: Source, calls: Calls): ReadonlySet<string> {
+function takenNames(existing: Source, generated: Source): ReadonlySet<string> {
   const imported = importsOf(existing)
-  const declared = new Set(expressionsOf(existing).map(({ name }) => name))
-  const mounted = new Set(
-    [...calls.values()].flatMap(({ link }) => (link.name === 'use' ? namesIn(link.args) : [])),
-  )
+  const declared = new Set(declaredIn(existing))
+  const components = modelsIn(existing).flatMap(propertiesOf)
+  const registered = new Set(components.flatMap(({ property }) => namesIn(property.value)))
   const names = [...importsOf(generated)].filter(([name, { from }]) => {
     const other = imported.get(name)
-    return declared.has(name) || (mounted.has(name) && other !== undefined && other.from !== from)
+    const isSame = !other || from === 'elysia' || moduleOf(other.from) === moduleOf(from)
+    return declared.has(name) || !(isSame || registered.has(name))
   })
   return new Set(names.map(([name]) => name))
 }
 
+/** What a file does, without what it imports. */
+function bodyOf({ program }: Source) {
+  return program.body.filter(({ type }) => type !== 'ImportDeclaration')
+}
+
+/** Whether a file has a module: it reads what it imports of it, or names it in an `import()`. */
+function isUsing(source: Source, from: string) {
+  const body = bodyOf(source)
+  const read = new Set(namesIn(body))
+  const own = [...importsOf(source)].filter(([, one]) => moduleOf(one.from) === moduleOf(from))
+  return (
+    own.some(([name]) => read.has(name)) ||
+    textsIn(body).some((text) => moduleOf(text) === moduleOf(from))
+  )
+}
+
 /** A call as a warning names it: `GET /items`, or `.use(items)`. */
-function nameOf(link: Link | undefined) {
-  const route = routeOf(link)
-  if (route) return `${route.method.toUpperCase()} ${route.text}`
-  return `.use(${namesIn(link?.args).join('.')})`
+function nameOf(link: Link) {
+  const { method, path } = routeOf(link) ?? {}
+  return path
+    ? `${method?.toUpperCase()} ${stringOf(path)}`
+    : `.use(${namesIn(link.args).join('.')})`
 }
 
 /**
  * The calls that only the generated file has, as changes of the existing one: a new route, a new
- * module, and the components they name. `read` are the names that these calls read, and `taken` those
- * that the file has for something else, for which nothing is added.
+ * module, and the components they name. `read` are the names that these calls read, and `unwanted`
+ * those that are not to be imported, as the file has them for something else or has no use for them.
  *
  * Elysia answers with the last registration of a route, so a stub would take the place of a handler
- * that the file has where it cannot be told. No route is added then, with a warning: to a file that
- * writes a path as anything but a text, and to one that has a chain but no route any more.
+ * that is there, and a module that is mounted once more is open where the user has it behind a guard.
+ * Whatever may be there already is not added, and a warning says so.
  */
-export function editChains(existing: Source, generated: Source, file: string) {
-  const [found, calls] = [callsIn(existing), callsIn(generated)]
-  const taken = takenNames(existing, generated, calls)
-  const names = new Set(expressionsOf(generated).map(({ name }) => name))
-  const own = expressionsOf(existing).find(({ name }) => name !== undefined && names.has(name))
-  const [start] = own ? startsIn(own.node) : []
-  if (!start) return { edits: [], read: new Set<string>(), taken }
-  const chain = chainOf(start)
-  const routes = placesOf(existing).flatMap(({ link }) => routeOf(link) ?? [])
-  const isEmpty = chain.root.type === 'NewExpression' && chain.links.length === 0
-  const isUnclear =
-    [...calls.values()].some(({ link }) => routeOf(link) !== undefined) &&
-    (routes.length === 0 ? !isEmpty : routes.some(({ text }) => text === undefined))
-  const last = { at: endOfChain(chain), prefix: prefixOf(chain.root) }
-  const models = isUnclear ? [] : placeModels(existing, generated, chain)
-  const takenIn = (list: readonly string[]) => list.filter((name) => taken.has(name))
-  const outcomes = [...calls.keys()]
-    .filter((key) => !found.has(key))
-    .map((key) => {
-      const link = calls.get(key)?.link
-      const others = takenIn([...namesIn(link?.args), ...models.flatMap((model) => model.names)])
-      const addition =
-        isUnclear || others.length > 0 ? undefined : placeCall(generated, calls, key, found, last)
-      const reason =
-        others.length > 0
-          ? `has ${[...new Set(others)].join(', ')} for something else`
-          : 'does not show where its routes are'
-      return { name: nameOf(link), addition, reason }
-    })
-  const left = outcomes.filter(({ addition }) => addition === undefined)
-  for (const [reason, those] of Map.groupBy(left, (outcome) => outcome.reason)) {
-    const list = those.map(({ name }) => name).join(', ')
-    console.warn(`[asphodelos] ${list} cannot be added to ${file}, as it ${reason}`)
+export function editChains(
+  existing: Source,
+  generated: Source,
+  file: string,
+  neighbors: readonly Neighbor[],
+) {
+  const name = expressionsOf(generated)
+    .flatMap((one) => one.name ?? [])
+    .find((one) => appOf(generated, one) !== undefined)
+  const taken = name === undefined ? new Set<string>() : takenNames(existing, generated)
+  if (name === undefined || !declaredIn(existing).includes(name)) {
+    return { edits: [], read: new Set<string>(), unwanted: taken }
   }
+  const app = appOf(existing, name)
+  const [found, calls] = [callsOf(existing, app), callsOf(generated, appOf(generated, name))]
+  const { answerOf, isSlashed } = answersOf(existing, app, neighbors)
+  const imported = importsOf(generated)
+  const sources = [existing, ...neighbors.map(({ source }) => source)]
+  // A module that the file reads without an import has lost that, and is mounted all the same.
+  const bound = new Set([...importsOf(existing).keys(), ...declaredIn(existing)])
+  const lost = new Set(namesIn(bodyOf(existing)).filter((one) => !bound.has(one)))
+  const mounts = [...calls.values()].filter(({ link }) => routeOf(link) === undefined)
+  const modules = new Set(
+    mounts
+      .flatMap(({ link }) => namesIn(link.args))
+      .filter((one) => !lost.has(one))
+      .filter((one) => sources.some((source) => isUsing(source, imported.get(one)?.from ?? one))),
+  )
+
+  /** `true` where the file has it, why it is not added, or what is. */
+  const outcomeOf = (key: string, link: Link): true | string | Addition => {
+    const { method, path } = routeOf(link) ?? {}
+    const route = path && { method, path: segmentsOf(stringOf(path)) ?? [] }
+    const names = namesIn(link.args)
+    const answer = route ? answerOf(route) : names.some((one) => lost.has(one) || modules.has(one))
+    if (found.has(key) || answer === true) return true
+    if (typeof answer === 'string') return answer
+    if (!app) return `its ${name} is no chain of a new Elysia() that can be read`
+    const models = placeModels([existing, generated], app, [link])
+    const others = [names, ...models.map((model) => model.names)].flat()
+    const own = [...new Set(others.filter((one) => taken.has(one)))]
+    if (own.length > 0) return `it has ${own.join(', ')} for something else`
+    const end = route && isSlashed(route) ? '/' : ''
+    const addition = placeCall(generated, calls, { key, end }, { found, app })
+    return addition ?? 'its routes are below another path'
+  }
+
+  const outcomes = [...calls].map(([key, { link }]) => ({ link, outcome: outcomeOf(key, link) }))
+  const left = outcomes.flatMap(({ link, outcome }) =>
+    typeof outcome === 'string' ? [{ link, reason: outcome }] : [],
+  )
+  for (const [reason, those] of Map.groupBy(left, (one) => one.reason)) {
+    const list = those.map(({ link }) => nameOf(link)).join(', ')
+    console.warn(`[asphodelos] ${list} cannot be added to ${file}, as ${reason}`)
+  }
+  const added = outcomes.flatMap(({ link, outcome }) =>
+    typeof outcome === 'object' ? [{ link, addition: outcome }] : [],
+  )
+  const links = added.map(({ link }) => link)
   const additions = [
-    ...models.filter((model) => takenIn(model.names).length === 0),
-    ...outcomes.flatMap(({ addition }) => addition ?? []),
-  ]
+    app ? placeModels([existing, generated], app, links) : [],
+    added.map(({ addition }) => addition),
+  ].flat()
   return {
     edits: additions.map(({ at, text }): Edit => ({ start: at, end: at, text })),
-    read: new Set(additions.flatMap((addition) => addition.names)),
-    taken,
+    read: new Set(additions.flatMap(({ names }) => names)),
+    unwanted: new Set([...taken, ...modules]),
   }
 }

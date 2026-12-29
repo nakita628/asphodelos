@@ -2,7 +2,7 @@
 // cspell:ignore sess
 import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { TSchema } from '@sinclair/typebox'
@@ -1845,6 +1845,40 @@ describe('a document that has more than the app was generated from', () => {
     for (const file of ['src/index.ts', 'src/modules/items/index.ts']) {
       expect(await chainOf(dir, file)).toStrictEqual(await chainOf(fresh.dir, file))
     }
+  })
+
+  it('keeps the handler and the guard that the user has in other files', async () => {
+    const { dir } = await generate(before)
+    const files = {
+      'src/modules/items/reads.ts': `import { Elysia } from 'elysia'
+export const reads = new Elysia().get('/items/:id', () => 'mine')`,
+      'src/modules/items/index.ts': `import { Elysia } from 'elysia'
+import { reads } from './reads'
+export const items = new Elysia().use(reads)`,
+      'src/api.ts': `import { Elysia } from 'elysia'
+import { items } from './modules/items'
+export const api = new Elysia()
+  .onBeforeHandle(({ headers, status }) => (headers['key'] ? undefined : status(401)))
+  .use(items)`,
+      'src/index.ts': `import { Elysia } from 'elysia'
+import { api } from './api'
+export const app = new Elysia().use(api)`,
+    }
+    const writes = Object.entries(files).map(([file, code]) =>
+      writeFile(path.join(dir, file), code),
+    )
+    await Promise.all(writes)
+    await generate(after, dir)
+    const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
+    const ask = async (method: string, url: string, headers = {}) => {
+      const response = await app.handle(new Request(`http://localhost${url}`, { method, headers }))
+      return [response.status, await response.text()]
+    }
+    expect(await ask('GET', '/items/1')).toStrictEqual([401, 'Unauthorized'])
+    expect(await ask('GET', '/items/1', { key: 'a' })).toStrictEqual([200, 'mine'])
+    expect(await ask('DELETE', '/items/1')).toStrictEqual([401, 'Unauthorized'])
+    expect(await ask('DELETE', '/items/1', { key: 'a' })).toStrictEqual([200, ''])
+    expect(await ask('GET', '/other')).toStrictEqual([200, ''])
   })
 })
 

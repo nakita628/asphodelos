@@ -186,10 +186,14 @@ asphodelos again leaves them as you wrote them, comments and order included, and
 - `.use()` of a new module in the app entry, and the components that a new route names
 - the imports and the declarations of the generated file
 
-A route is known by its method and path. One that you take out of a module comes back as a stub while
-the document has it, also when you move it to a file of your own: Elysia answers with the last
-registration of a route, so keep the handler in the module and call your code from there. Where a
-module has no route left, or writes a path as anything but a text, no route is added, with a warning.
+A route is known by its method and path. It is looked for in the module and in the files that the
+module imports by a relative path or by `@/`, the directory of the app entry. One that you take out
+comes back as a stub while the document has it. The same holds for a module and the app entry.
+
+A stub never takes the place of a handler of yours. Where the code does not tell whether the route is
+there, because a path or a prefix is not a plain text or a plugin is mounted below a prefix, nothing is
+added, and a warning names the route and the call in question.
+
 The validators of a route that is there stay as they are, and so does a route that the document no
 longer has: change or remove them by hand.
 

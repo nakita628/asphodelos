@@ -1,5 +1,7 @@
 import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'oxc-parser'
 
+import type { Neighbor } from './answer.js'
+import { isFile } from './chain.js'
 import { statementKey } from './statement-key.js'
 import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
@@ -39,6 +41,13 @@ function namesOf(names: Names) {
   return names.map(({ local }) => local.name)
 }
 
+/** The names that an import binds as values. */
+function valuesOf({ importKind, specifiers }: ImportDeclaration) {
+  const isType = (one: ImportDeclarationSpecifier) =>
+    importKind === 'type' || (one.type === 'ImportSpecifier' && one.importKind === 'type')
+  return namesOf(specifiers.filter((one) => !isType(one)))
+}
+
 /** Whether names can be added to an import: `import * as t from 'x'` and `import 'x'` take none. */
 function isExtendable({ importKind, specifiers }: ImportDeclaration) {
   const isNamespace = specifiers.some(({ type }) => type === 'ImportNamespaceSpecifier')
@@ -48,28 +57,31 @@ function isExtendable({ importKind, specifiers }: ImportDeclaration) {
 /**
  * The changes of the imports. A module that only the generated file imports is added below them, and
  * the names it binds are taken out of the others. For a module both import the existing file's
- * imports win, all that it has of it, with the names added that calls new in the file read (`read`).
- * A name that the file has for something else (`taken`) is not imported.
+ * imports win, all that it has of it, with the names added that calls new in the file read (`read`),
+ * which an `import type` does not bind. A name in `unwanted` is not imported.
  */
 function editImports(
   existing: Source,
   generated: Source,
-  { read, taken }: { readonly read: ReadonlySet<string>; readonly taken: ReadonlySet<string> },
+  {
+    read,
+    unwanted,
+  }: { readonly read: ReadonlySet<string>; readonly unwanted: ReadonlySet<string> },
 ): readonly Edit[] {
   const { program } = existing
   const own = program.body.filter(isImport)
-  const bound = new Set(own.flatMap(({ specifiers }) => namesOf(specifiers)))
+  const bound = new Set(own.flatMap(valuesOf))
   // What the existing file lacks of each: all of it where it does not import the module.
   const lacking = generated.program.body.filter(isImport).flatMap((declaration) => {
     const imports = own.filter(({ source }) => source.value === declaration.source.value)
     const names = declaration.specifiers.filter(
       ({ local: { name } }) =>
-        !taken.has(name) && (imports.length === 0 || (read.has(name) && !bound.has(name))),
+        !unwanted.has(name) && (imports.length === 0 || (read.has(name) && !bound.has(name))),
     )
     return names.length > 0 ? [{ declaration, names, target: imports.find(isExtendable) }] : []
   })
   const added = lacking.filter(({ target }) => target === undefined)
-  const claimed = new Set(added.flatMap(({ names }) => namesOf(names)))
+  const claimed = new Set(lacking.flatMap(({ names }) => namesOf(names)))
   const rewritten = own
     .map((declaration) => {
       const kept = declaration.specifiers.filter(({ local }) => !claimed.has(local.name))
@@ -127,17 +139,31 @@ function editStatements(existing: Source, generated: Source): readonly Edit[] {
  * An existing file that does not parse is returned exactly as it is: its tree is empty, and a merge
  * against it would write the generated code over the edit that broke it.
  */
-export function mergeSource(existing: string, generated: string, file = 'the existing file') {
+export function mergeSource(
+  existing: string,
+  generated: string,
+  file = 'the existing file',
+  neighbors: readonly { readonly from: string; readonly code: string }[] = [],
+) {
   const source = parseSource(existing)
   if (source.errors.length > 0) return existing
   if (source.program.body.length === 0) {
     return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
   }
   const other = parseSource(generated)
-  const { edits, ...wanted } = editChains(source, other, file)
+  const others = neighbors.map(({ from, code }): Neighbor => ({ from, source: parseSource(code) }))
+  const { edits, ...names } = editChains(source, other, file, others)
   return withEdits(existing, [
-    ...editImports(source, other, wanted),
-    ...editStatements(source, other),
+    ...editImports(source, other, names),
+    // A chain ends where its statement does, so that what is added to it comes in front of the next.
     ...edits,
+    ...editStatements(source, other),
   ])
+}
+
+/** The files that code imports by a path, not from a package, by their specifiers. */
+export function importedFiles(code: string) {
+  const { program } = parseSource(code)
+  const files = program.body.filter(isImport).map(({ source }) => source.value)
+  return [...new Set(files)].filter(isFile)
 }

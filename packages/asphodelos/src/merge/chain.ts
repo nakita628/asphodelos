@@ -1,22 +1,26 @@
-import type { Argument, Expression, Function } from 'oxc-parser'
+import type { Argument, Expression } from 'oxc-parser'
 
-import { propertiesOf, stringOf } from './node.js'
+import { isFunction, isNode, namesIn, stringOf } from './node.js'
 import { declarationOf, textOf } from './syntax.js'
 import type { Source } from './syntax.js'
 
 // Those that the generator writes a route by.
 const METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch'])
 
-/** A call of a chain, `.get('/items', …)`, written from `start` to `end`. */
+// The other calls whose function runs for a request, not as the file is loaded.
+const HANDLED = /^(?:all|route|derive|resolve|trace|macro|(?:on|map)[A-Z]\w*)$/u
+
+/** A call of a method, `.get('/items', …)`, written from `start` to `end`. */
 export type Link = {
-  readonly name: string
+  /** `undefined` for `app[method](…)`. */
+  readonly name: string | undefined
   readonly args: readonly Argument[]
   readonly start: number
   readonly end: number
 }
 
 /** `new Elysia().use(auth).get('/items', …)`: what it starts from, and the calls on that. */
-export type Chain = { readonly root: Expression; readonly links: readonly Link[] }
+type Chain = { readonly root: Expression; readonly links: readonly Link[] }
 
 function withoutType(node: Expression): Expression {
   const isAround =
@@ -33,67 +37,49 @@ export function chainOf(expression: Expression): Chain {
     return { root: node, links: [] }
   }
   const { object, property, computed } = node.callee
-  if (computed || property.type !== 'Identifier') return { root: node, links: [] }
   const { root, links } = chainOf(object)
-  const link = { name: property.name, args: node.arguments, start: object.end, end: node.end }
-  return { root, links: [...links, link] }
+  const name = !computed && property.type === 'Identifier' ? property.name : undefined
+  return {
+    root,
+    links: [...links, { name, args: node.arguments, start: object.end, end: node.end }],
+  }
 }
 
-/** What an `Elysia` puts in front of its paths: `new Elysia({ prefix: '/v1' })`. */
-export function prefixOf(root: Expression) {
-  const [options] = root.type === 'NewExpression' ? root.arguments : []
-  if (options?.type !== 'ObjectExpression') return ''
-  const prefix = propertiesOf(options).find(({ name }) => name === 'prefix')
-  return stringOf(prefix?.property.value) ?? ''
-}
-
-/** Where a chain starts in `node`: what a function returns or calls, or the expression itself. */
-export function startsIn(node: Expression | Function): readonly Expression[] {
-  if (node.type === 'ArrowFunctionExpression' && node.body.type !== 'BlockStatement') {
-    return [node.body]
+/**
+ * Every call of a method in `node`, with what its chain starts from, but for those that a handler or
+ * a hook makes when it runs.
+ */
+export function callsIn(node: unknown): readonly { link: Link; root: Expression }[] {
+  if (Array.isArray(node)) return node.flatMap(callsIn)
+  if (!isNode(node)) return []
+  if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression') {
+    return Object.values(node).flatMap(callsIn)
   }
-  if (!('body' in node) || node.body?.type !== 'BlockStatement') {
-    return 'params' in node ? [] : [node]
-  }
-  return node.body.body.flatMap((statement) => {
-    if (statement.type === 'ReturnStatement') return statement.argument ?? []
-    return statement.type === 'ExpressionStatement' ? [statement.expression] : []
+  const { root, links } = chainOf(node)
+  return links.flatMap((link, index) => {
+    const { name = '', args } = link
+    const isHandled = METHODS.has(name) || HANDLED.test(name)
+    const inner = callsIn(args.filter((arg) => !(isHandled && isFunction(arg))))
+    return [index === 0 ? callsIn(root) : [], { link, root }, inner].flat()
   })
 }
 
-/** The method and the path of a route: `.get('/items', …)`, or `.route('GET', '/items', …)`. */
-export function routeOf(link: Link | undefined) {
-  const { name, args } = link ?? { name: '', args: [] }
-  const [method, path] =
-    name === 'route' ? [stringOf(args[0])?.toLowerCase(), args[1]] : [name, args[0]]
-  if (method === undefined || !METHODS.has(method) || args.length < 2) return undefined
-  return { method, path, text: stringOf(path) }
+/** The method of a route, `undefined` for any, and its path: `.get('/items', …)`. */
+export function routeOf({ name, args }: Link) {
+  if (args.length < 2) return undefined
+  if (name === 'route') return { method: stringOf(args[0])?.toLowerCase(), path: args[1] }
+  if (name === undefined || name === 'all') return { method: undefined, path: args[0] }
+  return METHODS.has(name) ? { method: name, path: args[0] } : undefined
 }
 
-/** A call with where it stands: the end of its chain, and what is in front of its path there. */
-export type Place = { readonly link: Link; readonly chainEnd: number; readonly prefix: string }
-
-/** Where more can be written to a chain: in front of a `.listen(…)`, as it starts what is there. */
-export function endOfChain({ root, links }: Chain) {
-  return links.find(({ name }) => name === 'listen')?.start ?? links.at(-1)?.end ?? root.end
+/** The segments of a path, `undefined` where it stands for several or is not a plain text. */
+export function segmentsOf(path: string | undefined) {
+  return path === undefined || /[*?]/u.test(path) ? undefined : path.split('/').filter(Boolean)
 }
 
-/** Every call of a chain and of the chains in it: those of `.guard(…, (app) => app.get(…))`. */
-function placesIn(expression: Expression, outer = ''): readonly Place[] {
-  const chain = chainOf(expression)
-  const chainEnd = endOfChain(chain)
-  const prefix = `${outer}${prefixOf(chain.root)}`
-  const inside = (args: readonly Argument[], inner: string) =>
-    args
-      .flatMap((argument) => (argument.type === 'SpreadElement' ? [] : startsIn(argument)))
-      .flatMap((one) => placesIn(one, inner))
-  const around = chain.root.type === 'CallExpression' ? inside(chain.root.arguments, outer) : []
-  const places = chain.links.flatMap((link): readonly Place[] => {
-    if (routeOf(link)) return [{ link, chainEnd, prefix }]
-    const group = link.name === 'group' ? stringOf(link.args[0]) : undefined
-    return [[{ link, chainEnd, prefix }], inside(link.args, `${prefix}${group ?? ''}`)].flat()
-  })
-  return [...around, ...places]
+/** A segment without the name of the parameter in it. */
+export function unnamed(segment: string | undefined) {
+  return segment?.replace(/:.*/u, ':')
 }
 
 /** What the statements of a file declare or call, by the name it is declared by. */
@@ -105,14 +91,17 @@ export function expressionsOf({ program }: Source) {
         init ? [{ name: id.type === 'Identifier' ? id.name : undefined, node: init }] : [],
       )
     }
-    if (node.type === 'FunctionDeclaration') return [{ name: node.id?.name, node }]
     return node.type === 'ExpressionStatement' ? [{ name: undefined, node: node.expression }] : []
   })
 }
 
-/** Every call in the chains of a file. */
-export function placesOf(source: Source) {
-  return expressionsOf(source).flatMap(({ node }) => startsIn(node).flatMap((one) => placesIn(one)))
+/** The names that a file declares itself. */
+export function declaredIn({ program }: Source) {
+  return program.body.flatMap((statement) => {
+    const node = declarationOf(statement)
+    if (node.type !== 'VariableDeclaration') return 'id' in node ? namesIn(node.id) : []
+    return node.declarations.flatMap(({ id }) => namesIn(id))
+  })
 }
 
 /** What an import binds: `name` of the module `from`, whatever it is called in the file. */
@@ -132,28 +121,13 @@ export function importsOf({ code, program }: Source): ReadonlyMap<string, Import
   )
 }
 
-/** The calls that the generator writes, by what tells one from the others. */
-export type Calls = ReadonlyMap<string, Place>
+/** Whether an import is of a file, `./reads` or `@/reads`, not of a package. */
+export function isFile(from: string) {
+  return /^(?:\.\.?|[@~#])\//u.test(from)
+}
 
-/**
- * The routes of a file by their method and path, whatever a parameter is called, and the modules that
- * it mounts by their name.
- */
-export function callsIn(source: Source): Calls {
-  const imported = importsOf(source)
-  return new Map(
-    placesOf(source).flatMap((place): readonly (readonly [string, Place])[] => {
-      const { link, prefix } = place
-      const [first] = link.args
-      if (link.name === 'use' && first?.type === 'Identifier') {
-        const module = imported.get(first.name)
-        return [[module ? `${module.name} of ${module.from}` : first.name, place]]
-      }
-      const route = routeOf(link)
-      if (route?.text === undefined) return []
-      const segments = `${prefix}${route.text}`.split('/').filter(Boolean)
-      const shape = segments.map((segment) => segment.replace(/:[^?]*/u, ':')).join('/')
-      return [[`${route.method} /${shape}`, place]]
-    }),
-  )
+/** A module by the end of its specifier: `./modules/items`, `@/modules/items/index.js` are one. */
+export function moduleOf(from: string) {
+  const path = from.replace(/\.[cm]?[jt]s$/u, '').replace(/\/index$/u, '')
+  return path.split('/').slice(-2).join('/')
 }
