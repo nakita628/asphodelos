@@ -1,8 +1,8 @@
 import { isReference } from '../../guard/index.js'
 import {
-  jsonResponseSchema,
   jsonSchema,
   refIdent,
+  responseSchema,
   schemaRefKinds,
   stringifiedRefKinds,
 } from '../../helper/schema.js'
@@ -44,15 +44,15 @@ export const responsesCode = makeCode<NonNullable<Components['responses']>[strin
   'ResponseSchema',
   (s) =>
     Object.entries(s).map(([name, response]) => {
-      const schema = jsonResponseSchema(response.content)
+      const schema = responseSchema(response.content)
       return [name, schema ? typebox(schema) : 't.Void()'] as const
     }),
 )
 
-/** What `responsesCode` renders a `$ref` as: the schemas of the JSON content. */
+/** What `responsesCode` renders a `$ref` as: the schemas of the content. */
 export function responsesRefKinds(section: Components['responses']) {
   return schemaRefKinds(
-    Object.values(section ?? {}).map((response) => jsonResponseSchema(response.content)),
+    Object.values(section ?? {}).map((response) => responseSchema(response.content)),
   )
 }
 
