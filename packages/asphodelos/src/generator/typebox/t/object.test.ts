@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import type { Schema } from '../../../openapi/index.js'
 import { object } from './object.js'
 
 describe('object', () => {
@@ -267,6 +268,23 @@ describe('object', () => {
         { mediaType: 'multipart/form-data' },
       ),
     ).toBe('t.Form({"file":t.File()})')
+  })
+
+  // `t.Form` has the default `{}`, with which Elysia would fill in a field that was not sent.
+  it('gives an object inside a form no default but its own', () => {
+    const form = { mediaType: 'multipart/form-data' } as const
+    const inner: Schema = { type: 'object', properties: { a: { type: 'string' } } }
+    const nested = (schema: Schema) =>
+      object({ type: 'object', required: ['meta'], properties: { meta: schema } }, form)
+    const code = 't.Form({"a":t.Optional(t.String())},{default:undefined})'
+    expect(nested(inner)).toBe(`t.Form({"meta":${code}})`)
+    expect(nested({ type: 'object', required: ['deep'], properties: { deep: inner } })).toBe(
+      `t.Form({"meta":t.Form({"deep":${code}},{default:undefined})})`,
+    )
+    expect(nested({ type: 'array', items: inner })).toBe(`t.Form({"meta":t.ArrayQuery(${code})})`)
+    expect(nested({ ...inner, default: { a: 'x' } })).toBe(
+      't.Form({"meta":t.Form({"a":t.Optional(t.String())},{default:{"a":"x"}})})',
+    )
   })
 
   it('emits t.ObjectString({...}) when called with elysiaKind: object-string ctx', () => {
