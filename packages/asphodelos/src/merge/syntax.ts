@@ -50,22 +50,65 @@ export function declarationOf(statement: Statement): Declaration | Statement {
 }
 
 /**
- * The text of the statement at `index`, with the comments written above it.
- *
- * A comment belongs to the statement below it when it sits on a line of its own between the end
- * of the previous top-level node and the statement; a comment that trails the previous node on
- * its own line stays with that node and is not repeated here.
+ * Where the code of a statement ends. Code that is written without semicolons has one in front of a
+ * `(` or a `[`, which the parser takes for the end of the statement above.
  */
-export function statementText(source: Source, index: number) {
+export function codeEnd({ code, comments }: Source, { start, end }: Span) {
+  if (code[end - 1] !== ';') return end
+  const withoutComments = comments
+    .filter((comment) => comment.start >= start && comment.end < end)
+    .reduce(
+      (text, comment) =>
+        `${text.slice(0, comment.start - start)}${' '.repeat(comment.end - comment.start)}${text.slice(comment.end - start)}`,
+      code.slice(start, end - 1),
+    )
+  const last = start + withoutComments.trimEnd().length
+  return code.slice(last, end).includes('\n') ? last : end
+}
+
+/** Where the statement at `index` ends, with the comment that trails it on its line. */
+function endOf(source: Source, index: number) {
   const { code, comments, program } = source
   const statement = program.body[index]
-  if (!statement) return ''
-  const previousEnd = index === 0 ? 0 : (program.body[index - 1]?.end ?? 0)
-  const leading = comments.find(
+  const end = statement ? codeEnd(source, statement) : 0
+  const next = program.body[index + 1]?.start ?? code.length
+  const trailing = comments.findLast(
     (comment) =>
-      comment.start >= previousEnd &&
-      comment.end <= statement.start &&
-      (previousEnd === 0 || code.slice(previousEnd, comment.start).includes('\n')),
+      comment.start >= end && comment.end <= next && !code.slice(end, comment.start).includes('\n'),
   )
-  return code.slice(leading ? leading.start : statement.start, statement.end)
+  return trailing?.end ?? end
+}
+
+/** The text of the statement at `index`, with the comments above it and the one that trails it. */
+export function statementText(source: Source, index: number) {
+  const start = index === 0 ? 0 : endOf(source, index - 1)
+  return source.code.slice(start, endOf(source, index)).trim()
+}
+
+/** A change of a file: what it has from `start` to `end` becomes `text`. */
+export type Edit = { readonly start: number; readonly end: number; readonly text: string }
+
+/** The change that puts `text` below the statement at `index`, or on top of the file for `-1`. */
+export function below(source: Source, index: number, text: string): Edit {
+  const { code, program } = source
+  const isTop = index === -1
+  const at = isTop ? (program.hashbang?.end ?? 0) : endOf(source, index)
+  const next = program.body[index + 1]
+  // The next statement goes on with the text where it is on its line, or where it starts like this.
+  const isApart =
+    next === undefined ||
+    (program.body[index]?.end ?? 0) > at ||
+    ((isTop || code.slice(at, next.start).includes('\n')) &&
+      !/[[(`/+-]/u.test(code.charAt(next.start)))
+  const [before, after] = [at === 0 ? '' : '\n', isTop ? '\n\n' : '']
+  return { start: at, end: at, text: `${before}${text}${isApart ? '' : ';'}${after}` }
+}
+
+/** `code` with the `edits` made, those at one place in the order they are listed in. */
+export function withEdits(code: string, edits: readonly Edit[]) {
+  const sorted = edits.toSorted((one, other) => one.start - other.start)
+  const pieces = sorted.map(
+    ({ start, text }, index) => `${code.slice(sorted[index - 1]?.end ?? 0, start)}${text}`,
+  )
+  return `${pieces.join('')}${code.slice(sorted.at(-1)?.end ?? 0)}`
 }

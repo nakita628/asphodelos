@@ -1,22 +1,24 @@
 import type { ImportDeclaration, Statement } from 'oxc-parser'
 
 import { statementKey } from './statement-key.js'
-import { parseSource, statementText, textOf } from './syntax.js'
-import type { Source } from './syntax.js'
+import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
+import type { Edit, Source } from './syntax.js'
 
 function isImport(statement: Statement): statement is ImportDeclaration {
   return statement.type === 'ImportDeclaration'
 }
 
-/**
- * An import of the existing file without the names that an import new in the file binds; nothing
- * where none is left.
- */
-function unclaimed(source: Source, declaration: ImportDeclaration, claimed: ReadonlySet<string>) {
-  const { specifiers, importKind } = declaration
+/** The change that takes the names in `claimed` out of an import, all of it where none is left. */
+function withoutNames(
+  source: Source,
+  declaration: ImportDeclaration,
+  claimed: ReadonlySet<string>,
+): readonly Edit[] {
+  const { specifiers, importKind, source: from, start } = declaration
   const surviving = specifiers.filter(({ local }) => !claimed.has(local.name))
-  if (surviving.length === specifiers.length) return [textOf(source.code, declaration)]
-  if (surviving.length === 0) return []
+  if (surviving.length === specifiers.length) return []
+  const end = codeEnd(source, declaration)
+  if (surviving.length === 0) return [{ start, end, text: '' }]
   const texts = surviving.map((specifier) => textOf(source.code, specifier))
   const named = texts.filter((_, index) => surviving[index]?.type === 'ImportSpecifier')
   const clauses = [
@@ -24,35 +26,45 @@ function unclaimed(source: Source, declaration: ImportDeclaration, claimed: Read
     ...(named.length > 0 ? [`{${named.join(',')}}`] : []),
   ]
   const keyword = importKind === 'type' ? 'import type' : 'import'
-  return [`${keyword} ${clauses.join(',')} from '${declaration.source.value}'`]
+  const text = `${keyword} ${clauses.join(',')} from ${source.code.slice(from.start, end)}`
+  return [{ start, end, text }]
+}
+
+function namesOf(declarations: readonly ImportDeclaration[]) {
+  return new Set(
+    declarations.flatMap(({ specifiers }) => specifiers.map(({ local }) => local.name)),
+  )
+}
+
+/** The imports of modules that the file has none of, or none that keeps a name when they come in. */
+function missingImports(
+  own: readonly ImportDeclaration[],
+  generated: readonly ImportDeclaration[],
+): readonly ImportDeclaration[] {
+  const known = new Set(own.map(({ source }) => source.value))
+  const missing = generated.filter(({ source }) => !known.has(source.value))
+  const claimed = namesOf(missing)
+  const left = own.filter(
+    ({ specifiers }) =>
+      specifiers.length === 0 || specifiers.some(({ local }) => !claimed.has(local.name)),
+  )
+  return left.length === own.length ? missing : missingImports(left, generated)
 }
 
 /**
- * The import block of the merged file: every import of the generated file, then every import only
- * the existing file has, in that order. The existing file's imports win for a module both import,
- * all that it has of it. Of a name that the generated file now takes from a module new in the file,
- * an existing import is pruned, and dropped when nothing is left.
+ * The changes of the imports. A module that only the generated file imports is added below them, and
+ * the names it binds are taken out of the others. For a module both import the existing file's
+ * imports win, all that it has of it.
  */
-function mergeImports(existing: Source, generated: Source) {
-  const generatedImports = generated.program.body.filter(isImport)
-  const existingImports = existing.program.body.filter(isImport)
-  const known = new Set(existingImports.map(({ source }) => source.value))
-  const claimed = new Set(
-    generatedImports.flatMap(({ source, specifiers }) =>
-      known.has(source.value) ? [] : specifiers.map(({ local }) => local.name),
-    ),
-  )
-  const kept = (declaration: ImportDeclaration) => unclaimed(existing, declaration, claimed)
-  const fromGenerated = generatedImports.flatMap((declaration) => {
-    const spec = declaration.source.value
-    const own = existingImports.filter(({ source }) => source.value === spec).flatMap(kept)
-    return own.length > 0 ? own : [textOf(generated.code, declaration)]
-  })
-  const generatedSpecs = new Set(generatedImports.map(({ source }) => source.value))
-  const fromExistingOnly = existingImports
-    .filter(({ source }) => !generatedSpecs.has(source.value))
-    .flatMap(kept)
-  return [...new Set([...fromGenerated, ...fromExistingOnly])]
+function editImports(existing: Source, generated: Source): readonly Edit[] {
+  const { program } = existing
+  const own = program.body.filter(isImport)
+  const added = missingImports(own, generated.program.body.filter(isImport))
+  if (added.length === 0) return []
+  const claimed = namesOf(added)
+  const pruned = own.flatMap((declaration) => withoutNames(existing, declaration, claimed))
+  const text = added.map((declaration) => textOf(generated.code, declaration)).join('\n')
+  return [...pruned, below(existing, program.body.findLastIndex(isImport), text)]
 }
 
 /** Every top-level statement that is not an import, with its key and its text. */
@@ -60,54 +72,47 @@ function keyedStatements(source: Source) {
   return source.program.body.flatMap((statement, index) =>
     isImport(statement)
       ? []
-      : [{ key: statementKey(source.code, statement), text: statementText(source, index) }],
+      : [{ key: statementKey(source.code, statement), text: statementText(source, index), index }],
   )
 }
 
 /**
+ * The generated statements that the existing file lacks, by their `statementKey`, each in front of
+ * the one that follows it in the generated file, or else behind the one before it. A lone one goes
+ * below the imports, which are all that it reads, as the file may read it further down. An `expr:`
+ * statement, a bare call such as the startup `console.log`, is added only where the file holds no
+ * statement at all, so that deleting it is an edit that lasts.
+ */
+function editStatements(existing: Source, generated: Source): readonly Edit[] {
+  const own = keyedStatements(existing)
+  const statements = keyedStatements(generated)
+  const places = statements.map(
+    ({ key }) => own.find((statement) => key !== null && statement.key === key)?.index,
+  )
+  return statements.flatMap(({ key, text }, index) => {
+    if (places[index] !== undefined || (own.length > 0 && key?.startsWith('expr:'))) return []
+    const next = places.slice(index + 1).find((place) => place !== undefined)
+    const previous = places.slice(0, index).findLast((place) => place !== undefined)
+    const imports = existing.program.body.findLastIndex(isImport)
+    const place = next === undefined ? (previous ?? imports) : next - 1
+    return [below(existing, place, place === -1 ? text : `\n${text}`)]
+  })
+}
+
+/**
  * Merges the code the generator produced into what is already on disk, so that regenerating never
- * discards the user's work.
+ * discards the user's work: the file stays as it is, comments, formatting and order included, but
+ * for the imports and the statements that only the generated file has, which are added.
  *
- * Imports are merged into one block (see `mergeImports`). Every other top-level statement is matched by its
- * `statementKey`: a statement in both files is taken from the existing one, a generated statement
- * the existing file lacks is added in the generator's order, and an existing statement the
- * generator no longer emits is kept after them. The exception is an `expr:` statement, a bare call
- * such as the startup `console.log`: it is emitted only when the existing file holds no statement
- * at all, so that deleting it is an edit that lasts.
- *
- * Text is sliced from the source rather than printed from the tree, so the user's comments and
- * formatting come through unchanged. An existing file that does not parse is returned exactly as
- * it is: its tree is empty, and a merge against it would write the generated code over the edit
- * that broke it.
+ * An existing file that does not parse is returned exactly as it is: its tree is empty, and a merge
+ * against it would write the generated code over the edit that broke it.
  */
 export function mergeSource(existing: string, generated: string) {
-  const existingSource = parseSource(existing)
-  if (existingSource.errors.length > 0) return existing
-  const generatedSource = parseSource(generated)
-  const existingStmts = keyedStatements(existingSource)
-  const generatedStmts = keyedStatements(generatedSource)
-  const existingByKey = new Map<string, string>()
-  for (const { key, text } of existingStmts) {
-    if (key !== null) existingByKey.set(key, text)
+  const source = parseSource(existing)
+  if (source.errors.length > 0) return existing
+  if (source.program.body.length === 0) {
+    return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
   }
-  const usedExistingKeys = new Set<string>()
-  const isFirstEmit = existingStmts.length === 0
-  const fromGenerated = generatedStmts.flatMap(({ key, text }) => {
-    const existingText = key === null ? undefined : existingByKey.get(key)
-    if (key !== null && existingText !== undefined) {
-      usedExistingKeys.add(key)
-      return [existingText]
-    }
-    if (!isFirstEmit && key?.startsWith('expr:')) return []
-    return [text]
-  })
-  const fromExistingOnly = existingStmts
-    .filter(({ key }) => key === null || !usedExistingKeys.has(key))
-    .map(({ text }) => text)
-  return [
-    mergeImports(existingSource, generatedSource).join('\n'),
-    '',
-    [...fromGenerated, ...fromExistingOnly].join('\n\n'),
-    '',
-  ].join('\n')
+  const other = parseSource(generated)
+  return withEdits(existing, [...editImports(source, other), ...editStatements(source, other)])
 }
