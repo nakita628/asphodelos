@@ -79,6 +79,9 @@ describe('types: rejected values', () => {
     ['flagged', '"x"'],
     ['bounded', '0'],
     ['bounded', '"a"'],
+    // No branch of the `oneOf` is a number, or a boolean.
+    ['overlap', '5'],
+    ['idOrName', 'true'],
   ])('%s rejects %s', async (name, json) => {
     await rejects('/types', `{"${name}":${json}}`, [name])
   })

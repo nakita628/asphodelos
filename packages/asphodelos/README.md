@@ -742,6 +742,11 @@ Elysia removes undeclared keys before validating (`normalize`, on by default), s
 `additionalProperties: false` object never sees an extra key and drops it instead of rejecting it.
 Create the app with `new Elysia({ normalize: false })` to have such a key rejected.
 
+A `oneOf` is generated as `t.Union`, as an `anyOf` is, so a value that matches more than one of its
+branches is accepted. The value Elysia validates cannot tell: the undeclared keys that set two
+objects apart are gone by then, and `t.Integer()` reads a string of digits that `t.String()` takes
+too.
+
 A header parameter is keyed by its lower-case name (`X-Request-Id` becomes `x-request-id`), which
 is how Elysia hands headers to the handler.
 A header parameter named `Accept`, `Content-Type` or `Authorization` is ignored, as OpenAPI
