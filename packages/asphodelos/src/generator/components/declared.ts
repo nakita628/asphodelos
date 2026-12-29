@@ -5,6 +5,7 @@ import type { OpenAPI, Schema } from '../../openapi/index.js'
 import { partsOf, withChecks, withReadProperties } from './checks.js'
 import { requiredOf } from './join.js'
 import { saidByPatterns, withPatterns } from './patterns.js'
+import { withPlaces } from './places.js'
 import { eachSchema } from './walk.js'
 
 type Schemas = { readonly [name: string]: Schema }
@@ -147,7 +148,7 @@ function declared(schema: Schema, written: unknown, context: Context) {
  * read as such, with the names and the patterns of all its members.
  */
 export function withRequiredNames(document: OpenAPI): OpenAPI {
-  const openAPI = withChecks(document)
+  const openAPI = withPlaces(withChecks(document))
   const schemas = openAPI.components?.schemas ?? {}
   const warnings = new Set<string>()
   const refused = new Set<string>()

@@ -426,6 +426,13 @@ function findStar(group: readonly Member[]): { hub: Member; spokes: readonly Mem
   return { hub, spokes: group.filter((member) => member.name !== hub.name) }
 }
 
+/** The names of the components in a cycle without a center, which are written as a `t.Module`. */
+export function namesInModules(schemas: { readonly [k: string]: Schema }): readonly string[] {
+  const all = Object.entries(schemas).map(([name, schema]) => ({ name, schema }))
+  const modules = sccSchemas(all).filter((group) => group.length > 1 && !findStar(group))
+  return modules.flat().map(({ name }) => name)
+}
+
 function emitStar(
   star: { hub: Member; spokes: readonly Member[] },
   exportKw: string,

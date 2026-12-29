@@ -426,6 +426,17 @@ describe('schemaToFaker — maps, arrays and examples', () => {
     expect(schemaToFaker(schema)).toBe('[faker.datatype.boolean(), null]')
   })
 
+  it('fills as many places as a list may have, and as it has to have', () => {
+    const prefixItems: readonly Schema[] = [{ type: 'boolean' }, { type: 'null' }]
+    expect(schemaToFaker({ type: 'array', prefixItems, maxItems: 1 })).toBe(
+      '[faker.datatype.boolean()]',
+    )
+    const items: Schema = { type: 'null' }
+    expect(schemaToFaker({ type: 'array', prefixItems, items, minItems: 4 })).toBe(
+      '[faker.datatype.boolean(), null, null, null]',
+    )
+  })
+
   it('mocks a reference by the name its component has', () => {
     const spaced: Schema = { $ref: '#/components/schemas/Foo%20Bar' }
     expect(schemaToFaker(spaced)).toBe('mockFoo_Bar()')

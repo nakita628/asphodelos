@@ -12,6 +12,7 @@ import {
   jsonSchema,
   makeParamsSchema,
   moduleComponentRefs,
+  placesOf,
   refSchemaName,
   responseInfo,
   responseSchema,
@@ -876,6 +877,75 @@ describe('makeParamsSchema', () => {
     expect(makeParamsSchema([param], 'query')?.schema.properties).toStrictEqual({
       Int_Opt: { type: 'string' },
     })
+  })
+})
+
+describe('placesOf', () => {
+  const [one, other]: readonly Schema[] = [{ type: 'integer' }, { type: 'string' }]
+  const first = [one ?? {}, other ?? {}]
+  const none: Schema = { enum: [] }
+
+  // The tools that write a tuple often say no more than what its elements are.
+  it.each<Schema>([
+    { prefixItems: first },
+    { items: first },
+    { prefixItems: first, minItems: 2 },
+    { prefixItems: first, minItems: 2, maxItems: 2 },
+    { prefixItems: first, minItems: 2, items: none },
+    { prefixItems: first, minItems: 2, unevaluatedItems: false },
+  ])('reads %j as a tuple', (schema) => {
+    expect(placesOf(schema)).toMatchObject({ first, least: 2, isTuple: true })
+  })
+
+  it.each<[Schema, object]>([
+    [
+      { prefixItems: first, items: one },
+      { rest: one, least: 0, most: undefined },
+    ],
+    [
+      { prefixItems: first, items: {} },
+      { rest: {}, least: 0, most: undefined },
+    ],
+    [
+      { prefixItems: first, items: none },
+      { rest: undefined, least: 0, most: 2 },
+    ],
+    [
+      { prefixItems: first, minItems: 1 },
+      { rest: {}, least: 1, most: undefined },
+    ],
+    [
+      { prefixItems: first, maxItems: 1 },
+      { rest: undefined, least: 0, most: 1 },
+    ],
+    [
+      { prefixItems: first, minItems: 1, unevaluatedItems: false },
+      { rest: undefined, least: 1, most: 2 },
+    ],
+    [
+      { items: first, minItems: 1, additionalItems: false } as Schema,
+      { rest: undefined, least: 1, most: 2 },
+    ],
+    [
+      { prefixItems: first, minItems: 1, unevaluatedItems: one },
+      { rest: one, least: 1, most: undefined },
+    ],
+    [
+      { prefixItems: first, minItems: 2, maxItems: 5 },
+      { rest: {}, least: 2, most: 5 },
+    ],
+    [
+      { prefixItems: first, minItems: 2, maxItems: 2, uniqueItems: true },
+      { rest: undefined, least: 2, most: 2 },
+    ],
+  ])('reads %j by the places of its elements', (schema, places) => {
+    expect(placesOf(schema)).toStrictEqual({ first, ...places, isTuple: false } as never)
+  })
+
+  it('is undefined for a list whose elements have one schema', () => {
+    expect(placesOf({ type: 'array' })).toBeUndefined()
+    expect(placesOf({ type: 'array', items: one })).toBeUndefined()
+    expect(placesOf({ type: 'array', prefixItems: [], items: one })).toBeUndefined()
   })
 })
 

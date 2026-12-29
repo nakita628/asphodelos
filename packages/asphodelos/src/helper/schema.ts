@@ -462,6 +462,52 @@ export function schemaType(schema: Schema): Type | undefined {
   return items === undefined && prefixItems === undefined ? undefined : 'array'
 }
 
+/** A list whose first elements have a schema each. */
+export type Places = {
+  readonly first: readonly Schema[]
+  /** What any other element is, `undefined` where there is none. */
+  readonly rest: Schema | undefined
+  readonly least: number
+  readonly most: number | undefined
+  /** Whether it is a `t.Tuple`: just one element for each of the `first`, and no other check. */
+  readonly isTuple: boolean
+}
+
+/**
+ * How long a list is whose first elements have a schema each, `undefined` for any other. One that says
+ * nothing of its length and of other elements has one for each, as the tools that write such a schema
+ * mean a tuple. Of a longer one Elysia removes the others, as it does with the keys that an object does
+ * not declare.
+ */
+export function placesOf(schema: Schema): Places | undefined {
+  const { prefixItems, items, unevaluatedItems, minItems, maxItems } = schema
+  const isListed = isSchemaArray(items)
+  const first = prefixItems ?? (isListed ? items : undefined)
+  const said = isListed ? undefined : items
+  const unsaid = typeof unevaluatedItems === 'object' ? unevaluatedItems : undefined
+  const other = said ?? unsaid
+  if (!first || (first.length === 0 && other)) return undefined
+  const isAlone = 'additionalItems' in schema && schema.additionalItems === false
+  const isEnded = !said && (unevaluatedItems === false || (isListed && isAlone))
+  const isClosed = isEnded || other?.enum?.length === 0 || (maxItems ?? Infinity) <= first.length
+  const isUnsaid = other === undefined && maxItems === undefined && !isEnded
+  const most = isClosed ? Math.min(maxItems ?? first.length, first.length) : maxItems
+  const least = minItems ?? (isUnsaid ? first.length : 0)
+  const isFixed = least === first.length && (isUnsaid || most === first.length)
+  return {
+    first,
+    rest: isClosed ? undefined : (other ?? {}),
+    least,
+    most,
+    isTuple: isFixed && !schema.uniqueItems && !schema.contains,
+  }
+}
+
+/** Whether a list is read by the places of its elements, in a transform, and is no `t.Tuple`. */
+export function isReadByPlace(schema: Schema) {
+  return placesOf(schema)?.isTuple === false
+}
+
 /** The one document a parameter declares under `content`, with its media type. */
 function contentSchema(p: Parameter): { mediaType: string; schema: Schema } | undefined {
   for (const [mediaType, media] of Object.entries(p.content ?? {})) {

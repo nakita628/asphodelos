@@ -1819,6 +1819,71 @@ describe('a constant that is an object', () => {
   })
 })
 
+describe('a list whose first elements have a schema each', () => {
+  const first: readonly Schema[] = [{ type: 'integer' }, { type: 'string', format: 'date' }]
+  const place: Schema = {
+    type: 'object',
+    properties: { at: { type: 'integer' } },
+    required: ['at'],
+  }
+  const built = generateOnce(
+    checkDocument([
+      { key: 'some', schema: { type: 'array', prefixItems: first, items: place } },
+      {
+        key: 'pair',
+        schema: { type: 'array', prefixItems: [{}, { type: 'string' }], minItems: 2, maxItems: 2 },
+      },
+      {
+        key: 'different',
+        schema: {
+          type: 'array',
+          prefixItems: [{ type: 'integer' }, { type: 'integer' }],
+          minItems: 2,
+          items: { enum: [] },
+          uniqueItems: true,
+        },
+      },
+    ]),
+  )
+
+  // Elysia cuts a tuple to its length, and refuses a shorter list.
+  it.each<[string, readonly unknown[], readonly unknown[] | undefined]>([
+    ['some', [], []],
+    ['some', [1], [1]],
+    ['some', [1, '2020-01-01'], [1, '2020-01-01T00:00:00.000Z']],
+    ['some', [1, '2020-01-01', { at: 2 }], [1, '2020-01-01T00:00:00.000Z', { at: 2 }]],
+    ['some', [1, '2020-01-01', { at: 2, z: 3 }], [1, '2020-01-01T00:00:00.000Z', { at: 2 }]],
+    ['some', ['x'], undefined],
+    ['some', [1, 'x'], undefined],
+    ['some', [1, '2020-01-01', { at: 'x' }], undefined],
+    ['pair', [1, 'a'], [1, 'a']],
+    ['pair', [1, 'a', 3], [1, 'a']],
+    ['pair', [1], undefined],
+    ['different', [1, 2], [1, 2]],
+    ['different', [1, 1], undefined],
+    ['different', [1], undefined],
+    ['different', [1, 2, 3], undefined],
+  ])('in %s is %j read and written as %j', async (key, list, read) => {
+    const { dir } = await built()
+    const all: { readonly [name: string]: TSchema } = await import(
+      path.join(dir, 'src/components/schemas.ts')
+    )
+    const schema = all[`${key.charAt(0).toUpperCase()}${key.slice(1)}InputSchema`]
+    const taken = await new Elysia()
+      .post('/', ({ body }) => ({ body }), { body: schema })
+      .handle(jsonRequest('/', list))
+    expect(taken.status).toBe(read ? 200 : 422)
+    if (read) expect(await taken.json()).toStrictEqual({ body: read })
+    // What a handler answers has its dates as such.
+    const answer = list.map((one) => (one === '2020-01-01' ? new Date(one) : one))
+    const given = await new Elysia()
+      .get('/', () => answer as never, { response: schema })
+      .handle(new Request('http://localhost/'))
+    expect(given.status).toBe(read ? 200 : 422)
+    if (read) expect(await given.json()).toStrictEqual(read)
+  })
+})
+
 describe('response status range', () => {
   const built = generateOnce(STATUS_RANGE_DOCUMENT)
 

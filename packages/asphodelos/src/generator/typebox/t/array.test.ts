@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import type { Schema } from '../../../openapi/index.js'
 import { array } from './array.js'
 
 describe('array', () => {
@@ -76,6 +77,43 @@ describe('array', () => {
         prefixItems: [{ type: 'string' }, { type: 'integer' }],
       }),
     ).toBe('t.Tuple([t.String(),t.Integer({maximum:9007199254740991})])')
+  })
+
+  it('reads the elements by their places where there may be more or fewer', () => {
+    const prefixItems: readonly Schema[] = [{ type: 'number' }, { type: 'string' }]
+    const each = (list: string, rest: string, message?: string) => {
+      const as = (read: string, value: string, on: string) => {
+        const error =
+          message === undefined
+            ? `new ValidationError("${on}",t.Object({[at]:schema}),{[at]:one})`
+            : `new Error("${message}")`
+        return `(v)=>{const depSubs={first:[t.Number(),t.String()],rest:${rest}};return v.map((value,at)=>{const schema=depSubs.first.at(at)??depSubs.rest;const one=Value.Clean(schema,${value});if(!Value.Check(schema,one))throw ${error};return Value.${read}(schema,one)})}`
+      }
+      const encode = as('Encode', 'Value.Clone(value)', 'response')
+      return `t.Transform(${list}).Decode(${as('Decode', 'value', 'body')}).Encode(${encode})`
+    }
+    expect(array({ type: 'array', prefixItems, items: { type: 'boolean' } })).toBe(
+      each('t.Array(t.Unknown())', 't.Boolean()'),
+    )
+    expect(array({ type: 'array', prefixItems, items: { enum: [] } })).toBe(
+      each('t.Array(t.Unknown(),{maxItems:2})', 't.Never()'),
+    )
+    expect(
+      array({
+        type: 'array',
+        prefixItems,
+        minItems: 2,
+        maxItems: 2,
+        uniqueItems: true,
+        'x-prefixItems-message': 'a number and a text',
+      }),
+    ).toBe(
+      each(
+        't.Array(t.Unknown(),{minItems:2,maxItems:2,uniqueItems:true,"x-prefixItems-message":"a number and a text"})',
+        't.Never()',
+        'a number and a text',
+      ),
+    )
   })
 
   it('emits t.Tuple for items as array (legacy 3.0)', () => {

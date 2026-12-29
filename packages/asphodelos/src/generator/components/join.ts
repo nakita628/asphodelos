@@ -352,17 +352,14 @@ export function isDate(format: unknown) {
 }
 
 // The checks that a schema is rendered without, for what it is rendered from: a `t.Date`, a
-// `t.File`, a `t.Tuple`.
+// `t.File`. Beside a `prefixItems` the `items` are the elements behind those.
 const HIDDEN: readonly {
   readonly isHiding: (schema: Schema) => boolean
   readonly keywords: readonly string[]
 }[] = [
   { isHiding: ({ format }) => isDate(format), keywords: ['pattern', 'minLength', 'maxLength'] },
   { isHiding: ({ format }) => format === 'binary', keywords: ['pattern'] },
-  {
-    isHiding: ({ prefixItems }) => prefixItems !== undefined,
-    keywords: ['items', 'minItems', 'maxItems', 'uniqueItems', 'contains'],
-  },
+  { isHiding: ({ prefixItems }) => prefixItems !== undefined, keywords: ['items'] },
 ]
 
 /** Whether a check that one part is rendered with goes with what another makes of the schema. */

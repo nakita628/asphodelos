@@ -20,6 +20,7 @@ import {
   isOptionalBody,
   parameterSchema,
   pickBodyMedia,
+  placesOf,
   refSchemaName,
   responseSchema,
   schemaType,
@@ -141,10 +142,12 @@ export function schemaToTs(schema: Schema | undefined): string {
   }
   const primary = schemaType(schema)
   if (primary === 'array') {
-    const { prefixItems, items } = schema
-    // A tuple is a `prefixItems` or, before JSON Schema 2020-12, a list of `items`.
-    const places = prefixItems ?? (isSchemaArray(items) ? items : undefined)
-    if (places) return wrap(`[${places.map(schemaToTs).join(', ')}]`)
+    const { items } = schema
+    const places = placesOf(schema)
+    if (places?.isTuple) return wrap(`[${places.first.map(schemaToTs).join(', ')}]`)
+    if (places) {
+      return wrap(listToTs({ anyOf: [places.first, places.rest ?? []].flat() }))
+    }
     return wrap(listToTs(isSchemaArray(items) ? undefined : items))
   }
   if (primary === 'object' || schema.properties || schema.additionalProperties !== undefined) {

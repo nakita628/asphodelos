@@ -127,8 +127,10 @@ export function makeImports(
   const needsT = /\bt\.[A-Z]/u.test(code)
   const needsStatic = /\bStatic\s*</u.test(code) && !definedTypes.has('Static')
   const needsUnwrap = /\bUnwrapSchema\s*</u.test(code) && !definedTypes.has('UnwrapSchema')
+  const needsError = /\bnew ValidationError\(/u.test(code)
   const elysiaParts = [
     needsT ? 't' : '',
+    needsError ? 'ValidationError' : '',
     needsStatic ? 'type Static' : '',
     needsUnwrap ? 'type UnwrapSchema' : '',
   ].filter(Boolean)

@@ -69,11 +69,16 @@ export type ${className}=typeof ${className}
     hasOptional || /\bValue\.(?:Check|Decode)\(/u.test(entries)
       ? `import {Value} from '@sinclair/typebox/value'\n`
       : ''
+  // A list that is read by the places of its elements says which one is wrong.
+  const needsError = hasOptional || /\bnew ValidationError\(/u.test(entries)
   // The const of a component may be a `TSchema` too.
-  const elysiaImport = hasOptional
-    ? `import {t,ValidationError,type TSchema as Body,type UnwrapSchema} from 'elysia'`
-    : `import {t,type UnwrapSchema} from 'elysia'`
-  return `${elysiaImport}
+  const elysiaImports = [
+    't',
+    ...(needsError ? ['ValidationError'] : []),
+    ...(hasOptional ? ['type TSchema as Body'] : []),
+    'type UnwrapSchema',
+  ]
+  return `import {${elysiaImports.join(',')}} from 'elysia'
 ${kindImport}${valueImport}${componentImport}
 ${hasOptional ? `${OPTIONAL}\n` : ''}export const ${className}={${entries}} as const
 
