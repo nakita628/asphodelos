@@ -988,7 +988,7 @@ describe('mergeSource — a route that is there', () => {
 
   it('has the names of the document for the parameters in its path', () => {
     const own =
-      '.get("/items/:id?/tags/:tag", read, { detail: {} }).put("items/:id/", () => {}, { detail: {} })'
+      '.get("/items/:id?/tags/:tag-name", read, { detail: {} }).put("items/:id/", () => {}, { detail: {} })'
     const generated =
       '.get("/items/:itemId/tags/:tag",()=>{},{detail:{}}).put("/items/:itemId",()=>{},{detail:{}})'
     expect(update(own, generated)).toStrictEqual({
@@ -1088,6 +1088,17 @@ export const app=new Elysia().use(items).use(tags)
     })
   })
 
+  // `/documents:search` may be a text of the document, so what is behind a colon there is no name.
+  it('leaves a path as it is that has another name behind a text', () => {
+    const own = 'export const items = new Elysia().get("/v:older/items", list, { detail: {} })'
+    expect(merge(own, controller('get /v:version/items'))).toStrictEqual({
+      chain: own,
+      warnings: [
+        '[asphodelos] not updated in src/modules/items/index.ts: GET /v:version/items, as its path is written in another way',
+      ],
+    })
+  })
+
   it.each<[string, string, string]>([
     ['its options are written elsewhere', '.get("/items/:id", read, options)', ''],
     [
@@ -1176,5 +1187,12 @@ const isOld = Value.Check(OldSchema, {})
 export const items = new Elysia().model({ Mine: MineSchema,Tag:TagSchema }).get("/items", list, { response: { 200: 'Tag', 409: 'Mine' } })
 `)
     expect(mergeSource(merged, generated, CONTROLLER, project)).toBe(merged)
+  })
+
+  it('imports no component that only the generated file registers', () => {
+    const existing =
+      "import { Elysia } from 'elysia'\n\nexport const items = new Elysia().model({}).get('/items', list, { detail: {} })\n"
+    const generated = `import {Elysia} from 'elysia'\n${COMPONENTS}\nexport const items=new Elysia().model({Item:ItemSchema}).get("/items",()=>{},{detail:{}})\n`
+    expect(mergeSource(existing, generated)).toBe(existing)
   })
 })

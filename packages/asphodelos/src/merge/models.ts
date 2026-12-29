@@ -168,9 +168,23 @@ function countOf(names: readonly string[], name: string) {
   return names.filter((one) => one === name).length
 }
 
+/** The names that a file reads below its imports. */
+function readIn({ program }: Source) {
+  return namesIn(program.body.filter(({ type }) => type !== 'ImportDeclaration'))
+}
+
 /** The imports of components that are gone, but for those that the file reads elsewhere too. */
-export function droppedFrom({ program }: Source, gone: ReturnType<typeof goneFrom>) {
-  const names = namesIn(program.body.filter(({ type }) => type !== 'ImportDeclaration'))
+export function droppedFrom(existing: Source, gone: ReturnType<typeof goneFrom>) {
+  const names = readIn(existing)
   const constants = gone.flatMap(({ constant }) => constant)
   return new Set(constants.filter((name) => countOf(names, name) === countOf(constants, name)))
+}
+
+/** The constants that the generated file registers and the existing one has no use for so far. */
+export function unusedIn({ existing, other }: Pick<Merge, 'existing' | 'other'>) {
+  const names = new Set(readIn(existing))
+  return modelsOf(other.places, other.root)
+    .flatMap(propertiesOf)
+    .flatMap(({ property }) => namesIn(property.value))
+    .filter((name) => !names.has(name))
 }

@@ -181,17 +181,19 @@ function isEmpty({ comments }: Source, handler: Argument) {
   )
 }
 
+/** The name of a segment that is a parameter, without what makes it optional. */
+function parameterIn(segment: string | undefined) {
+  return /^:[^?]+/u.exec(segment ?? '')?.[0]
+}
+
 /** A path with its parameters called as in `segments`, those of the document at the same places. */
 function renamed(path: string, segments: readonly string[]) {
-  const own = segmentsOf(path)
-  const places = path.split('/').flatMap((segment, at, all) => {
-    const index = all.slice(0, at).filter(Boolean).length
-    const name = segments[index]
-    return segment.startsWith(':') && name?.startsWith(':')
-      ? [segment.replace(/^:\w+/u, name)]
-      : [segment]
+  const names = path.split('/').map((segment, at, all) => {
+    const own = parameterIn(segment)
+    const name = own && parameterIn(segments[all.slice(0, at).filter(Boolean).length])
+    return own && name ? `${name}${segment.slice(own.length)}` : segment
   })
-  return own.length === segments.length ? places.join('/') : path
+  return names.join('/')
 }
 
 /** What becomes of a route that is there for the document. */
@@ -238,6 +240,11 @@ export function updateRoute(
         : [{ start: path.start, end: path.end, text: JSON.stringify(called) }],
   }
 
+  // `documents:search` is a text of the document or `documents` with a parameter behind it.
+  const isOther = segmentsOf(called).some((segment, at) => 
+    segment.replace(/\?$/u, '') !== segments[at]?.replace(/\?$/u, '')
+  )
+  if (isOther) return kept({ ...updated, naming: 'other' }, 'its path is written in another way')
   const { request, response } = checksIn(other.options)
   const isUnchecked = request.length === 0 && response === undefined
   if (!options || (options.type === 'ObjectExpression' && options.properties.length === 0)) {

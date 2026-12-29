@@ -1,7 +1,7 @@
 import type { App } from './app.js'
 import type { Surroundings } from './call.js'
 import { compare, isTelling } from './compare.js'
-import { droppedFrom, goneFrom, registering } from './models.js'
+import { droppedFrom, goneFrom, registering, unusedIn } from './models.js'
 import { namesIn } from './node.js'
 import { outcomeOfNew, outcomesOf, warnOf } from './outcome.js'
 import type { Addition } from './place.js'
@@ -77,8 +77,9 @@ export function editChains(
     ...changed.flatMap(({ updated }) => updated.names),
   ])
   const mounts = [...calls.values()].flatMap(({ link }) =>
-    link.name === 'use' ? namesIn(link.args) : [],
+    link.name === 'use' ? namesIn(link.args).filter((one) => !lost.has(one)) : [],
   )
+  const unused = [...mounts, ...unusedIn(merge)].filter((one) => !read.has(one))
   const texts = app ? editsFor(existing, app, additions) : []
   return {
     edits: [
@@ -87,7 +88,7 @@ export function editChains(
       changed.flatMap(({ updated }) => updated.edits),
     ].flat(),
     read,
-    unwanted: new Set([...taken, ...mounts.filter((one) => !read.has(one) && !lost.has(one))]),
+    unwanted: new Set([...taken, ...unused]),
     dropped: droppedFrom(existing, gone),
   }
 }
