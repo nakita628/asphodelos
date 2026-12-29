@@ -1,49 +1,44 @@
-import type { Argument, Expression, NewExpression } from 'oxc-parser'
+import type { Expression, NewExpression, Node } from 'oxc-parser'
 
-import {
-  chainOf,
-  expressionsOf,
-  importsOf,
-  moduleOf,
-  routeOf,
-  segmentsOf,
-  unnamed,
-} from './chain.js'
+import { chainOf, routeOf, withoutType } from './chain.js'
 import type { Link } from './chain.js'
+import { keyOf } from './match.js'
 import { isFunction, propertiesOf, stringOf } from './node.js'
+import { joined, segmentsOf } from './path.js'
+import { declarationsIn, declaredAs, importsOf } from './scope.js'
 import { textOf } from './syntax.js'
 import type { Source } from './syntax.js'
 
-/** A call of an app with where it stands: the end of its chain, and what is in front of its path. */
+/** A call of an app with where it stands. */
 export type Place = {
   readonly link: Link
+  /** The end of the chain that it is in. */
   readonly chainEnd: number
-  readonly prefix: string
+  /** What is in front of its path, `undefined` where that is not written as a text. */
+  readonly front: string | undefined
+  /** The `new Elysia()` that it is a call of, `undefined` in a function that is given one. */
+  readonly root: NewExpression | undefined
   /** The `.guard(…)` or `.group(…)` that it is written in. */
   readonly parent?: Place
 }
 
-/** The `Elysia` that a file declares, with every call that is made on it as the file is loaded. */
+/** The `Elysia` that a file declares, with the calls that are written in a chain on it. */
 export type App = {
   readonly root: NewExpression
   readonly places: readonly Place[]
-  /** The end of the chain that it is declared by. */
-  readonly end: Pick<Place, 'chainEnd' | 'prefix'>
+  /** Where its own chain ends, for what goes to no other place. */
+  readonly end: Pick<Place, 'chainEnd' | 'front'>
 }
 
-/** What an expression starts from, read through the constants of the file. */
-export function rootOf(
-  source: Source,
-  expression: Expression,
-  seen: readonly string[] = [],
-): Expression {
-  const { root } = chainOf(expression)
+/** What code starts from, read through the constants of its file. */
+export function rootOf(source: Source, node: Node, seen: readonly string[] = []): Node {
+  const { root } = chainOf(node)
   if (root.type !== 'Identifier' || seen.includes(root.name)) return root
-  const declared = expressionsOf(source).find(({ name }) => name === root.name)
-  return declared ? rootOf(source, declared.node, [...seen, root.name]) : root
+  const own = declaredAs(source, root.name)
+  return own ? rootOf(source, own, [...seen, root.name]) : root
 }
 
-export function isElysia(source: Source, root: Expression): root is NewExpression {
+export function isElysia(source: Source, root: Node): root is NewExpression {
   if (root.type !== 'NewExpression') return false
   const name = textOf(source.code, root.callee)
   return /(?:^|\.)Elysia$/u.test(name) || importsOf(source).get(name)?.from === 'elysia'
@@ -65,66 +60,106 @@ function endOfChain({ root, links }: ReturnType<typeof chainOf>) {
   return last?.start ?? links.at(-1)?.end ?? root.end
 }
 
-/** What a function returns or calls of the chain it is given: `(app) => app.get('/items', …)`. */
-function chainsIn(node: Argument): readonly Expression[] {
-  if (!(isFunction(node) && 'params' in node && node.body)) return []
+/** What a function returns. */
+export function returnedBy(node: Node): readonly Expression[] {
+  if (!isFunction(node) || !node.body) return []
+  if (node.body.type !== 'BlockStatement') return [node.body]
+  return node.body.body.flatMap((statement) =>
+    statement.type === 'ReturnStatement' ? (statement.argument ?? []) : [],
+  )
+}
+
+/** The chains that a function returns or writes on the app it is given. */
+function chainsIn(node: Node): readonly Expression[] {
+  if (!isFunction(node)) return []
   const [param] = node.params
-  const expressions =
-    node.body.type === 'BlockStatement'
-      ? node.body.body.flatMap((statement) => {
-          if (statement.type === 'ReturnStatement') return statement.argument ?? []
-          return statement.type === 'ExpressionStatement' ? [statement.expression] : []
-        })
-      : [node.body]
-  return expressions.filter((expression) => {
+  const statements = node.body?.type === 'BlockStatement' ? node.body.body : []
+  const written = statements.flatMap((statement) =>
+    statement.type === 'ExpressionStatement' ? [statement.expression] : [],
+  )
+  return [...written, ...returnedBy(node)].filter((expression) => {
     const { root } = chainOf(expression)
     return root.type === 'Identifier' && param?.type === 'Identifier' && root.name === param.name
   })
 }
 
-/** Every call of a chain, and of the chains in its `.guard(…)`, `.group(…)` and `.use(…)`. */
-function placesIn(expression: Expression, prefix: string, parent?: Place): readonly Place[] {
-  const chain = chainOf(expression)
+/** Every call of a chain on `root`, with those of the chains in the functions that it has. */
+export function placesIn(
+  node: Node,
+  { front, root, parent }: Pick<Place, 'front' | 'root' | 'parent'>,
+): readonly Place[] {
+  if (isFunction(node)) {
+    return chainsIn(node).flatMap((one) => placesIn(one, { front, root, parent }))
+  }
+  const chain = chainOf(node)
   const chainEnd = endOfChain(chain)
   return chain.links.flatMap((link) => {
-    const place: Place = { link, chainEnd, prefix, ...(parent ? { parent } : {}) }
-    const path = link.name === 'group' ? stringOf(link.args[0]) : ''
-    const isNested = ['group', 'guard', 'use'].includes(link.name ?? '') && path !== undefined
-    const inner = isNested ? link.args.flatMap(chainsIn) : []
-    return [[place], inner.flatMap((one) => placesIn(one, `${prefix}/${path}`, place))].flat()
+    const place = { link, chainEnd, front, root, ...(parent ? { parent } : {}) }
+    const inner = ['group', 'guard', 'use'].includes(link.name ?? '') ? link.args : []
+    const below = { front: belowOf(place), root, parent: place }
+    return [[place], inner.filter(isFunction).flatMap((one) => placesIn(one, below))].flat()
+  })
+}
+
+/** What is in front of the paths in a `.guard(…)` or a `.group(…)`. */
+export function belowOf({ link: { name, args }, front }: Pick<Place, 'link' | 'front'>) {
+  return name === 'group' ? joined(front, stringOf(args[0])) : front
+}
+
+/** The code of a file that is a chain on an app: its constants and its statements. */
+export function chainsOn({ program }: Source, isOn: (node: Node) => boolean): readonly Node[] {
+  return program.body.flatMap((statement) => {
+    const nodes =
+      statement.type === 'ExpressionStatement'
+        ? [statement.expression]
+        : declarationsIn(statement).map(([, node]) => node)
+    return nodes.filter(isOn)
   })
 }
 
 /** The app that a file declares as `name`, `undefined` where that cannot be read. */
 export function appOf(source: Source, name: string): App | undefined {
-  const expressions = expressionsOf(source)
-  const declared = expressions.find((one) => one.name === name)
-  const root = declared && rootOf(source, declared.node)
-  const prefix = root && isElysia(source, root) ? prefixOf(root) : undefined
-  if (!root || !isElysia(source, root) || prefix === undefined) return undefined
-  const places = expressions
-    .filter(({ node }) => rootOf(source, node) === root)
-    .flatMap(({ node }) => placesIn(node, prefix))
-  return { root, places, end: { chainEnd: endOfChain(chainOf(declared.node)), prefix } }
+  const declared = declaredAs(source, name)
+  const root = declared && rootOf(source, declared)
+  if (!root || !isElysia(source, root)) return undefined
+  const front = prefixOf(root)
+  if (front === undefined) return undefined
+  const chains = chainsOn(source, (node) => rootOf(source, node) === root)
+  return {
+    root,
+    places: chains.flatMap((node) => placesIn(node, { front, root })),
+    end: { chainEnd: endOfChain(chainOf(declared)), front },
+  }
+}
+
+function depthOf({ front }: Place) {
+  return front?.length ?? Number.POSITIVE_INFINITY
 }
 
 /** The calls that the generator writes, by the method and path of a route or by its module. */
 export type Calls = ReadonlyMap<string, Place>
 
-export function callsOf(source: Source, app: App | undefined): Calls {
-  const imported = importsOf(source)
-  const entries = (app?.places ?? []).flatMap((place): readonly (readonly [string, Place])[] => {
-    const { link, prefix } = place
-    const [first] = link.args
-    if (link.name === 'use' && first?.type === 'Identifier') {
-      return [[`use ${moduleOf(imported.get(first.name)?.from ?? first.name)}`, place]]
-    }
+/** The names that a `.use(…)` mounts as they are, one or a list of them. */
+export function mountedBy({ name, args }: Link): readonly string[] {
+  const all = name === 'use' ? args.map((arg) => withoutType(arg)) : []
+  return all
+    .flatMap((node): readonly (Node | null)[] =>
+      node.type === 'ArrayExpression' ? node.elements : [node],
+    )
+    .flatMap((node) => (node?.type === 'Identifier' ? [node.name] : []))
+}
+
+/** `moduleOf` says what a name leads to, as a file has it imported. */
+export function callsOf(places: readonly Place[], moduleOf: (name: string) => string): Calls {
+  const entries = places.flatMap((place): readonly (readonly [string, Place])[] => {
+    const { link, front } = place
+    if (link.name === 'use') return mountedBy(link).map((name) => [moduleOf(name), place])
     const { method, path } = routeOf(link) ?? {}
-    const segments = segmentsOf(stringOf(path))
-    if (method === undefined || !segments) return []
-    const whole = [...(segmentsOf(prefix) ?? []), ...segments]
-    return [[`${method} ${whole.map(unnamed).join('/')}`, place]]
+    const whole = joined(front, path)
+    return method === undefined || whole === undefined
+      ? []
+      : [[keyOf(method, segmentsOf(whole)), place]]
   })
   // Of a module that is mounted twice the one counts that has the paths of the document.
-  return new Map(entries.toSorted(([, one], [, other]) => other.prefix.length - one.prefix.length))
+  return new Map(entries.toSorted(([, one], [, other]) => depthOf(other) - depthOf(one)))
 }

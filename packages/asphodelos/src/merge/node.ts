@@ -1,11 +1,20 @@
-import type { Node, ObjectExpression } from 'oxc-parser'
+import type {
+  ArrowFunctionExpression,
+  Function as FunctionNode,
+  Node,
+  ObjectExpression,
+} from 'oxc-parser'
 
 export function isNode(value: unknown): value is Node {
   return typeof value === 'object' && value !== null && 'type' in value
 }
 
-export function isFunction({ type }: Node) {
-  return type === 'ArrowFunctionExpression' || type === 'FunctionExpression'
+export function isFunction(node: Node): node is ArrowFunctionExpression | FunctionNode {
+  return (
+    node.type === 'ArrowFunctionExpression' ||
+    node.type === 'FunctionExpression' ||
+    node.type === 'FunctionDeclaration'
+  )
 }
 
 // cspell:ignore quasis -- the texts of a template literal, as ESTree calls them
@@ -25,15 +34,24 @@ export function propertiesOf(object: ObjectExpression) {
   })
 }
 
+/** What is written in a node, without the names of properties. */
+export function partsOf(node: Node): readonly unknown[] {
+  const isNamed = 'computed' in node && !node.computed
+  return Object.entries(node).flatMap(([key, part]: readonly [string, unknown]) =>
+    isNamed && (key === 'key' || key === 'property') ? [] : [part],
+  )
+}
+
 /** The names that `value`, a node or a list of them, reads, without those of a property. */
 export function namesIn(value: unknown): readonly string[] {
-  if (Array.isArray(value)) return value.flatMap(namesIn)
-  if (!isNode(value)) return []
-  if (value.type === 'Identifier') return [value.name]
-  const isNamed = 'computed' in value && !value.computed
-  return Object.entries(value).flatMap(([key, part]) =>
-    isNamed && (key === 'key' || key === 'property') ? [] : namesIn(part),
-  )
+  const names: string[] = []
+  const visit = (part: unknown) => {
+    if (Array.isArray(part)) for (const one of part) visit(one)
+    else if (isNode(part) && part.type === 'Identifier') names.push(part.name)
+    else if (isNode(part)) for (const one of partsOf(part)) visit(one)
+  }
+  visit(value)
+  return names
 }
 
 /** The texts that are written in `value`, a node or a list of them. */

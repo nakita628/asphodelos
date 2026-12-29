@@ -18,10 +18,11 @@ export type Source = {
   readonly errors: readonly string[]
 }
 
-export function parseSource(code: string): Source {
+/** Parses a module as TypeScript, one whose `file` ends like it with JSX. */
+export function parseSource(code: string, file = 'module.ts'): Source {
   // oxlint-disable-next-line node/no-sync -- parses a string in memory; there is no I/O to block on
-  const { program, comments, errors } = parseSync('module.ts', code, {
-    lang: 'ts',
+  const { program, comments, errors } = parseSync(file, code, {
+    lang: file.endsWith('x') ? 'tsx' : 'ts',
     sourceType: 'module',
   })
   return { code, program, comments, errors: errors.map((error) => error.message) }

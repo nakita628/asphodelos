@@ -1,11 +1,13 @@
 import type { ImportDeclaration, ImportDeclarationSpecifier, Statement } from 'oxc-parser'
 
-import type { Neighbor } from './answer.js'
-import { declaredIn, isFile } from './chain.js'
+import { NO_SURROUNDINGS } from './call.js'
+import { loadedIn } from './chain.js'
+import { importsOf, namesOf, targetOf } from './scope.js'
+import type { File, Roots } from './scope.js'
 import { statementKey } from './statement-key.js'
 import { below, codeEnd, parseSource, statementText, textOf, withEdits } from './syntax.js'
 import type { Edit, Source } from './syntax.js'
-import { editChains } from './update.js'
+import { editChains, isLacking as lacksCalls } from './update.js'
 
 function isImport(statement: Statement): statement is ImportDeclaration {
   return statement.type === 'ImportDeclaration'
@@ -51,7 +53,7 @@ function editImport(
   return [{ start, end, text: importText(source, declaration, kept, added) }]
 }
 
-function namesOf(names: Names) {
+function localsOf(names: Names) {
   return names.map(({ local }) => local.name)
 }
 
@@ -59,7 +61,7 @@ function namesOf(names: Names) {
 function valuesOf({ importKind, specifiers }: ImportDeclaration) {
   const isType = (one: ImportDeclarationSpecifier) =>
     importKind === 'type' || (one.type === 'ImportSpecifier' && one.importKind === 'type')
-  return namesOf(specifiers.filter((one) => !isType(one)))
+  return localsOf(specifiers.filter((one) => !isType(one)))
 }
 
 /** Whether names can be added to an import: `import * as t from 'x'` and `import 'x'` take none. */
@@ -95,7 +97,7 @@ function editImports(
     return names.length > 0 ? [{ declaration, names, target: imports.find(isExtendable) }] : []
   })
   const added = lacking.filter(({ target }) => target === undefined)
-  const claimed = new Set(lacking.flatMap(({ names }) => namesOf(names)))
+  const claimed = new Set(lacking.flatMap(({ names }) => localsOf(names)))
   const rewritten = own.flatMap((declaration) => {
     const others = lacking
       .filter(({ target }) => target === declaration)
@@ -124,11 +126,12 @@ function keyedStatements(source: Source) {
  * below the imports, which are all that it reads, as the file may read it further down. An `expr:`
  * statement, a bare call such as the startup `console.log`, is added only where the file holds no
  * statement at all, so that deleting it is an edit that lasts. A constant is not where the file has
- * its name for a function or an export.
+ * its name for a function, an import or an export.
  */
 function editStatements(existing: Source, generated: Source): readonly Edit[] {
   const own = keyedStatements(existing)
-  const declared = new Set(declaredIn(existing).map((name) => `var:${name}`))
+  const names = [...namesOf(existing), ...importsOf(existing).keys()]
+  const declared = new Set(names.map((name) => `var:${name}`))
   const statements = keyedStatements(generated)
   const places = statements.map(
     ({ key }) => own.find((statement) => key !== null && statement.key === key)?.index,
@@ -148,7 +151,8 @@ function editStatements(existing: Source, generated: Source): readonly Edit[] {
  * Merges the code the generator produced into what is already on disk, so that regenerating never
  * discards the user's work: the file stays as it is, comments, formatting and order included, but
  * for what only the generated file has, which is added: an import, a statement, and a route or a
- * module of its chain.
+ * module of its chain. Where {@link isLacking} says that there is one of those, `surroundings` tell
+ * whether the user has it in another file.
  *
  * An existing file that does not parse is returned exactly as it is: its tree is empty, and a merge
  * against it would write the generated code over the edit that broke it.
@@ -157,7 +161,7 @@ export function mergeSource(
   existing: string,
   generated: string,
   file = 'the existing file',
-  neighbors: readonly { readonly from: string; readonly code: string | null }[] = [],
+  surroundings = NO_SURROUNDINGS,
 ) {
   const source = parseSource(existing)
   if (source.errors.length > 0) return existing
@@ -165,11 +169,7 @@ export function mergeSource(
     return `${existing}${existing === '' || existing.endsWith('\n') ? '' : '\n'}${generated}`
   }
   const other = parseSource(generated)
-  const others = neighbors.map(({ from, code }): Neighbor => ({
-    from,
-    source: code === null ? undefined : parseSource(code),
-  }))
-  const { edits, ...names } = editChains(source, other, file, others)
+  const { edits, ...names } = editChains(source, other, file, surroundings)
   return withEdits(existing, [
     ...editImports(source, other, names),
     // A chain ends where its statement does, so that what is added to it comes in front of the next.
@@ -178,12 +178,30 @@ export function mergeSource(
   ])
 }
 
-/**
- * The files that a file with an app or a plugin in it imports by a path, not from a package, by their
- * specifiers. They may have routes too, or mount a module.
- */
-export function importedFiles(code: string) {
-  const { program } = parseSource(code)
-  const files = program.body.filter(isImport).map(({ source }) => source.value)
-  return files.includes('elysia') ? [...new Set(files)].filter(isFile) : []
+/** Whether the generated file has a route or a module that the app of the existing one does not. */
+export function isLacking(existing: string, generated: string, file: string, project: Roots) {
+  return lacksCalls(parseSource(existing), parseSource(generated), file, project)
 }
+
+/** A file of the user with its code. */
+export function fileOf(path: string, code: string): File {
+  const source = parseSource(code, path)
+  return source.errors.length > 0 ? { path } : { path, source }
+}
+
+/** What the files that may have more of an app are imported by in one of them. */
+export function importedBy({ path, source }: File, project: Roots) {
+  if (!source) return []
+  const imported = importsOf(source)
+  const { names, files } = loadedIn(source.program)
+  const all = [names.map((name) => imported.get(name)?.from), files].flat()
+  const targets = all.map((from) =>
+    from === undefined ? undefined : targetOf(from, path, project),
+  )
+  return [...new Set(targets)].filter((target) => target !== undefined)
+}
+
+export type { Surroundings } from './call.js'
+export { moduleOf } from './scope.js'
+export type { File, Roots } from './scope.js'
+export { servedBy } from './served.js'

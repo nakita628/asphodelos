@@ -1,6 +1,6 @@
 // `sess_<id>` is the cookie shape the parameter pattern under test expects.
 // cspell:ignore sess
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -1908,7 +1908,7 @@ describe('a document that has more than the app was generated from', () => {
     }
   })
 
-  it('keeps the handler and the guard that the user has in other files', async () => {
+  it('keeps the handlers and the guard that the user has in other files', async () => {
     const { dir } = await generate(before)
     const files = {
       'src/modules/items/reads.ts': `import { Elysia } from 'elysia'
@@ -1926,14 +1926,18 @@ import { v1 } from './v1'
 export const api = new Elysia().use(v1)`,
       'src/index.ts': `import { Elysia } from 'elysia'
 import { api } from './api'
-export const app = new Elysia().use(api)`,
+export const app = new Elysia().get('/health', () => 'ok').use(api)`,
     }
     await mkdir(path.join(dir, 'src/api'))
     const writes = Object.entries(files).map(([file, code]) =>
       writeFile(path.join(dir, file), code),
     )
     await Promise.all(writes)
-    await generate(after, dir)
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const health = { get: { operationId: 'getHealth', responses } }
+    await generate({ ...after, paths: { ...after.paths, '/health': health } }, dir)
+    const warnings = warn.mock.calls.map(([message]) => String(message))
+    warn.mockRestore()
     const { app }: { readonly app: Elysia } = await import(path.join(dir, 'src/index.ts'))
     const ask = async (method: string, url: string, headers = {}) => {
       const response = await app.handle(new Request(`http://localhost${url}`, { method, headers }))
@@ -1943,7 +1947,13 @@ export const app = new Elysia().use(api)`,
     expect(await ask('GET', '/items/1', { key: 'a' })).toStrictEqual([200, 'mine'])
     expect(await ask('DELETE', '/items/1')).toStrictEqual([401, 'Unauthorized'])
     expect(await ask('DELETE', '/items/1', { key: 'a' })).toStrictEqual([200, ''])
-    expect(await ask('GET', '/other')).toStrictEqual([200, ''])
+    expect(await ask('GET', '/health')).toStrictEqual([200, 'ok'])
+    // The module beside it is behind the guard, so the user has to say where it goes.
+    expect(await ask('GET', '/other')).toStrictEqual([404, 'NOT_FOUND'])
+    const entry = path.relative(process.cwd(), path.join(dir, 'src/index.ts'))
+    expect(warnings).toContain(
+      `[asphodelos] left out of ${entry}: .use(other), as .use(items), which is next to it, is mounted in another way`,
+    )
   })
 })
 
